@@ -1,0 +1,8 @@
+# Words that open a new clause. suggest_phrases() puts `//` before them.
+# needs_native_review: true
+min_words_before: 3     # no break when the phrase so far is shorter than this
+min_words_after: 2      # no break this close to the end of the sentence
+languages:
+  hi-IN: [और, लेकिन, मगर, परंतु, कि, क्योंकि, तो, इसलिए, ताकि, जबकि, या]
+  mr-IN: [आणि, पण, परंतु, म्हणून, की, कारण, तर, किंवा]
+  en-IN: [and, but, because, so, that]

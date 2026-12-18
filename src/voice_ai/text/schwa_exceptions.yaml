@@ -1,0 +1,17 @@
+# Spoken syllables for words the rules get wrong. The parts must join back to the word.
+# needs_native_review: true
+medial_deletion:
+  hi-IN: true
+  mr-IN: false   # The brief asks for word-final deletion only. true gives लागला -> लाग-ला.
+  en-IN: true
+exceptions:
+  hi-IN:
+    कृपया: [कृ, प, या]
+    असफलता: [अ, स, फल, ता]
+    असफल: [अ, स, फल]
+    जनवरी: [जन, व, री]
+    फरवरी: [फर, व, री]
+    फ़रवरी: [फ़र, व, री]
+    खटखटा: [खट, ख, टा]
+    खटखटाना: [खट, ख, टा, ना]
+  mr-IN: {}
