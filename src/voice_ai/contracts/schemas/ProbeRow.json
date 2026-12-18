@@ -1,0 +1,138 @@
+{
+  "$defs": {
+    "SynthStatus": {
+      "enum": [
+        "ok",
+        "rejected",
+        "error"
+      ],
+      "title": "SynthStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One row per clip x measure.",
+  "properties": {
+    "baseline": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline"
+    },
+    "error_detail": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Detail"
+    },
+    "item_id": {
+      "title": "Item Id",
+      "type": "string"
+    },
+    "language": {
+      "enum": [
+        "hi-IN",
+        "mr-IN",
+        "en-IN"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "latency_ms": {
+      "default": 0.0,
+      "title": "Latency Ms",
+      "type": "number"
+    },
+    "measure": {
+      "title": "Measure",
+      "type": "string"
+    },
+    "measured": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Measured"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "param": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Param"
+    },
+    "provider": {
+      "title": "Provider",
+      "type": "string"
+    },
+    "request_hash": {
+      "default": "",
+      "title": "Request Hash",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/SynthStatus",
+      "default": "ok"
+    },
+    "unit": {
+      "default": "",
+      "title": "Unit",
+      "type": "string"
+    },
+    "value": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Value"
+    },
+    "voice": {
+      "default": "default",
+      "title": "Voice",
+      "type": "string"
+    }
+  },
+  "required": [
+    "provider",
+    "model",
+    "item_id",
+    "language",
+    "measure"
+  ],
+  "title": "ProbeRow",
+  "type": "object"
+}

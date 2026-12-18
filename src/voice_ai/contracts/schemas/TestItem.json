@@ -1,0 +1,60 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "hinglish": {
+      "default": false,
+      "title": "Hinglish",
+      "type": "boolean"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "in_sweep_subset": {
+      "default": false,
+      "title": "In Sweep Subset",
+      "type": "boolean"
+    },
+    "language": {
+      "enum": [
+        "hi-IN",
+        "mr-IN",
+        "en-IN"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "needs_native_review": {
+      "default": true,
+      "title": "Needs Native Review",
+      "type": "boolean"
+    },
+    "punctuated": {
+      "title": "Punctuated",
+      "type": "string"
+    },
+    "register": {
+      "enum": [
+        "narration",
+        "dialogue",
+        "question",
+        "list"
+      ],
+      "title": "Register",
+      "type": "string"
+    },
+    "unpunctuated": {
+      "title": "Unpunctuated",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "language",
+    "register",
+    "punctuated",
+    "unpunctuated"
+  ],
+  "title": "TestItem",
+  "type": "object"
+}

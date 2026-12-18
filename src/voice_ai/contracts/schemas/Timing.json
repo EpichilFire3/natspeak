@@ -1,0 +1,188 @@
+{
+  "$defs": {
+    "PhonemeSpan": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "number"
+        },
+        "phoneme": {
+          "title": "Phoneme",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "number"
+        },
+        "word_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Word Index"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "phoneme"
+      ],
+      "title": "PhonemeSpan",
+      "type": "object"
+    },
+    "SyllableSpan": {
+      "additionalProperties": false,
+      "properties": {
+        "akshara": {
+          "title": "Akshara",
+          "type": "string"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "number"
+        },
+        "nucleus_end": {
+          "minimum": 0,
+          "title": "Nucleus End",
+          "type": "number"
+        },
+        "nucleus_start": {
+          "minimum": 0,
+          "title": "Nucleus Start",
+          "type": "number"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "number"
+        },
+        "word_index": {
+          "minimum": 0,
+          "title": "Word Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "akshara",
+        "word_index",
+        "nucleus_start",
+        "nucleus_end"
+      ],
+      "title": "SyllableSpan",
+      "type": "object"
+    },
+    "WordSpan": {
+      "additionalProperties": false,
+      "properties": {
+        "char_end": {
+          "minimum": 0,
+          "title": "Char End",
+          "type": "integer"
+        },
+        "char_start": {
+          "minimum": 0,
+          "title": "Char Start",
+          "type": "integer"
+        },
+        "confidence": {
+          "default": 1.0,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "number"
+        },
+        "interpolated": {
+          "default": false,
+          "title": "Interpolated",
+          "type": "boolean"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "number"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text",
+        "char_start",
+        "char_end"
+      ],
+      "title": "WordSpan",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "audio_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Audio Sha256"
+    },
+    "phonemes": {
+      "items": {
+        "$ref": "#/$defs/PhonemeSpan"
+      },
+      "title": "Phonemes",
+      "type": "array"
+    },
+    "source": {
+      "title": "Source",
+      "type": "string"
+    },
+    "syllables": {
+      "items": {
+        "$ref": "#/$defs/SyllableSpan"
+      },
+      "title": "Syllables",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    },
+    "words": {
+      "items": {
+        "$ref": "#/$defs/WordSpan"
+      },
+      "title": "Words",
+      "type": "array"
+    }
+  },
+  "required": [
+    "source"
+  ],
+  "title": "Timing",
+  "type": "object"
+}

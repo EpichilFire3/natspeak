@@ -1,0 +1,45 @@
+{
+  "$defs": {
+    "Verdict": {
+      "enum": [
+        "works",
+        "ignored",
+        "rejected",
+        "untested"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "evidence": {
+      "title": "Evidence",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "param": {
+      "title": "Param",
+      "type": "string"
+    },
+    "provider": {
+      "title": "Provider",
+      "type": "string"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict"
+    }
+  },
+  "required": [
+    "provider",
+    "model",
+    "param",
+    "verdict",
+    "evidence"
+  ],
+  "title": "Capability",
+  "type": "object"
+}

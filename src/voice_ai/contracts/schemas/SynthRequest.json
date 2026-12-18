@@ -1,0 +1,55 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "language": {
+      "default": "hi-IN",
+      "enum": [
+        "hi-IN",
+        "mr-IN",
+        "en-IN"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "output_format": {
+      "default": "wav",
+      "enum": [
+        "wav",
+        "pcm",
+        "mp3"
+      ],
+      "title": "Output Format",
+      "type": "string"
+    },
+    "params": {
+      "additionalProperties": true,
+      "title": "Params",
+      "type": "object"
+    },
+    "provider": {
+      "title": "Provider",
+      "type": "string"
+    },
+    "text": {
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "voice": {
+      "default": "default",
+      "title": "Voice",
+      "type": "string"
+    }
+  },
+  "required": [
+    "provider",
+    "model",
+    "text"
+  ],
+  "title": "SynthRequest",
+  "type": "object"
+}

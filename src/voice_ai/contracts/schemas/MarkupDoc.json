@@ -1,0 +1,71 @@
+{
+  "$defs": {
+    "Tag": {
+      "additionalProperties": false,
+      "properties": {
+        "char_end": {
+          "minimum": 0,
+          "title": "Char End",
+          "type": "integer"
+        },
+        "char_start": {
+          "minimum": 0,
+          "title": "Char Start",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/TagKind"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "kind",
+        "char_start",
+        "char_end"
+      ],
+      "title": "Tag",
+      "type": "object"
+    },
+    "TagKind": {
+      "enum": [
+        "pause",
+        "phrase",
+        "emphasis",
+        "pitch",
+        "rate"
+      ],
+      "title": "TagKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "plain_text": {
+      "title": "Plain Text",
+      "type": "string"
+    },
+    "tags": {
+      "items": {
+        "$ref": "#/$defs/Tag"
+      },
+      "title": "Tags",
+      "type": "array"
+    }
+  },
+  "required": [
+    "plain_text"
+  ],
+  "title": "MarkupDoc",
+  "type": "object"
+}
