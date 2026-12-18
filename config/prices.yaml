@@ -1,0 +1,41 @@
+# Pay-as-you-go list prices. Amounts are per `per_chars` characters (or per hour for speech-to-text).
+# `verified: true` means the figure was read on the official page on `fetched`.
+usd_inr:
+  rate: 95.0
+  verified: false
+  note: Assumed, set on the high side so estimates err upwards. Update before relying on USD-priced costs.
+
+providers:
+  sarvam:
+    source_url: https://www.sarvam.ai/api-pricing
+    fetched: 2026-12-18
+    currency: INR
+    models:
+      "bulbul:v3": {price: 30.0, per_chars: 10000, verified: true}
+      "bulbul:v4-flash": {price: 20.0, per_chars: 10000, verified: true}
+    default: {price: 30.0, per_chars: 10000, verified: false, note: Highest listed TTS rate.}
+  elevenlabs:
+    source_url: https://elevenlabs.io/pricing/api
+    fetched: 2026-12-18
+    currency: USD
+    models:
+      eleven_v3: {price: 0.08, per_chars: 1000, verified: true}
+    default: {price: 0.08, per_chars: 1000, verified: false, note: Highest listed TTS rate.}
+  google_chirp:
+    source_url: https://cloud.google.com/text-to-speech/pricing
+    fetched: 2026-12-18
+    currency: USD
+    note: First 1 million characters a month are free; the estimate ignores that. SSML tags are billed.
+    models:
+      chirp3-hd: {price: 30.0, per_chars: 1000000, verified: true}
+    default: {price: 30.0, per_chars: 1000000, verified: true}
+
+speech_to_text:
+  sarvam_stt:
+    source_url: https://www.sarvam.ai/api-pricing
+    fetched: 2026-12-18
+    currency: INR
+    price: 29.4
+    per_hours: 1
+    verified: false
+    note: General speech-to-text rate; the page does not name Saaras v4.
