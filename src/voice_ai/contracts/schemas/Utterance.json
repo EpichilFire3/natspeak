@@ -1,0 +1,105 @@
+{
+  "$defs": {
+    "CriticalSpan": {
+      "additionalProperties": false,
+      "description": "A stretch of text the listener must get right. Offsets are into `Utterance.text`.",
+      "properties": {
+        "char_end": {
+          "minimum": 0,
+          "title": "Char End",
+          "type": "integer"
+        },
+        "char_start": {
+          "minimum": 0,
+          "title": "Char Start",
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/SpanKind"
+        },
+        "value": {
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "char_start",
+        "char_end",
+        "value"
+      ],
+      "title": "CriticalSpan",
+      "type": "object"
+    },
+    "SpanKind": {
+      "description": "What a critical span carries. `CriticalSpan.value` is canonical: two ways of saying it compare equal.\n\namount:   rupees as a decimal string without separators: \"12450\" or \"12450.50\"\ndate:     \"YYYY-MM-DD\"; \"0000\" for a year that is not said, \"00\" for a day that is not said\ntime:     \"HH:MM\", 24-hour\nphone:    digits only\ncode:     OTP, PIN, account, reference or vehicle number: upper-case letters and digits, no separators\nquantity: a count, percentage or duration as a decimal string; the unit stays in the text\nname:     a person, company or place name, as it should be heard\naddress:  as it should be heard",
+      "enum": [
+        "amount",
+        "date",
+        "time",
+        "phone",
+        "code",
+        "quantity",
+        "name",
+        "address"
+      ],
+      "title": "SpanKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One thing a voice application wants said, as the application wrote it (digits, symbols and all).",
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "language": {
+      "enum": [
+        "hi-IN",
+        "mr-IN",
+        "gu-IN",
+        "en-IN"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "needs_native_review": {
+      "default": true,
+      "title": "Needs Native Review",
+      "type": "boolean"
+    },
+    "scenario": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Scenario"
+    },
+    "spans": {
+      "items": {
+        "$ref": "#/$defs/CriticalSpan"
+      },
+      "title": "Spans",
+      "type": "array"
+    },
+    "text": {
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "language",
+    "text"
+  ],
+  "title": "Utterance",
+  "type": "object"
+}

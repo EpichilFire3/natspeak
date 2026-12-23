@@ -27,9 +27,21 @@ pkit = "voice_ai.cli:app"
 [project.optional-dependencies]
 music = ["mido>=1.3"]
 google = ["google-auth>=2.30", "requests>=2.32"]
+# Neural forced aligner. The MMS_FA weights it downloads on first use are CC-BY-NC 4.0.
+neural = ["torch>=2.9", "torchaudio>=2.9", "uroman>=1.3"]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "ruff>=0.5", "respx>=0.21"]
+
+# CPU-only builds: the default PyPI wheels pull several GB of CUDA libraries.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
 
 [build-system]
 requires = ["hatchling"]
@@ -41,7 +53,10 @@ packages = ["src/voice_ai"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --import-mode=importlib"
-markers = ["live: calls a real vendor API; needs keys and KIT_CACHE_MODE=live or record"]
+markers = [
+  "live: calls a real vendor API; needs keys and KIT_CACHE_MODE=live or record",
+  "neural: runs the neural aligner model; needs the neural extra (and a 1.2 GB download)",
+]
 
 [tool.ruff]
 line-length = 110

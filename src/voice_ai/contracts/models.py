@@ -1,4 +1,4 @@
-"""Data contracts, v1.1. Log every change in CONTRACT_CHANGES.md.
+"""Data contracts, v1.2. Log every change in CONTRACT_CHANGES.md.
 
 Conventions
 - Times are seconds from the start of the audio. Character offsets are Python str indices
@@ -14,9 +14,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-CONTRACT_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.2.0"
 
-Language = Literal["hi-IN", "mr-IN", "en-IN"]
+Language = Literal["hi-IN", "mr-IN", "gu-IN", "en-IN"]
 
 
 class _Model(BaseModel):
@@ -125,6 +125,64 @@ class Tag(_Model):
 class MarkupDoc(_Model):
     plain_text: str
     tags: list[Tag] = Field(default_factory=list)
+
+
+class SpanKind(StrEnum):
+    """What a critical span carries. `CriticalSpan.value` is canonical: two ways of saying it compare equal.
+
+    amount:   rupees as a decimal string without separators: "12450" or "12450.50"
+    date:     "YYYY-MM-DD"; "0000" for a year that is not said, "00" for a day that is not said
+    time:     "HH:MM", 24-hour
+    phone:    digits only
+    code:     OTP, PIN, account, reference or vehicle number: upper-case letters and digits, no separators
+    quantity: a count, percentage or duration as a decimal string; the unit stays in the text
+    name:     a person, company or place name, as it should be heard
+    address:  as it should be heard
+    """
+
+    amount = "amount"
+    date = "date"
+    time = "time"
+    phone = "phone"
+    code = "code"
+    quantity = "quantity"
+    name = "name"
+    address = "address"
+
+
+class CriticalSpan(_Model):
+    """A stretch of text the listener must get right. Offsets are into `Utterance.text`."""
+
+    kind: SpanKind
+    char_start: int = Field(ge=0)
+    char_end: int = Field(ge=0)
+    value: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if self.char_end <= self.char_start:
+            raise ValueError("a critical span must cover at least one character")
+        return self
+
+
+class Utterance(_Model):
+    """One thing a voice application wants said, as the application wrote it (digits, symbols and all)."""
+
+    id: str
+    language: Language
+    text: str = Field(min_length=1)
+    spans: list[CriticalSpan] = Field(default_factory=list)  # in text order, not overlapping
+    scenario: str | None = None  # e.g. "collections_reminder", "otp", "delivery_eta"
+    needs_native_review: bool = True
+
+    @model_validator(mode="after")
+    def _spans_fit(self):
+        last = 0
+        for i, s in enumerate(self.spans):
+            if s.char_start < last or s.char_end > len(self.text):
+                raise ValueError(f"span {i} overlaps the one before it or runs past the text")
+            last = s.char_end
+        return self
 
 
 class Note(_Model):
@@ -249,4 +307,5 @@ class QualityReport(_Model):
 
 EXPORTED = [
     SynthRequest, SynthResult, Timing, MarkupDoc, TestItem, ProbeRow, Capability, QualityReport, Melody,
+    Utterance,
 ]

@@ -6,6 +6,7 @@
       "enum": [
         "hi-IN",
         "mr-IN",
+        "gu-IN",
         "en-IN"
       ],
       "title": "Language",

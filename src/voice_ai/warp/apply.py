@@ -14,8 +14,9 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.signal import butter, sosfiltfilt
 
-from voice_ai.analysis.measures import find_pauses
+from voice_ai.analysis.measures import _runs, find_pauses
 from voice_ai.contracts import MarkupDoc, Tag, TagKind, Timing, WarpBackend, WordSpan
 from voice_ai.quality.loudness import normalise_loudness
 
@@ -23,11 +24,19 @@ from .timemap import time_map_arrays
 
 MIN_SPAN_S = 0.010  # a tag over less audio than this does nothing
 OVERRUN_S = 0.050  # a timing may run this far past the audio before it counts as the wrong one
-CUT_SEARCH_S = 0.015
+CUT_SEARCH_S = 0.035  # how far from the timed boundary the signal is searched
 CUT_DIP_DB = 10.0
-# Opening a pause in continuous sound drops this much on each side: neighbouring sounds overlap there, and a
-# few milliseconds of the next word's consonant left before the pause (or the reverse) is heard as a tick.
+# Opening a pause in continuous sound drops twice this much, from the quiet side of the cut: neighbouring
+# sounds overlap there. A `//` syllable gets the same time back in the stretch.
 CUT_TRIM_S = 0.005
+# Consonant noise starting or stopping: the level above the cutoff changes this much between two windows.
+EDGE_HZ = 4000.0
+EDGE_DB = 12.0
+EDGE_WINDOW_S = 0.008
+# Levels below these count as quiet. A start can be faint; a noise dying away has stopped well before -65.
+ONSET_FLOOR_DB = -65.0
+OFFSET_FLOOR_DB = -55.0
+EDGE_MARGIN_S = 0.002  # stay this far on the quiet side of an edge
 
 
 @dataclass
@@ -71,8 +80,17 @@ class _Cut:
 class _Plan:
     """Turns tags into stretches, F0 curves, pauses and gains on the source timeline."""
 
-    def __init__(self, timing: Timing, doc: MarkupDoc, config: WarpConfig, duration: float):
+    def __init__(
+        self,
+        timing: Timing,
+        doc: MarkupDoc,
+        config: WarpConfig,
+        duration: float,
+        silences: list[tuple[float, float]],
+    ):
         self.timing, self.doc, self.config, self.duration = timing, doc, config, duration
+        self.silences = silences  # in the source audio
+        self.extra: list[tuple[float, float, float]] = []  # seconds added to a span, to make up for a cut
         self.warnings: list[str] = []
         self.stretches: list[tuple[float, float, float]] = []
         self.curves: list[list[tuple[float, float]]] = []
@@ -95,7 +113,9 @@ class _Plan:
         elif tag.kind is TagKind.phrase:
             gap = self._gap(tag)
             if gap and gap not in self.phrases:
-                self._stretch(tag, *self._last_syllable(gap - 1), c.phrase_stretch)
+                a, b = self._last_syllable(gap - 1)
+                if self._stretch(tag, a, b, c.phrase_stretch) and self._will_trim(gap):
+                    self.extra.append((a, b, 2 * CUT_TRIM_S))
             self.phrases.add(gap)
         elif tag.kind is TagKind.emphasis:
             for i in self._words(tag):
@@ -134,6 +154,14 @@ class _Plan:
         if ok:
             self.stretches.append((a, b, factor))
         return ok
+
+    def _will_trim(self, gap: int) -> bool:
+        """Whether the pause at `gap` will be opened in continuous sound, which drops some of it."""
+        words = self.timing.words
+        if gap >= len(words):
+            return False
+        lo, hi = words[gap - 1].end - 0.03, words[gap].start + 0.03
+        return not any(min(b, hi) > max(a, lo) for a, b in self.silences)
 
     def _words(self, tag: Tag) -> list[int]:
         hit = [
@@ -220,6 +248,7 @@ class _Plan:
             factor = float(np.prod([f for s, e, f in spans if s <= mid < e]))
             worst = max(worst, factor, key=lambda f: abs(np.log(f)))
             now += (b - a) * factor
+            now += sum(x * max(0.0, min(b, e) - max(a, s)) / (e - s) for s, e, x in self.extra)
             out.append((b, now))
         if not self.config.min_stretch - 1e-9 <= worst <= self.config.max_stretch + 1e-9:
             self.warnings.append(
@@ -243,25 +272,64 @@ class _Plan:
         return list(zip(times.tolist(), total.tolist(), strict=True))
 
 
-def _cut_point(audio: np.ndarray, sr: int, lo: float, hi: float) -> float:
-    """Where to open a pause between a word ending at `lo` and the next starting at `hi`.
+def _noise_edges(audio: np.ndarray, sr: int, start: float, stop: float) -> list[tuple[float, bool]]:
+    """Where high-frequency noise starts (True) or stops (False) between `start` and `stop`."""
+    pad, win = int(0.02 * sr), max(1, int(EDGE_WINDOW_S * sr))
+    first = max(0, int(start * sr) - win - pad)
+    part = audio[first : int(stop * sr) + win + pad].astype(np.float64)
+    if len(part) <= 2 * win + 32:
+        return []
+    high = sosfiltfilt(butter(4, min(EDGE_HZ, 0.3 * sr), "highpass", fs=sr, output="sos"), part)
+    total = np.concatenate([[0.0], np.cumsum(high**2)])
+    level = 10 * np.log10((total[win:] - total[:-win]) / win + 1e-12)
+    edges = []
+    for sign, floor in ((1, ONSET_FLOOR_DB), (-1, OFFSET_FLOOR_DB)):
+        floored = np.maximum(level, floor)
+        step = sign * (floored[win:] - floored[:-win])  # step[i] is at sample first + win + i
+        for a, b in _runs(step >= EDGE_DB):
+            at = (first + win + a + int(np.argmax(step[a:b]))) / sr
+            if start <= at <= stop:
+                edges.append((at, sign > 0))
+    return edges
 
-    The middle of the gap, unless the sound dips clearly within CUT_SEARCH_S of it. Moving for a smaller dip
-    would chase noise, and leave a sliver of one word's consonant on the far side of the pause: a tick.
+
+def _cut_region(audio: np.ndarray, sr: int, lo: float, hi: float) -> tuple[float, float]:
+    """The audio to drop when a pause is opened between a word ending at `lo` and the next starting at `hi`.
+
+    The timing only says roughly where that is, so the signal around it decides: a clear dip in level first,
+    else the quiet side of the nearest start of consonant noise, else the nearest end of it, else the
+    middle of the gap. Cutting just inside a noise would leave a sliver of it beside the pause: a tick.
     """
-    middle = min(max((lo + hi) / 2, 0.0), len(audio) / sr)
+    duration, trim = len(audio) / sr, 2 * CUT_TRIM_S
+    middle = min(max((lo + hi) / 2, 0.0), duration)
+    start, stop = max(0.0, min(lo, hi) - CUT_SEARCH_S), min(duration, max(lo, hi) + CUT_SEARCH_S)
+
     win = max(1, int(0.01 * sr))
-    a = max(0, int((min(lo, hi) - CUT_SEARCH_S) * sr) - win // 2)
-    b = min(len(audio), int((max(lo, hi) + CUT_SEARCH_S) * sr) + win // 2)
-    if b - a <= win:
-        return middle
-    power = np.convolve(audio[a:b].astype(np.float64) ** 2, np.ones(win), "valid")
-    best = int(np.argmin(power))
-    # A dip has louder sound on both sides; the edge between a soft consonant and a vowel does not count.
-    rim = min(power[: best + 1].max(), power[best:].max())
-    if power[best] > rim * 10 ** (-CUT_DIP_DB / 10):
-        return middle
-    return (a + best + win / 2) / sr
+    a = max(0, int(start * sr) - win // 2)
+    b = min(len(audio), int(stop * sr) + win // 2)
+    if b - a > win:
+        power = np.convolve(audio[a:b].astype(np.float64) ** 2, np.ones(win), "valid")
+        best = int(np.argmin(power))
+        # A dip has louder sound on both sides; the edge between a soft consonant and a vowel does not count.
+        rim = min(power[: best + 1].max(), power[best:].max())
+        if power[best] <= rim * 10 ** (-CUT_DIP_DB / 10):
+            at = (a + best + win / 2) / sr
+            return max(0.0, at - CUT_TRIM_S), min(duration, at + CUT_TRIM_S)
+
+    edges = _noise_edges(audio, sr, start, stop)
+    for rising in (True, False):
+        near = [t for t, up in edges if up is rising]
+        if near:
+            at = min(near, key=lambda t: abs(t - middle))
+            at += -EDGE_MARGIN_S if rising else EDGE_MARGIN_S
+            return max(0.0, at - trim), min(duration, at)  # an end of noise gives up its tail, not what follows
+
+    # No landmark: drop whichever side of the middle is quieter.
+    def energy(a: float) -> float:
+        return float(np.sum(audio[max(0, int(a * sr)) : int((a + trim) * sr)].astype(np.float64) ** 2))
+
+    a = max(0.0, min((middle - trim, middle), key=energy))
+    return a, min(duration, a + trim)
 
 
 def _plan_cuts(audio, sr, words: list[WordSpan], requests: dict[int, float]) -> list[_Cut]:
@@ -292,8 +360,7 @@ def _plan_cuts(audio, sr, words: list[WordSpan], requests: dict[int, float]) -> 
                 at = 0.0 if gap == 0 else duration
                 cuts.append(_Cut(gap, at, at, want, at))
             else:
-                at = max(done, _cut_point(audio, sr, words[gap - 1].end, words[gap].start))
-                a, b = max(done, at - CUT_TRIM_S), min(duration, at + CUT_TRIM_S)
+                a, b = (max(done, t) for t in _cut_region(audio, sr, words[gap - 1].end, words[gap].start))
                 cuts.append(_Cut(gap, a, b, want, a))
                 at = b
             done = at
@@ -408,7 +475,7 @@ def apply_markup(
     audio = np.asarray(audio, dtype=np.float32)
     duration = len(audio) / sr
     timing = _fit_timing(timing, duration)
-    plan = _Plan(timing, doc, config, duration)
+    plan = _Plan(timing, doc, config, duration, find_pauses(audio, sr, min_s=0.02))
     time_map, f0_edit = plan.time_map(), plan.f0_edit()
 
     out, warped = audio, timing
