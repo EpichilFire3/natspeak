@@ -1,64 +1,138 @@
-"""Independent judge: transcribe a private dataset of WAVs with whisper-large-v3, language forced per item."""
+"""Independent judge: transcribe a private dataset of WAVs, language forced per item.
+
+Engine "whisper": openai/whisper-large-v3 on every clip.
+Engine "indic": AI4Bharat IndicConformer (per language, public MIT ONNX export by OpenVoiceOS) on hi, mr, gu.
+"""
+import gc
 import glob
 import json
 import os
+import subprocess
+import sys
 import time
+import zlib
 
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "onnxruntime-gpu==1.32.0", "onnx-asr==0.13.0"], check=True)
+
+import numpy as np
 import soundfile as sf
 import torch
 import torchaudio
-from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
+from huggingface_hub import snapshot_download
+from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
 T0 = time.time()
 RUN_ID = "__RUN_ID__"
-MODEL = "openai/whisper-large-v3"
 OUT = "/kaggle/working"
+WHISPER = "openai/whisper-large-v3"
+INDIC = "OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-{}-onnx"
 
 found = [p for p in glob.glob("/kaggle/input/**/run_id.txt", recursive=True) if open(p).read().strip() == RUN_ID]
 assert found, f"attached dataset is stale: no run_id.txt with {RUN_ID}"
 ROOT = os.path.dirname(found[0])
 items = [json.loads(x) for x in open(f"{ROOT}/manifest.jsonl", encoding="utf-8") if x.strip()]
-print("items", len(items), flush=True)
+engines = json.load(open(f"{ROOT}/engines.json"))
+print("items", len(items), "engines", engines, flush=True)
 
-proc = AutoProcessor.from_pretrained(MODEL)
-model = AutoModelForSpeechSeq2Seq.from_pretrained(MODEL, dtype=torch.float16).to("cuda").eval()
-asr = pipeline("automatic-speech-recognition", model=model, tokenizer=proc.tokenizer,
-               feature_extractor=proc.feature_extractor, dtype=torch.float16, device=0)
-load_s = time.time() - T0
-print(f"model ready {load_s:.0f}s", flush=True)
 
-gpu_s, audio_s, no_words = 0.0, 0.0, 0
-with open(f"{OUT}/transcripts.jsonl", "w", encoding="utf-8") as fh:
-    for n, it in enumerate(items):
-        x, sr = sf.read(f"{ROOT}/{it['path']}", dtype="float32", always_2d=True)
-        x = torch.from_numpy(x.mean(axis=1))
-        if sr != 16000:
-            x = torchaudio.functional.resample(x, sr, 16000)
-        x = x.numpy()
-        audio = len(x) / 16000
-        kw = {"language": it["language"].split("-")[0], "task": "transcribe"}
-        extra = {"chunk_length_s": 30} if audio > 30 else {}
+def load_audio(path):
+    x, sr = sf.read(f"{ROOT}/{path}", dtype="float32", always_2d=True)
+    x = torch.from_numpy(x.mean(axis=1))
+    if sr != 16000:
+        x = torchaudio.functional.resample(x, sr, 16000)
+    return x.numpy().astype(np.float32)
+
+
+def pieces(x):
+    return [x[i:i + 30 * 16000] for i in range(0, max(len(x), 1), 30 * 16000)]
+
+
+def looping(text):
+    raw = text.encode()
+    return len(raw) > 80 and len(raw) / len(zlib.compress(raw)) > 3.0
+
+
+stats = {"clips": len(items), "models": {}}
+fh = open(f"{OUT}/transcripts.jsonl", "w", encoding="utf-8")
+
+
+def emit(name, subset, transcribe, load_s):
+    gpu_s = audio_s = 0.0
+    retried = 0
+    for n, it in enumerate(subset):
+        x = load_audio(it["path"])
         t = time.time()
-        try:
-            r = asr({"raw": x, "sampling_rate": 16000}, return_timestamps="word", generate_kwargs=kw, **extra)
-        except Exception as e:  # noqa: BLE001 - keep the text even if word timing fails
-            no_words += 1
-            if no_words <= 3:
-                print("word timestamps failed:", repr(e)[:300], flush=True)
-            r = asr({"raw": x, "sampling_rate": 16000}, return_timestamps=audio > 30, generate_kwargs=kw, **extra)
-            r.pop("chunks", None)
+        text, again = transcribe(x, it["language"].split("-")[0])
         gpu_s += time.time() - t
-        audio_s += audio
-        row = {"id": it["id"], "model": MODEL, "text": r["text"].strip()}
-        if r.get("chunks"):
-            row["words"] = [{"word": c["text"].strip(), "start": c["timestamp"][0], "end": c["timestamp"][1]}
-                            for c in r["chunks"]]
+        audio_s += len(x) / 16000
+        row = {"id": it["id"], "model": name, "text": text}
+        if again:
+            retried += 1
+            row["retried_for_repetition"] = True
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
         if (n + 1) % 100 == 0:
-            print(f"{n + 1}/{len(items)} {gpu_s:.0f}s", flush=True)
+            print(f"{name} {n + 1}/{len(subset)} {gpu_s:.0f}s", flush=True)
+    fh.flush()
+    stats["models"][name] = {
+        "clips": len(subset), "audio_seconds": round(audio_s, 1), "model_load_seconds": round(load_s, 1),
+        "transcribe_seconds": round(gpu_s, 1),
+        "gpu_seconds_per_audio_minute": round(60 * gpu_s / max(audio_s, 1e-9), 2), "retried": retried,
+    }
+    print("STATS", name, json.dumps(stats["models"][name]), flush=True)
 
-stats = {"model": MODEL, "clips": len(items), "audio_seconds": round(audio_s, 1), "model_load_seconds": round(load_s, 1),
-         "transcribe_seconds": round(gpu_s, 1), "gpu_seconds_per_audio_minute": round(60 * gpu_s / max(audio_s, 1e-9), 2),
-         "clips_without_word_times": no_words}
+
+if "whisper" in engines:
+    t = time.time()
+    proc = AutoProcessor.from_pretrained(WHISPER)
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(WHISPER, dtype=torch.float16).to("cuda").eval()
+
+    def whisper(x, lang):
+        kw = {"language": lang, "task": "transcribe", "num_beams": 1}
+
+        def run(extra):
+            out = []
+            for part in pieces(x):
+                feats = proc.feature_extractor(part, sampling_rate=16000, return_tensors="pt").input_features
+                with torch.inference_mode():
+                    ids = model.generate(feats.to("cuda", torch.float16), **kw, **extra)
+                out.append(proc.batch_decode(ids, skip_special_tokens=True)[0].strip())
+            return " ".join(out)
+
+        text = run({})
+        return (run({"no_repeat_ngram_size": 4}), True) if looping(text) else (text, False)
+
+    emit(WHISPER, items, whisper, time.time() - t)
+    del model
+    gc.collect()
+    torch.cuda.empty_cache()
+
+if "indic" in engines:
+    try:
+        import onnx_asr
+        import onnxruntime as ort
+
+        ort.preload_dlls()
+        for code in ("hi", "mr", "gu"):
+            subset = [i for i in items if i["language"].startswith(code)]
+            if not subset:
+                continue
+            t = time.time()
+            repo = INDIC.format(code)
+            path = snapshot_download(repo, local_dir=f"/tmp/indic-{code}", ignore_patterns=["*.int8.onnx"])
+            providers = ort.InferenceSession(f"{path}/model.onnx", providers=["CUDAExecutionProvider"]).get_providers()
+            print(code, "onnxruntime providers", providers, flush=True)
+            assert providers[0] == "CUDAExecutionProvider", "IndicConformer would run on the CPU"
+            asr = onnx_asr.load_model("nemo-conformer-ctc", path, providers=["CUDAExecutionProvider"])
+
+            def indic(x, lang, asr=asr):
+                return " ".join(asr.recognize(part, sample_rate=16000).strip() for part in pieces(x)), False
+
+            emit(repo, subset, indic, time.time() - t)
+    except Exception as e:  # noqa: BLE001 - keep the Whisper transcripts if the second engine breaks
+        print("INDIC FAILED", repr(e)[:800], flush=True)
+        stats["indic_error"] = repr(e)[:800]
+
+fh.close()
+stats["total_seconds"] = round(time.time() - T0, 1)
 json.dump(stats, open(f"{OUT}/stats.json", "w"), indent=1)
-print("STATS", json.dumps(stats), flush=True)
+print("DONE", stats["total_seconds"], flush=True)

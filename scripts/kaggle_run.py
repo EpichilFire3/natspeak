@@ -84,7 +84,12 @@ def run_kernel(kernel_dir: Path, timeout_s: int, datasets: list[str] | None = No
     run_id = run_id or uuid.uuid4().hex[:8]
     with tempfile.TemporaryDirectory() as tmp:
         ref = stage(kernel_dir, Path(tmp), user, run_id, datasets or [])
-        out = kg("kernels", "push", "-p", tmp, "--accelerator", "NvidiaTeslaT4", "-t", str(timeout_s))
+        for _ in range(60):  # the account allows two GPU sessions at once; wait for a slot
+            out = kg("kernels", "push", "-p", tmp, "--accelerator", "NvidiaTeslaT4", "-t", str(timeout_s), check=False)
+            if "session count" not in out:
+                break
+            print("both GPU slots are busy; retrying in 60 s", flush=True)
+            time.sleep(60)
     print(out.strip(), flush=True)
     if "successfully pushed" not in out:
         sys.exit("push was refused")
@@ -135,6 +140,7 @@ def read_log(log: str) -> tuple[str, float]:
 
 def words(text: str) -> list[str]:
     text = unicodedata.normalize("NFC", text).lower()
+    text = "".join(str(unicodedata.digit(c)) if unicodedata.category(c) == "Nd" else c for c in text)
     kept = "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in text if c not in "'’\u200c\u200d")
     return kept.split()
 
@@ -169,7 +175,8 @@ def upload_dataset(folder: Path, user: str, slug: str) -> str:
     sys.exit(f"dataset never became ready: {status}")
 
 
-def judge(audio_dir: Path, manifest: Path, out_file: Path | None, slug: str, timeout_s: int) -> None:
+def judge(audio_dir: Path, manifest: Path, out_file: Path | None, slug: str, timeout_s: int,
+          engines: list[str]) -> None:
     rows = [json.loads(x) for x in manifest.read_text(encoding="utf-8").splitlines() if x.strip()]
     if not rows or len({r["id"] for r in rows}) != len(rows):
         sys.exit("manifest is empty or has duplicate ids")
@@ -186,6 +193,7 @@ def judge(audio_dir: Path, manifest: Path, out_file: Path | None, slug: str, tim
                 # Only these three fields leave the laptop; references stay here.
                 fh.write(json.dumps({"id": r["id"], "path": name, "language": r["language"]}) + "\n")
         (folder / "run_id.txt").write_text(run_id)
+        (folder / "engines.json").write_text(json.dumps(engines))
         ref = upload_dataset(folder, username(), slug)
     dest = run_kernel(ROOT / "kaggle" / "judge", timeout_s, [ref], run_id, tail=25)
     got = [json.loads(x) for x in (dest / "transcripts.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -222,12 +230,13 @@ def main() -> None:
     j.add_argument("--out", type=Path)
     j.add_argument("--dataset", default="va-judge-audio")
     j.add_argument("--timeout", type=int, default=2400)
+    j.add_argument("--engines", default="whisper,indic", help="comma list: whisper, indic")
     sub.add_parser("quota")
     a = ap.parse_args()
     if a.cmd == "run":
         run_kernel(a.kernel_dir.resolve(), a.timeout)
     elif a.cmd == "judge":
-        judge(a.audio_dir, a.manifest, a.out, a.dataset, a.timeout)
+        judge(a.audio_dir, a.manifest, a.out, a.dataset, a.timeout, a.engines.split(","))
     else:
         print(kg("quota").strip())
 
