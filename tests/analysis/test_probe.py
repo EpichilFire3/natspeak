@@ -8,19 +8,31 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from voice_ai.adapt.models import CapabilityRow, Need
 from voice_ai.analysis.measures import f0_track, find_pauses, measure_clip
 from voice_ai.analysis.probe import (
     Outcome,
     ProbeCall,
+    StudyGuard,
+    StudyVendor,
     Sweep,
     Target,
+    boundary_index,
+    capability_rows,
     change,
+    collect,
     expand_plan,
+    f0_join_jump,
     judge,
     load_plan,
     mark_cut_off,
     noise_sd,
+    ordered_calls,
+    pace_factors,
+    pace_verdict,
+    punct_pauses,
     run_probe,
+    write_results,
 )
 from voice_ai.audio import write_wav
 from voice_ai.cache.store import CacheStore
@@ -34,6 +46,8 @@ from voice_ai.contracts import (
     Verdict,
     WordSpan,
 )
+from voice_ai.cost.guard import CostGuard, OverBudget
+from voice_ai.providers.registry import get_provider
 
 PLAN = Path(__file__).parents[2] / "config" / "probe_plan.yaml"
 
@@ -551,3 +565,162 @@ def test_measures_recover_synthetic_truth(text):
 
     rise = measure_clip(made.audio, made.sr)["final_rise_st"]
     assert rise > 3 if text.endswith("?") else rise < 1
+
+
+# --- the live study, run on the synthetic voice -------------------------------------------------------
+
+
+def _study(**vendor):
+    study = load_plan(PLAN).study
+    fields = {"provider": "synthetic", "model": "synthetic-v1", "pace_param": "pace",
+              "pace_values": [0.75, 1.25], "pace_sentences": 1, "punct_sentences": {"hi-IN": 1},
+              "value_sentences": 1, "repeat_sentences": 1, "repeat_takes": 1}
+    return study.model_copy(update={"vendors": [StudyVendor(**{**fields, **vendor})]})
+
+
+def test_study_calls_are_ordered_so_a_cap_cuts_the_least_important():
+    study = _study(context=True, seed_sentences=1)
+    calls = ordered_calls(study, "synthetic")
+    sections = [c.section for c in calls if not c.take and c.section != "seed"]
+    assert sections == sorted(sections, key=["pace", "punct", "value", "join"].index)
+    assert all(c.section in ("pace", "seed", "join") for c in calls[-3:])
+    assert ordered_calls(study, "synthetic", limit=3) == calls[:3]
+    punct = {c.variant: c.request.text for c in calls if c.section == "punct"}
+    assert punct["stop"].count("।") == 2 and "\n" in punct["newline"] and ",," in punct["two_commas"]
+
+
+def test_the_live_plan_keeps_within_its_elevenlabs_cap_for_all_but_the_last_calls():
+    study = load_plan(PLAN).study
+    used = 0
+    for call in ordered_calls(study, "elevenlabs"):
+        used += len(call.request.text)
+        if used > 6000:
+            assert call.take or call.section in ("seed", "join")
+            break
+
+
+def test_boundary_index_matches_letters_not_punctuation_or_word_splits():
+    words = [("Your", 0, 1), ("new", 1, 2), ("address", 2, 3), ("is,", 3, 4), ("Maple", 5, 6)]
+    assert boundary_index("Your new address is", words) == 3
+    assert boundary_index("Your newaddress is", words) == 3
+    assert boundary_index("Something else entirely", words) is None
+    assert boundary_index("Your new", words[:2]) is None  # nothing was heard after the boundary
+
+
+def test_collect_measures_pauses_pace_and_writes_results(tmp_path):
+    study = _study()
+    provider = get_provider("synthetic", out_dir=tmp_path / "audio")
+    records = collect(ordered_calls(study, "synthetic"), {"synthetic": provider},
+                      CacheStore(tmp_path / "cache", "replay"), None, log=lambda m: None)
+    assert {r["status"] for r in records} == {"ok"}
+    marks = punct_pauses(records)["hi-IN"]
+    assert marks["comma"][0] > marks["nothing"][0] + 0.08
+    factors, noise = pace_factors(records)
+    assert noise == 0
+    assert factors["hi-IN"][0.75][0] == pytest.approx(0.75, rel=0.08)
+    assert factors["hi-IN"][1.25][0] == pytest.approx(1.25, rel=0.08)
+    assert pace_verdict(factors["hi-IN"], noise) is Verdict.works
+
+    write_results(records, tmp_path / "out", "2026-12-24")
+    rows = [CapabilityRow.model_validate(r)
+            for r in json.loads((tmp_path / "out" / "capabilities.json").read_text("utf-8"))]
+    assert {r.need for r in rows} == set(Need) and len(rows) == len(Need)
+    with (tmp_path / "out" / "probe.csv").open(encoding="utf-8") as f:
+        written = list(csv.DictReader(f))
+    assert {r["measure"] for r in written} >= {"duration_s", "pause_s"}
+
+
+@pytest.mark.parametrize("factors, verdict", [
+    ({0.7: [0.71, 0.73], 1.3: [1.28, 1.35]}, Verdict.works),
+    ({0.7: [0.98, 1.0], 1.3: [1.01, 0.99]}, Verdict.ignored),
+    ({0.7: [0.72], 1.3: [1.02]}, Verdict.untested),  # one side only
+    ({0.7: [], 1.3: [1.3]}, Verdict.untested),
+])
+def test_pace_verdict(factors, verdict):
+    assert pace_verdict(factors, 0.02) is verdict
+
+
+@pytest.mark.parametrize("factors, noise", [
+    ({0.7: [0.70, 0.72], 1.3: [1.30, 1.28]}, 0.335),  # obeyed, but the noise hides it
+    ({0.85: [0.86, 0.84, 0.85, 0.86], 1.15: [1.15, 1.14, 1.16, 1.15]}, 0.19),
+    ({0.7: [1.0], 1.3: [1.0]}, None),  # no repeats: the noise is unknown
+    ({0.7: [0.7], 0.85: [1.2], 1.3: [1.3]}, 0.05),  # a middle step goes the wrong way
+])
+def test_pace_is_not_judged_when_it_could_not_be_seen(factors, noise):
+    assert pace_verdict(factors, noise) is Verdict.untested
+
+
+def _clip(section, item, variant, take=0, **measured):
+    return {"provider": "sarvam", "model": "bulbul:v3", "voice": "default",
+            "section": section, "item": item,
+            "variant": variant, "take": take, "language": "hi-IN", "status": "ok", **measured}
+
+
+def _pace_clips(speeds, takes=(2.0, 2.0, 2.0), cut=()):
+    clips = []
+    for k in range(4):
+        item = f"s{k}"
+        clips += [_clip("pace", item, "default", t, phonated_s=s, cut_off=0.0) for t, s in enumerate(takes)]
+        clips += [_clip("pace", item, str(x), phonated_s=2.0 / f, cut_off=float(item in cut))
+                  for x, f in speeds.items()]
+    return clips
+
+
+def _row(clips, need):
+    return next(r for r in capability_rows(clips, "2026-12-24") if r.need is need)
+
+
+def test_a_middle_pace_step_that_does_nothing_is_named():
+    row = _row(_pace_clips({0.7: 0.7, 0.85: 0.99, 1.3: 1.3}), Need.request_pace)
+    assert row.verdict is Verdict.works
+    assert row.evidence.startswith("Partly:") and "0.85 in hi-IN" in row.evidence
+
+
+def test_pace_baseline_is_the_median_take_and_unrepeated_runs_are_unknown():
+    factors, noise = pace_factors(_pace_clips({1.3: 1.3}, takes=(1.6, 2.0, 2.0)))
+    assert factors["hi-IN"][1.3][0] == pytest.approx(1.3) and noise == pytest.approx(0.2)
+    assert pace_factors(_pace_clips({1.3: 1.3}, takes=(2.0,)))[1] is None
+    row = _row(_pace_clips({0.7: 1.0, 1.3: 1.0}, takes=(2.0,)), Need.request_pace)
+    assert row.verdict is Verdict.untested
+
+
+def test_clips_that_stop_in_mid_sound_are_reported(tmp_path):
+    clips = _pace_clips({0.7: 0.7, 1.3: 1.3}, cut=("s0",))
+    assert "2 of 20 pace clips stop in mid-sound" in _row(clips, Need.request_pace).evidence
+    write_results(clips, tmp_path, "2026-12-24")
+    with (tmp_path / "probe.csv").open(encoding="utf-8") as f:
+        flags = [r["measured"] for r in csv.DictReader(f) if r["measure"] == "cut_off"]
+    assert len(flags) == 20 and flags.count("1.0") == 2
+
+
+def test_marks_that_do_nothing_are_rarely_called_a_pause():
+    # One clip per mark and language, all drawn from the pauses measured with no mark at all.
+    measured = [0.0, 0.0, 0.01, 0.125, 0.142, 0.162, 0.167, 0.27, 0.285]
+    rng, called = np.random.default_rng(1), 0
+    marks = ["nothing", "comma", "stop", "ellipsis", "dash", "newline", "two_commas"]
+    for _ in range(400):
+        clips = [_clip("punct", f"p{k}", m, pause_s=float(rng.choice(measured)))
+                 for k in range(4) for m in marks]
+        called += _row(clips, Need.punctuation_pause).verdict is Verdict.works
+    assert called / 400 < 0.1
+
+
+def test_f0_join_jump_in_semitones():
+    sr = 16000
+    t = np.arange(sr) / sr
+    low, high = (0.3 * np.sign(np.sin(2 * np.pi * f * t)) for f in (150.0, 300.0))
+    assert f0_join_jump(low, high, sr) == pytest.approx(12, abs=0.2)
+    assert math.isnan(f0_join_jump(low, np.zeros(sr), sr))
+
+
+def test_the_study_guard_stops_at_its_own_cap(tmp_path):
+    shared = CostGuard(tmp_path / "shared.jsonl", max_spend_inr=1000)
+    guard = StudyGuard(tmp_path / "own.jsonl", shared, {"sarvam": 1.0}, {"elevenlabs": 10})
+    key = guard.reserve("sarvam", "bulbul:v3", 100, 0.6)
+    guard.settle(key, "sarvam", "bulbul:v3", 100, 0.6, "ok")
+    with pytest.raises(OverBudget):
+        guard.reserve("sarvam", "bulbul:v3", 100, 0.6)
+    with pytest.raises(OverBudget):
+        guard.reserve("elevenlabs", "eleven_v3", 11, 0.0)
+    assert guard.spent() == {"sarvam": (100, 0.6)}
+    assert shared.totals()[0] == pytest.approx(0.6)

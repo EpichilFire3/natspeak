@@ -1,0 +1,269 @@
+# Live vendor probe: what the APIs give for critical information
+
+Run on 2026-12-24 (ledger times are UTC, so they read 2026-12-23). All text is invented. One voice per model: Sarvam's
+default per model (`shubh`, `shubh_enhi_ads`), ElevenLabs `21m00Tcm4TlvDq8ikWAM`, Gemini `Kore`.
+
+**Limits of this evidence.** Nothing was listened to by a person. Readings were judged from Saaras v4 `verbatim`
+transcripts, so a recogniser error can look like a speech error. Each cell is a handful of clips; anything on fewer
+than five is marked **thin**. Gemini stopped at its first 429 (3 requests a minute on the free tier) after 5 clips.
+
+Files: `capabilities.json` (one row per model and need), `probe.csv` (every clip and measure), `readings.csv` (every
+value transcript with its verdict), `ledger.jsonl` (spend), `examples/*.wav`. `capabilities.json` and `probe.csv`
+rebuild from the cache, free, with `uv run python -m voice_ai.analysis.probe report`. `readings.csv` does not: its
+correct / odd / wrong verdicts were assigned by hand and no code reproduces them. The plan is the `study:` section of `config/probe_plan.yaml`.
+
+## 1. Request-level pace
+
+Achieved speed = speaking time at default / speaking time with the parameter (pauses of 150 ms or more removed).
+Median over sentences. 1.00 means nothing happened.
+
+| Model, parameter | Requested | All (n) | Plain | Digit-heavy | hi | mr | gu | en |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| bulbul:v3 `pace` | 0.70 | 0.69 (16) | 0.69 | 0.72 | 0.75 | 0.71 | 0.69 | 0.68 |
+| | 0.85 | 0.85 (16) | 0.84 | 0.87 | 0.94 | 0.87 | 0.83 | 0.84 |
+| | 1.15 | 1.16 (16) | 1.15 | 1.23 | 1.24 | 1.16 | 1.07 | 1.19 |
+| | 1.30 | 1.33 (16) | 1.36 | 1.31 | 1.36 | 1.34 | 1.20 | 1.36 |
+| bulbul:v4-flash `pace` | 0.70 | 0.75 (16) | 0.74 | 0.75 | 0.82 | 0.75 | 0.71 | 0.74 |
+| | 0.85 | 0.87 (16) | 0.90 | 0.85 | 0.92 | 0.86 | 0.84 | 0.89 |
+| | 1.15 | 1.13 (16) | 1.13 | 1.13 | 1.23 | 1.13 | 1.10 | 1.04 |
+| | 1.30 | 1.34 (16) | 1.34 | 1.33 | 1.29 | 1.39 | 1.27 | 1.33 |
+| eleven_v3 `speed` | 0.70 | 0.98 (8) | 0.98 | 0.94 | 0.92 | 0.98 | 0.94 | 1.00 |
+| | 0.85 | 0.99 (8) | 1.02 | 0.97 | 0.90 | 1.03 | 1.02 | 1.00 |
+| | 1.15 | 1.02 (8) | 1.03 | 0.98 | 0.91 | 1.00 | 1.06 | 1.03 |
+| | 1.20 | 1.00 (8) | 1.04 | 0.96 | 0.98 | 0.98 | 1.03 | 0.99 |
+| eleven_v4 `speed` | 0.70 | 0.99 (8) | 0.99 | 0.99 | 0.97 | 0.99 | 0.99 | 1.02 |
+| | 1.20 | 1.00 (8) | 1.00 | 0.98 | 0.97 | 0.99 | 1.01 | 1.00 |
+
+Per-language columns are 4 clips on Sarvam and 2 on ElevenLabs (**thin**).
+
+- Sarvam obeys `pace` on both models at 0.7 and 1.3, on plain and digit-heavy text, in all four languages. **Mild
+  steps are less reliable** (4 clips per cell, **thin**): less than half of the change asked for came through on
+  bulbul:v3 at 0.85 in Hindi (0.94) and 1.15 in Gujarati (1.07), and on v4-flash at 1.15 in Indian English (1.04).
+  The `capabilities.json` evidence for these rows starts with "Partly". Single clips are noisy: the same request's
+  duration varies by a median 15 to 19% (section 4), and single ratios ran from 0.64 to 1.67.
+- ElevenLabs `speed` did nothing on v4 and nothing visible on v3. Every answer was HTTP 200. The v3 verdict
+  (`ignored`) comes from all four languages together (n=8), and is weaker than v4's: 14 of its 44 pace clips stop in
+  mid-sound (section 4). Without them the medians are 0.99, 1.01, 1.03 and 1.02 (n=4), still no effect, but too few
+  to rule one out. One Hindi digit sentence gave 0.80 to 0.92 at all four speeds, slower even when asked to go
+  faster; its only default clip stops in mid-sound and is shorter (5.2 s) than every other take (5.4 to 6.6 s). The
+  other Hindi sentence gave 0.98 to 1.04.
+- Gemini has no numeric pace. `style: "speak slowly"` gave 0.58 and 0.59, `"speak fast"` gave 1.63 (3 clips, **thin**,
+  no repeats). With "speak slowly" the whole clip grew 2.7 times (pauses grew too). Verdict left `untested`.
+
+How a pace verdict is reached: a sentence's baseline is the median of its default takes; the verdict uses the sentences
+of all languages together, with a margin from their spread and from repeated identical requests. `works` needs both
+outermost values to move the right way by more than the margin; `ignored` needs no value to move beyond it and half of
+the change asked for to be ruled out; anything else, including no repeats, is `untested`.
+
+## 2. Punctuation as a pause lever
+
+The same sentence with one mark at one fixed word boundary. Median silence there, in ms. Sarvam: 3 sentences per
+language (**thin** per language, 12 per column overall). ElevenLabs: 1 sentence per language, 2 for hi-IN on v3
+(**thin** per language; 4 or 5 per cell overall). Sarvam gives no timings, so Saaras word times locate the boundary
+and the silence is measured on the signal. ElevenLabs uses its own character times.
+
+| Mark | v3 bulbul | v4-flash | eleven_v3 | eleven_v4 |
+| --- | --- | --- | --- | --- |
+| nothing | 0 | 0 | 10 | 146 |
+| comma | 301 | 226 | 394 | 424 |
+| full stop / danda | 251 | 259 | 725 | 504 |
+| ellipsis | 281 | 316 | 662 | 502 |
+| dash | 264 | 229 | 427 | 494 |
+| line break | 416 | **544** | 15 | 105 |
+| two commas | 287 | 267 | 415 | 417 |
+| clips per cell | 12 | 12 | 5 | 4 (**thin**) |
+
+By language (hi / mr / gu / en):
+
+| Mark | bulbul:v3 | bulbul:v4-flash | eleven_v3 | eleven_v4 |
+| --- | --- | --- | --- | --- |
+| nothing | 0 / 38 / 0 / 0 | 165 / 150 / 0 / 0 | 142 / 162 / 0 / 10 | 270 / 167 / 125 / 0 |
+| comma | **0** / 320 / 322 / 400 | 312 / 227 / 225 / 225 | 325 / 592 / 277 / 394 | 490 / 415 / 432 / 257 |
+| full stop / danda | 245 / 347 / 253 / 233 | 267 / 265 / 265 / 232 | 554 / 587 / 1050 / 994 | 497 / 650 / 510 / 460 |
+| ellipsis | 210 / 595 / 482 / 287 | 380 / 317 / 230 / 315 | 495 / 772 / 802 / 662 | 522 / 597 / 435 / 482 |
+| dash | 32 / 300 / 372 / 255 | 190 / 300 / 210 / 180 | 426 / 347 / 427 / 705 | 530 / 545 / 457 / 442 |
+| line break | **0** / 670 / 650 / **0** | 552 / 545 / 525 / 542 | 190 / 245 / 0 / 15 | 277 / 20 / 190 / 0 |
+| two commas | **0** / 372 / 287 / 338 | 257 / 270 / 265 / 272 | 422 / 400 / 245 / 570 | 542 / 462 / 257 / 372 |
+
+What to use:
+
+- **bulbul:v4-flash: a line break.** 520 to 597 ms on all 12 clips, the most even lever found. Comma, stop, dash
+  give about a quarter second; ellipsis a little more.
+- **bulbul:v3: the full stop or danda** where a pause must happen (125 to 435 ms, never zero). In Hindi, the median pause
+  for a comma, two commas and a line break was 0 (3 sentences).
+- **ElevenLabs: the full stop or ellipsis** on v3 (per-language medians 0.50 to 1.05 s; comma and dash are shorter,
+  0.28 to 0.71 s). On v4, comma, stop, ellipsis and dash have medians of 0.42 to 0.50 s over all four languages
+  (per language 0.26 to 0.65 s). A line break does little. Two commas are no longer than one.
+- No model offers a way to ask for a given length. Gemini's pause tags were not measured (429).
+
+## 3. Default reading of application-style text
+
+Short sentences with `₹12,450`, `09/01/2027`, `98765 43210`, `OTP 482913`, `6:30 PM`, `KB47D9` (and on Sarvam a
+second set: `₹3,07,500`, `23/11/2027`, `70058 00614`, `006152`, `11:45 AM`, `MH12-PN-0086`). Counts are
+correct / odd / wrong. Wrong: the value is changed or lost. Odd: recoverable, but not how a person would say it in
+that language.
+
+| Kind | bulbul:v3 (8) | bulbul:v4-flash (8) | eleven_v3 (4, **thin**) | eleven_v4 (4, **thin**) |
+| --- | --- | --- | --- | --- |
+| amount | 4 / 4 / 0 | 4 / 4 / 0 | 1 / 1 / 2 | 4 / 0 / 0 |
+| date | 8 / 0 / 0 | 8 / 0 / 0 | 0 / 0 / 4 | 3 / 0 / 1 |
+| time | 2 / 0 / **6** | 2 / 0 / **6** | 1 / 3 / 0 | 4 / 0 / 0 |
+| phone | 8 / 0 / 0 | 8 / 0 / 0 | 3 / 1 / 0 | 4 / 0 / 0 |
+| otp | 8 / 0 / 0 | 8 / 0 / 0 | 1 / 1 / 2 | 4 / 0 / 0 |
+| code | 2 / 6 / 0 | 2 / 6 / 0 | 1 / 2 / 1 | 4 / 0 / 0 |
+| total | 32 / 10 / 6 | 32 / 10 / 6 | 7 / 8 / 9 | 23 / 0 / 1 |
+
+- **Sarvam drops AM and PM** in Hindi, Marathi and Gujarati: all 12 times were read as hour and minute only. English
+  kept it (4 of 4).
+- **Sarvam reads codes' digits in English** inside Hindi, Marathi and Gujarati (`के बी फोर सेवन डी नाइन`), though it
+  reads OTPs and phone numbers in the sentence's language. In Gujarati and Marathi it says the English word
+  "rupees" for `₹`; in Hindi it says रुपये.
+- **eleven_v3 read `09/01/2027` wrongly in all four languages** and often switched to English digits. Its transcripts
+  are the most garbled, so some of these may be the recogniser's trouble with unclear audio.
+- **eleven_v4 read `09/01/2027` as "September first" in en-IN** and as 9 January in the other three.
+- Phone numbers were never read as one cardinal. Whether the grouping is easy to write down was not judged.
+
+## 4. Smaller checks
+
+### Sarvam pitch and loudness (4 sentences per setting, one per language, **thin**)
+
+| Setting | bulbul:v3 | bulbul:v4-flash |
+| --- | --- | --- |
+| `pitch` -0.4, F0 change | -1.8 semitones (-3.3 to -0.1) | -3.1 (-3.2 to -1.6) |
+| `pitch` +0.4 | +3.8 (+1.8 to +7.1) | +1.4 (+0.9 to +3.4) |
+| `loudness` 0.6, level change | -4.4 dB (-4.9 to -3.5) | -4.5 (-5.1 to -4.2) |
+| `loudness` 1.8 | +3.2 dB (+1.9 to +4.3) | +3.9 (+3.0 to +4.6) |
+
+Both move the right way on both models. The unit of `pitch` is not semitones and the step is not even.
+
+### ElevenLabs context for a stitched span
+
+- **eleven_v3 refuses `previous_text` and `next_text`:** HTTP 400 `unsupported_model`, "not yet supported", on 3 of 3.
+- **eleven_v4 accepts them** (1 request, HTTP 200). Its effect on the join was not measured: the 6,000 character cap
+  was reached.
+- F0 jump from the end of the preceding piece to the start of a span requested on its own, v3: **+4.7, +9.7 and +7.7
+  semitones** (hi, gu, en; 3 joins, **thin**). The preceding piece is an unfinished clause, and no unbroken reading
+  was made to compare with, so this shows the size of the seam, not how much of it context would remove.
+
+### Clips that stop in mid-sound (eleven_v3)
+
+**37 of 113 eleven_v3 clips end at speaking level with no decay** (pace 14 of 44, punctuation 10 of 35, readings 9 of
+24, stitching 4 of 6, seed 0 of 4). No clip from the other models does: 0 of 80 eleven_v4, 488 Sarvam, 5 Gemini. The
+median last frame is 10 dB below the clip's loudest on the flagged clips and 68 dB below on eleven_v4. The 9 flagged
+reading clips' transcripts still reach the last word, so this may be a missing fade-out rather than lost words; none
+was listened to. `probe.csv` has the flag per clip (measure `cut_off`).
+
+### Seed, and the spread between identical requests
+
+| Model | Same audio twice? | Duration spread, median (max) | Pause total spread, median (max) | Sentences x takes |
+| --- | --- | --- | --- | --- |
+| bulbul:v3 | no: 0 of 6 repeated sentences; 0 of 2 at `temperature` 0.01 | 19% (30%) | 0 ms (305) | 6 x 3 |
+| bulbul:v4-flash | no, same counts | 15% (25%) | 247 ms (420) | 6 x 3 |
+| eleven_v3 | no, with or without `seed: 7` (0 of 2 seeded pairs) | 8% (9%) | 0 ms (0) | 2 x 3 (**thin**) |
+| eleven_v4 | no (repeats without seed); seed not tested in this run | 2% (3%) | 0 ms (0) | 2 x 2 (**thin**) |
+
+### Timings and latency
+
+Latency is one whole request from this machine, short sentences, one at a time.
+
+| Model | Timings in the answer | Latency median / 90th percentile / max, ms | Clips |
+| --- | --- | --- | --- |
+| bulbul:v3 | none (0 of 244) | 572 / 1074 / 1570 | 244 |
+| bulbul:v4-flash | none (0 of 244) | 383 / 808 / 1090 | 244 |
+| eleven_v3 | character times (113 of 113) | 1427 / 2397 / 2955 | 113 |
+| eleven_v4 | character times (80 of 80) | 1695 / 2765 / 3429 | 80 |
+| gemini-3.8-flash-tts | none (0 of 5) | 3206 / 4412 / 4412 | 5 (**thin**) |
+
+## Friction findings
+
+Each is what an integrator would want, what the API gives, and the evidence.
+
+1. **A pause of a chosen length** before an amount or between digit groups: no model measured has a parameter or tag
+   for it, only punctuation, whose pause ran from 0 to 1,050 ms depending on model, language and mark (section 2).
+2. **The same mark to mean the same pause in every language:** bulbul:v3 gave 0 ms for a comma in Hindi and 320 to
+   400 ms in the other three (3 sentences each, **thin**).
+3. **The documented pause lever to hold across models:** Sarvam's guide lists a line break as "Pause between
+   paragraphs" (quoted in section 6). On bulbul:v4-flash it gave the longest and steadiest pause (544 ms, 12 clips);
+   on v3 the median was 0 in Hindi and English (3 sentences each, **thin**).
+4. **Slow down just the number:** no model offers a span-level rate; `pace` and `speed` act on the whole request.
+5. **A speed control that works, or an error:** ElevenLabs accepted `speed` 0.7 to 1.2 with HTTP 200 and changed
+   nothing on v4 (16 clips) and nothing measurable on v3 (32 clips).
+6. **Stitch a slowed span with context:** `eleven_v3` refuses `previous_text` with a 400, and Sarvam has no such
+   field, so a span sent alone restarts 4.7 to 9.7 semitones higher than where the text before ended (v3, 3 joins,
+   **thin**).
+7. **A time said with its AM or PM:** Sarvam dropped it in 12 of 12 Hindi, Marathi and Gujarati readings of `6:30 PM`
+   and `11:45 AM`, with `enable_preprocessing` off and again in 12 of 12 with it on (section 5).
+8. **A code read in the listener's language:** Sarvam read the digits of codes in English in 12 of 12 Indic readings
+   with preprocessing off. With it on, 8 of 9 repeated readings did the same and 1 was unclear (section 5).
+9. **A date read day first in Indian English:** eleven_v4 said "September first" for `09/01/2027` (1 clip,
+   **thin**); there is no locale or date-order field.
+10. **Digits and currency in the sentence's language:** 17 of 24 eleven_v3 readings were odd or wrong; in 14 of the
+    24 it switched to English digits or words inside an Indic sentence, or garbled the value (4 per kind, **thin**).
+11. **Word timings to check or edit a pause:** Sarvam and Gemini return none, so finding a boundary needs a second,
+    paid speech-to-text or aligner step.
+12. **Repeatable output for testing:** no model returned the same audio twice, seed or not.
+13. **Run-to-run stability:** an identical Sarvam request varied by a median 15 to 19% in duration (6 sentences, 3
+    takes), so a length cap or a rate target cannot be checked once and trusted.
+14. **Enough quota to evaluate:** Gemini's free tier allows 3 speech requests a minute on this model.
+
+15. **A clip that ends cleanly:** 37 of 113 eleven_v3 answers stop at speaking level with HTTP 200 and no warning,
+    so anyone joining clips has to check the ending and add a fade (section 4).
+
+## 5. Sarvam with `enable_preprocessing: true`
+
+Same day, later. Sarvam's guide says to set it for numbers, dates and currency. All 48 `bulbul:v3` value readings and
+16 of the 48 `bulbul:v4-flash` ones (both times, the first code, the first amount; four languages) were synthesised
+again with only that field added, plus 19 pilot lines that had shown a misreading (`bulbul:v3`, `shubh`). Same
+recogniser (Saaras v4 `verbatim`), same hand-judging rule. "Off" is the earlier recording. One take each way.
+Data: `preprocessing.csv`; script: `scripts/probe_preprocessing.py`.
+
+**Readings right, off → on**, by the item's language. Both models together; the denominator is the items run both ways.
+
+| Kind: what counts as right | hi | mr | gu | en |
+| --- | --- | --- | --- | --- |
+| Time: AM/PM said | 0 → 0 of 4 | 0 → 0 of 4 | 0 → 0 of 4 | 4 → 4 of 4 |
+| Code: digits in the sentence's language | 0 → 0 of 3 | 0 → 0 of 3 | 0 → 0 of 3 (1 unclear on) | 3 → 2 of 3 (1 unclear on) |
+| Amount: whole, with the currency word in the language | 3 → 3 of 3 | 0 → 0 of 3 | 0 → 0 of 3 | 3 → 3 of 3 |
+| Date (`v3` only) | 2 → 2 of 2 | 2 → 2 of 2 | 2 → 2 of 2 | 2 → 2 of 2 |
+| Phone (`v3` only) | 2 → 2 of 2 | 2 → 2 of 2 | 2 → 2 of 2 | 2 → 2 of 2 |
+| OTP (`v3` only) | 2 → 2 of 2 | 2 → 2 of 2 | 2 → 2 of 2 | 2 → 2 of 2 |
+
+| Pilot fault (`v3`) | Right off | Right on |
+| --- | --- | --- |
+| Paise said as paise (hi 3, mr 1, gu 1, en 2) | 0 of 7 | 0 of 7 |
+| Clock word not doubled (hi 4, mr 4, gu 3) | 1 of 11 | 1 of 11 |
+| `09/10/2027ના` read as a date | 0 of 1 | 0 of 1 |
+| `₹2.35 લાખ` not read "two point three five" | 0 of 1 | 0 of 1 |
+| House number `42` not read "four two" | 0 of 1 | 0 of 1 |
+
+**The switch fixed nothing we measured.** The transcripts are the same in every respect judged, apart from two new
+doubts, each one clip:
+
+- `bulbul:v4-flash`, gu `KB47D9`: heard as "seven**ty** nine" and `KB479` in three recogniser modes. The D may be
+  lost.
+- `bulbul:v3`, en `MH12-PN-0086`: heard "PM" for "PN" in three modes. M and N sound alike.
+
+One take cannot tie either to the switch. Duration: median on/off ratio 1.03 (`v3` readings), 1.00 (v4-flash), 0.99
+(lines), with single clips from 0.58 to 1.36; identical requests already differ this much (section 4). Latency: median
+617 against 600 ms (`v3`), 361 against 358 ms (v4-flash), measured hours apart. No difference we can see.
+
+**Not tested:** paise, dates, phones and OTPs on v4-flash with it on; the second code and second amount on v4-flash;
+`dict_id`; inputs other than these (for example large numbers without commas, or units). Nobody listened.
+
+**The guide on pauses**, "Punctuation controls pauses", from
+https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/best-practices.md, read 2026-12-24: comma "Short
+pause"; line break "Pause between paragraphs".
+
+`capabilities.json` records the switch under `pronunciation` as `ignored`. Rebuilding that file with
+`analysis.probe report` drops these two rows' changes.
+
+Spend: speech ₹7.87 (2,706 characters), speech-to-text ₹2.99.
+
+## Spend
+
+| What | Used | Cap |
+| --- | --- | --- |
+| Sarvam speech | ₹37.74, 15,098 characters | ₹100 |
+| Sarvam speech-to-text | ₹7.56 | ₹15 |
+| ElevenLabs | 5,992 characters as billed by our ledger (₹45.54 at list price); the account's own counter rose less | 6,000 |
+| Gemini speech | free tier; ₹0.88 at list price | stop at 429 |

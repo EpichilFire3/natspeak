@@ -71,3 +71,102 @@ offline_targets:
       - {param: pitch, values: [30, 70], items: sweep, expect: pitch, neutral: 50, min_effect: 1} # espeak's 0-99 scale
       - {param: pace, values: [0.75, 1.25], items: sweep, expect: rate, neutral: 1, requested: ratio}
       - {param: loudness, values: [0.5, 1.5], items: sweep, expect: level, neutral: 1, min_effect: 1.5}
+
+# The live study behind data/probe/ (run: uv run python -m voice_ai.analysis.probe). All text is invented.
+study:
+  plain:
+    hi-IN: ["आज बारिश के कारण दुकान थोड़ी देर से खुलेगी।", "कृपया अपना सामान काउंटर के पास रख दीजिए।"]
+    mr-IN: ["आज पावसामुळे दुकान थोडे उशिरा उघडेल.", "कृपया तुमचे सामान काउंटरजवळ ठेवा."]
+    gu-IN: ["આજે વરસાદને કારણે દુકાન થોડી મોડી ખૂલશે.", "કૃપા કરીને તમારો સામાન કાઉન્ટર પાસે મૂકો."]
+    en-IN: ["The shop will open a little late today.", "Please leave your bags near the front counter."]
+  digit:
+    hi-IN: ["आपका बिल ₹8,745 है, तारीख 14/03/2027 है।", "मेरा नंबर 70412 58963 है।"]
+    mr-IN: ["तुमचे बिल ₹8,745 आहे, तारीख 14/03/2027 आहे.", "माझा नंबर 70412 58963 आहे."]
+    gu-IN: ["તમારું બિલ ₹8,745 છે, તારીખ 14/03/2027 છે.", "મારો નંબર 70412 58963 છે."]
+    en-IN: ["Your bill is ₹8,745, dated 14/03/2027.", "My number is 70412 58963."]
+  punct:
+    hi-IN:
+      - ["आपका नया पता", "शांति नगर है"]
+      - ["हमारी अगली गाड़ी", "सोमवार को आएगी"]
+      - ["इसके लिए", "रसीद लानी होगी"]
+    mr-IN:
+      - ["तुमचा नवा पत्ता", "शांती नगर आहे"]
+      - ["आमची पुढची गाडी", "सोमवारी येईल"]
+      - ["यासाठी", "पावती आणावी लागेल"]
+    gu-IN:
+      - ["તમારું નવું સરનામું", "શાંતિ નગર છે"]
+      - ["અમારી આગલી ગાડી", "સોમવારે આવશે"]
+      - ["આ માટે", "રસીદ લાવવી પડશે"]
+    en-IN:
+      - ["Your new address is", "Maple Nagar"]
+      - ["Our next van", "arrives on Monday"]
+      - ["For this", "bring the receipt"]
+  stops: {hi-IN: "।", mr-IN: ".", gu-IN: ".", en-IN: "."}
+  carriers:
+    hi-IN: {amount: "राशि {v} है।", date: "तारीख {v} है।", phone: "नंबर {v} है।", otp: "आपका OTP {v} है।",
+            time: "समय {v} है।", code: "कोड {v} है।"}
+    mr-IN: {amount: "रक्कम {v} आहे.", date: "तारीख {v} आहे.", phone: "नंबर {v} आहे.", otp: "तुमचा OTP {v} आहे.",
+            time: "वेळ {v} आहे.", code: "कोड {v} आहे."}
+    gu-IN: {amount: "રકમ {v} છે.", date: "તારીખ {v} છે.", phone: "નંબર {v} છે.", otp: "તમારો OTP {v} છે.",
+            time: "સમય {v} છે.", code: "કોડ {v} છે."}
+    en-IN: {amount: "Amount: {v}.", date: "Date: {v}.", phone: "Phone: {v}.", otp: "Your OTP is {v}.",
+            time: "Time: {v}.", code: "Code: {v}."}
+  values:
+    amount: ["₹12,450", "₹3,07,500"]
+    date: ["09/01/2027", "23/11/2027"]
+    phone: ["98765 43210", "70058 00614"]
+    otp: ["482913", "006152"]
+    time: ["6:30 PM", "11:45 AM"]
+    code: ["KB47D9", "MH12-PN-0086"]
+  join:
+    hi-IN: ["आपका भुगतान मिल गया है, और रसीद संख्या", "चार आठ दो सात", "आपके फ़ोन पर भेज दी गई है।"]
+    gu-IN: ["તમારી ચુકવણી મળી ગઈ છે, અને રસીદ નંબર", "ચાર આઠ બે સાત", "તમારા ફોન પર મોકલ્યો છે."]
+    en-IN: ["We have your payment, and the receipt number is", "four eight two seven", "sent to your phone."]
+  vendors:
+    - &sarvam
+      provider: sarvam
+      model: bulbul:v3
+      pace_param: pace
+      pace_values: [0.7, 0.85, 1.15, 1.3]
+      pace_sentences: 2
+      punct_sentences: {hi-IN: 3, mr-IN: 3, gu-IN: 3, en-IN: 3}
+      value_sentences: 2
+      repeat_sentences: 6
+      repeat_takes: 2
+      seed_sentences: 2
+      seed_params: {temperature: 0.01}
+      level_sweeps: {pitch: [-0.4, 0.4], loudness: [0.6, 1.8]}
+    - {<<: *sarvam, model: bulbul:v4-flash}
+    # ElevenLabs is capped at 6,000 characters for both models together.
+    - provider: elevenlabs
+      model: eleven_v3
+      pace_values: [0.7, 0.85, 1.15, 1.2]
+      pace_sentences: 1
+      punct_sentences: {hi-IN: 2, mr-IN: 1, gu-IN: 1, en-IN: 1}
+      value_sentences: 1
+      repeat_sentences: 2
+      repeat_takes: 2
+      seed_sentences: 2
+      seed_params: {seed: 7}
+      context: true
+    - provider: elevenlabs
+      model: eleven_v4
+      pace_values: [0.7, 1.2]
+      pace_sentences: 1
+      punct_sentences: {hi-IN: 1, mr-IN: 1, gu-IN: 1, en-IN: 1}
+      value_sentences: 1
+      repeat_sentences: 2
+      repeat_takes: 2
+      seed_sentences: 2
+      seed_params: {seed: 7}
+      context: true # only the hi-IN pair was recorded before the cap
+    - provider: gemini
+      model: gemini-3.8-flash-tts
+      pace_param: style
+      pace_values: ["speak slowly", "speak fast"]
+      pace_sentences: 1
+      punct_sentences: {hi-IN: 1, en-IN: 1, mr-IN: 1, gu-IN: 1}
+      extra_variants: {short_pause: " <short pause> ", long_pause: " <long pause> "}
+      value_sentences: 1
+      repeat_sentences: 2
+      repeat_takes: 2

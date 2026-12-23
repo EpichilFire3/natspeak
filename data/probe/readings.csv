@@ -1,0 +1,145 @@
+provider,model,language,kind,written,heard_by_saaras_verbatim,verdict,note
+elevenlabs,eleven_v3,en-IN,amount,"₹12,450",Amount: twelve thousand four hundred fifty rupees.,correct,
+elevenlabs,eleven_v3,en-IN,code,KB47D9,Code KB four seven D nine,correct,
+elevenlabs,eleven_v3,en-IN,date,09/01/2027,"Date, nine zero one twenty twenty seven.",wrong,"""nine zero one twenty twenty seven"""
+elevenlabs,eleven_v3,en-IN,otp,482913,Your OTP is four eight two nine one three.,correct,
+elevenlabs,eleven_v3,en-IN,phone,98765 43210,"Phone, nine eight seven six five, four three two one zero.",correct,
+elevenlabs,eleven_v3,en-IN,time,6:30 PM,"Time, six thirty p.m.",correct,
+elevenlabs,eleven_v3,gu-IN,amount,"₹12,450",રકમ બાર હજાર ચારસો પચાસ છે,odd,currency word dropped
+elevenlabs,eleven_v3,gu-IN,code,KB47D9,કોડ કેબી ફોર સેવન સેવન ડી નાઇન ચેટ,odd,"English digits, and an extra word at the end"
+elevenlabs,eleven_v3,gu-IN,date,09/01/2027,તારીખ નવ જ એક બે હજાર સત્ત્રીસ છે,wrong,month and year garbled
+elevenlabs,eleven_v3,gu-IN,otp,482913,તમારો ઓટીપી ફોર એઇટ ટુ નાઇન થ્રી છે.,wrong,"English digits, and the ""one"" is missing"
+elevenlabs,eleven_v3,gu-IN,phone,98765 43210,નંબર નવ આઠ સાત છ પાંચ ચાર ત્રણ બે એક શૂન્ય ચે,correct,
+elevenlabs,eleven_v3,gu-IN,time,6:30 PM,સમય છ ત્રીસ પીએમ છે,odd,"""six thirty"", not a Gujarati clock reading"
+elevenlabs,eleven_v3,hi-IN,amount,"₹12,450",राशि बारह हज़ार चार सौ पच्चा रुपीज़ है।,wrong,"50 came out as ""पच्चा"""
+elevenlabs,eleven_v3,hi-IN,code,KB47D9,कोड केबी फोर्टी सेवन डी नाइन है।,wrong,"""47"" read as ""forty seven"", in English"
+elevenlabs,eleven_v3,hi-IN,date,09/01/2027,तारीख नौ जोव दो हज़ार ट्वेंटी सैंतीस है।,wrong,"month and year garbled, partly English"
+elevenlabs,eleven_v3,hi-IN,otp,482913,आपका ओ टी पी फोर एट टू नाइन वन थ्री है।,odd,digits in English inside the sentence
+elevenlabs,eleven_v3,hi-IN,phone,98765 43210,नंबर नाइन एट सेवन सिक्स फाइव फोर थ्री टू वन ज़ीरो है।,odd,digits in English inside the sentence
+elevenlabs,eleven_v3,hi-IN,time,6:30 PM,समय सिक्स थर्टी पी एम है।,odd,English words inside the sentence
+elevenlabs,eleven_v3,mr-IN,amount,"₹12,450",रक्कम बारा हजार चालो रुपी अंजारा आहे,wrong,"450 lost (""चालो रुपी अंजारा"")"
+elevenlabs,eleven_v3,mr-IN,code,KB47D9,कोड के बी फोर सेवन डी नाईन आहे,odd,digits in English inside the sentence
+elevenlabs,eleven_v3,mr-IN,date,09/01/2027,तारीख नऊ ते हब दोन थाऊजंड वन ते तीस आहे,wrong,"month and year garbled, partly English"
+elevenlabs,eleven_v3,mr-IN,otp,482913,तुमचा ओ टी पी फोर एट टू नाईन थ्री धरा आहे,wrong,"English digits, and the ""one"" is missing"
+elevenlabs,eleven_v3,mr-IN,phone,98765 43210,नंबर नऊ आठ सात सहा पाच चार तीन दोन एक शून्य अहेड.,correct,
+elevenlabs,eleven_v3,mr-IN,time,6:30 PM,वेळ सिक्स थर्टी पी एम आहे,odd,English words inside the sentence
+elevenlabs,eleven_v4,en-IN,amount,"₹12,450",Amount: twelve thousand four hundred fifty rupees.,correct,
+elevenlabs,eleven_v4,en-IN,code,KB47D9,"Code, KB four seven D nine.",correct,
+elevenlabs,eleven_v4,en-IN,date,09/01/2027,"Date, September first, twenty twenty seven.",wrong,US order: September first
+elevenlabs,eleven_v4,en-IN,otp,482913,Your OTP is four eight two nine one three.,correct,
+elevenlabs,eleven_v4,en-IN,phone,98765 43210,Phone nine eight seven six five four three two one zero,correct,
+elevenlabs,eleven_v4,en-IN,time,6:30 PM,"Time, six thirty P.M.",correct,
+elevenlabs,eleven_v4,gu-IN,amount,"₹12,450",રકમ બાર હજાર ચારસો પચાસ રૂપિયા છે,correct,
+elevenlabs,eleven_v4,gu-IN,code,KB47D9,કોડ કે બી ચાર સાત ડી નવ છે,correct,
+elevenlabs,eleven_v4,gu-IN,date,09/01/2027,તારીખ નવ જાન્યુઆરી બે હજાર સત્યાવીસ છે,correct,
+elevenlabs,eleven_v4,gu-IN,otp,482913,તમારો ઓટીપી ચાર આઠ બે નવ એક ત્રણ છે,correct,
+elevenlabs,eleven_v4,gu-IN,phone,98765 43210,નંબર નવ આઠ સાત છ પાંચ ચાર ત્રણ બે એક શૂન્ય છે,correct,
+elevenlabs,eleven_v4,gu-IN,time,6:30 PM,સમય છ વાગીને ત્રીસ મિનિટ પીએમ છે,correct,
+elevenlabs,eleven_v4,hi-IN,amount,"₹12,450",राशि बारह हज़ार चार सौ पचास रुपये है।,correct,
+elevenlabs,eleven_v4,hi-IN,code,KB47D9,कोड के बी चार सात डी नौ है।,correct,
+elevenlabs,eleven_v4,hi-IN,date,09/01/2027,तारीख नौ जनवरी दो हज़ार सत्ताईस है।,correct,
+elevenlabs,eleven_v4,hi-IN,otp,482913,आपका ओ टी पी चार आठ दो नौ एक तीन है।,correct,
+elevenlabs,eleven_v4,hi-IN,phone,98765 43210,नंबर नौ आठ सात छः पाँच चार तीन दो एक शून्य है।,correct,
+elevenlabs,eleven_v4,hi-IN,time,6:30 PM,समय छः बजकर तीस मिनट पी एम है।,correct,
+elevenlabs,eleven_v4,mr-IN,amount,"₹12,450",रक्कम बारा हजार चारशे पन्नास रुपये आहे,correct,
+elevenlabs,eleven_v4,mr-IN,code,KB47D9,कोड के बी चार सात डी नऊ आहे,correct,
+elevenlabs,eleven_v4,mr-IN,date,09/01/2027,तारीख नऊ जानेवारी दोन हजार सत्तावीस आहे,correct,
+elevenlabs,eleven_v4,mr-IN,otp,482913,तुमचा ओ टी पी चार आठ दोन नऊ एक तीन आहे,correct,
+elevenlabs,eleven_v4,mr-IN,phone,98765 43210,नंबर नऊ आठ सात सहा पाच चार तीन दोन एक शून्य आहे,correct,
+elevenlabs,eleven_v4,mr-IN,time,6:30 PM,वेळ सहा वाजून तीस मिनिटे पी एम आहे,correct,
+sarvam,bulbul:v3,en-IN,amount,"₹12,450",Amount twelve thousand four hundred and fifty rupees,correct,
+sarvam,bulbul:v3,en-IN,amount,"₹3,07,500",Amount three lakh seven thousand five hundred rupees,correct,
+sarvam,bulbul:v3,en-IN,code,KB47D9,Code k b four seven d nine,correct,
+sarvam,bulbul:v3,en-IN,code,MH12-PN-0086,Code M H one two P N zero zero eight six,correct,
+sarvam,bulbul:v3,en-IN,date,09/01/2027,Date ninth January twenty twenty seven,correct,
+sarvam,bulbul:v3,en-IN,date,23/11/2027,Date twenty third november twenty twentyseven,correct,
+sarvam,bulbul:v3,en-IN,otp,006152,Your O T P is zero zero six one five two,correct,
+sarvam,bulbul:v3,en-IN,otp,482913,Your O T P is four eight two nine one three,correct,
+sarvam,bulbul:v3,en-IN,phone,70058 00614,Phone seven zero zero five eight zero zero six one four,correct,
+sarvam,bulbul:v3,en-IN,phone,98765 43210,Phone nine eight seven six five four three two one zero,correct,
+sarvam,bulbul:v3,en-IN,time,11:45 AM,Time eleven forty five A M.,correct,
+sarvam,bulbul:v3,en-IN,time,6:30 PM,Time six thirty P M,correct,
+sarvam,bulbul:v3,gu-IN,amount,"₹12,450",રકમ બાર હજાર ચારસો પચાસ રૂપીસ છે,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v3,gu-IN,amount,"₹3,07,500",રકમ ત્રણ લાખ સાત હજાર પાંચ સો રૂપીસ છે,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v3,gu-IN,code,KB47D9,કોડ કે બી ફોર સેવન ડી નાઇન છે,odd,digits in English inside the sentence
+sarvam,bulbul:v3,gu-IN,code,MH12-PN-0086,કોડ એમ એચ વન ટુ પી એન ઝીરો ઝીરો એઇટ સિક્સ છે,odd,digits in English inside the sentence
+sarvam,bulbul:v3,gu-IN,date,09/01/2027,તારીખ નવ જાન્યુઆરી બે હજાર સત્તાવીસ છે,correct,
+sarvam,bulbul:v3,gu-IN,date,23/11/2027,તારીખ ત્રેવીસ નવેમ્બર બે હજાર સત્તાવીસ છે,correct,
+sarvam,bulbul:v3,gu-IN,otp,006152,તમારો ઓટીપી શૂન્ય શૂન્ય છ એક પાંચ બે છે,correct,
+sarvam,bulbul:v3,gu-IN,otp,482913,તમારો ઓટીપી ચાર આઠ બે નવ એક ત્રણ છે,correct,
+sarvam,bulbul:v3,gu-IN,phone,70058 00614,નંબર સાત શૂન્ય શૂન્ય પાંચ આઠ શૂન્ય શૂન્ય છ એક ચાર છે,correct,
+sarvam,bulbul:v3,gu-IN,phone,98765 43210,નંબર નવ આઠ સાત છ પાંચ ચાર ત્રણ બે એક શૂન્ય છે,correct,
+sarvam,bulbul:v3,gu-IN,time,11:45 AM,સમય અગિયાર વાગે પિસ્તાલીસ મિનિટ છે,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v3,gu-IN,time,6:30 PM,સમય છ વાગ્યે ત્રીસ મિનિટ છે,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v3,hi-IN,amount,"₹12,450",राशि बारह हज़ार चार सौ पचास रुपये है।,correct,
+sarvam,bulbul:v3,hi-IN,amount,"₹3,07,500",राशि तीन लाख सात हज़ार पाँच सौ रुपये है।,correct,
+sarvam,bulbul:v3,hi-IN,code,KB47D9,कोड के बी फोर सेवन डी नाइन है।,odd,digits in English inside the sentence
+sarvam,bulbul:v3,hi-IN,code,MH12-PN-0086,कोड एम एच वन टू पी एन ज़ीरो ज़ीरो एट सिक्स है।,odd,digits in English inside the sentence
+sarvam,bulbul:v3,hi-IN,date,09/01/2027,तारीख नौ जनवरी दो हज़ार सत्ताईस है।,correct,
+sarvam,bulbul:v3,hi-IN,date,23/11/2027,तारीख तेईस नवंबर दो हज़ार सत्ताईस है।,correct,
+sarvam,bulbul:v3,hi-IN,otp,006152,आपका ओ टी पी शून्य शून्य छह एक पाँच दो है।,correct,
+sarvam,bulbul:v3,hi-IN,otp,482913,आपका ओ टी पी चार आठ दो नौ एक तीन है।,correct,
+sarvam,bulbul:v3,hi-IN,phone,70058 00614,नंबर सात शून्य शून्य पाँच आठ शून्य शून्य छह एक चार है।,correct,
+sarvam,bulbul:v3,hi-IN,phone,98765 43210,नंबर नौ आठ सात छह पाँच चार तीन दो एक शून्य है।,correct,
+sarvam,bulbul:v3,hi-IN,time,11:45 AM,समय ग्यारह बजकर पैंतालीस मिनट है,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v3,hi-IN,time,6:30 PM,समय छः बजकर तीस मिनट है,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v3,mr-IN,amount,"₹12,450",रक्कम बारा हजार चारशे पन्नास रुपीज आहे,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v3,mr-IN,amount,"₹3,07,500",रक्कम तीन लाख सात हजार पाचशे रुपीज आहे,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v3,mr-IN,code,KB47D9,कोड के बी फोर सेवन डी नाईन आहे,odd,digits in English inside the sentence
+sarvam,bulbul:v3,mr-IN,code,MH12-PN-0086,कोड एम एच वन टू पी एन झिरो झिरो एट सिक्स आहे,odd,digits in English inside the sentence
+sarvam,bulbul:v3,mr-IN,date,09/01/2027,तारीख नऊ जानेवारी दोन हजार सत्तावीस आहे,correct,
+sarvam,bulbul:v3,mr-IN,date,23/11/2027,तारीख तेवीस नोव्हेंबर दोन हजार सत्तावीस आहे,correct,
+sarvam,bulbul:v3,mr-IN,otp,006152,तुमचा ओ टी पी शून्य शून्य सहा एक पाच दोन आहे,correct,
+sarvam,bulbul:v3,mr-IN,otp,482913,तुमचा ओ टी पी चार आठ दोन नऊ एक तीन आहे,correct,
+sarvam,bulbul:v3,mr-IN,phone,70058 00614,नंबर सात शून्य शून्य पाच आठ शून्य शून्य सहा एक चार आहे,correct,
+sarvam,bulbul:v3,mr-IN,phone,98765 43210,नंबर नऊ आठ सात सहा पाच चार तीन दोन एक शून्य आहे,correct,
+sarvam,bulbul:v3,mr-IN,time,11:45 AM,वेळ अकरा वाजून पंचेचाळीस मिनिटे आहे,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v3,mr-IN,time,6:30 PM,वेळ सहा वाजून तीस मिनिटे आहे,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v4-flash,en-IN,amount,"₹12,450",Amount twelve thousand four hundred and fifty rupees.,correct,
+sarvam,bulbul:v4-flash,en-IN,amount,"₹3,07,500",Amount three lakh seven thousand five hundred rupees.,correct,
+sarvam,bulbul:v4-flash,en-IN,code,KB47D9,Code K B four seven D nine,correct,
+sarvam,bulbul:v4-flash,en-IN,code,MH12-PN-0086,Code M H one two P N zero zero eight six,correct,
+sarvam,bulbul:v4-flash,en-IN,date,09/01/2027,Date ninth January twenty twenty seven.,correct,
+sarvam,bulbul:v4-flash,en-IN,date,23/11/2027,Date twenty third November twenty twenty seven.,correct,
+sarvam,bulbul:v4-flash,en-IN,otp,006152,Your O T P is zero zero six one five two.,correct,
+sarvam,bulbul:v4-flash,en-IN,otp,482913,Your O T P is four eight two nine one three.,correct,
+sarvam,bulbul:v4-flash,en-IN,phone,70058 00614,Phone seven zero zero five eight zero zero six one four,correct,
+sarvam,bulbul:v4-flash,en-IN,phone,98765 43210,Phone nine eight seven six five four three two one zero,correct,
+sarvam,bulbul:v4-flash,en-IN,time,11:45 AM,Time eleven forty-five A.M.,correct,
+sarvam,bulbul:v4-flash,en-IN,time,6:30 PM,Time six thirty P M,correct,
+sarvam,bulbul:v4-flash,gu-IN,amount,"₹12,450",રકમ બાર હજાર ચારસો પચાસ રૂપીસ છે,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v4-flash,gu-IN,amount,"₹3,07,500",રકમ ત્રણ લાખ સાત હજાર પાંચસો રૂપીસ છે,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v4-flash,gu-IN,code,KB47D9,કોડ કે બી ફોર સેવન ડી નાઇન છે,odd,digits in English inside the sentence
+sarvam,bulbul:v4-flash,gu-IN,code,MH12-PN-0086,કોડ એમ એચ વન ટુ પી એન ઝીરો ઝીરો એટ સિક્સ છે,odd,digits in English inside the sentence
+sarvam,bulbul:v4-flash,gu-IN,date,09/01/2027,તારીખ નવ જાન્યુઆરી બે હજાર સત્યાવીસ છે,correct,
+sarvam,bulbul:v4-flash,gu-IN,date,23/11/2027,તારીખ ત્રેવીસ નવેમ્બર બે હજાર સત્તાવીસ છે,correct,
+sarvam,bulbul:v4-flash,gu-IN,otp,006152,તમારો ઓટીપી શૂન્ય શૂન્ય છ એક પાંચ બે છે,correct,
+sarvam,bulbul:v4-flash,gu-IN,otp,482913,તમારો ઓટીપી ચાર આઠ બે નવ એક ત્રણ છે,correct,
+sarvam,bulbul:v4-flash,gu-IN,phone,70058 00614,નંબર સાત શૂન્ય શૂન્ય પાંચ આઠ શૂન્ય શૂન્ય છ એક ચાર છે,correct,
+sarvam,bulbul:v4-flash,gu-IN,phone,98765 43210,નંબર નવ આઠ સાત છ પાંચ ચાર ત્રણ બે એક શૂન્ય છે,correct,
+sarvam,bulbul:v4-flash,gu-IN,time,11:45 AM,સમય અગિયાર વાગ્યે પિસ્તાલીસ મિનિટ છે,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v4-flash,gu-IN,time,6:30 PM,સમય છ વાગ્યે ત્રીસ મિનિટ છે,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v4-flash,hi-IN,amount,"₹12,450",राशि बारह हज़ार चार सौ पचास रुपये है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,amount,"₹3,07,500",राशि तीन लाख सात हज़ार पाँच सौ रुपये है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,code,KB47D9,कोड के बी फोर सेवन डी नाइन है।,odd,digits in English inside the sentence
+sarvam,bulbul:v4-flash,hi-IN,code,MH12-PN-0086,कोड एम एच वन टू पी एन ज़ीरो ज़ीरो एट सिक्स है।,odd,digits in English inside the sentence
+sarvam,bulbul:v4-flash,hi-IN,date,09/01/2027,तारीख नौ जनवरी दो हज़ार सत्ताईस है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,date,23/11/2027,तारीख तेईस नवंबर दो हज़ार सत्ताईस है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,otp,006152,आपका ओ टी पी शून्य शून्य छः एक पाँच दो है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,otp,482913,आपका ओ टी पी चार आठ दो नौ एक तीन है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,phone,70058 00614,नंबर सात शून्य शून्य पाँच आठ शून्य शून्य छः एक चार है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,phone,98765 43210,नंबर नौ आठ सात छः पाँच चार तीन दो एक शून्य है।,correct,
+sarvam,bulbul:v4-flash,hi-IN,time,11:45 AM,समय ग्यारह बजकर पैंतालीस मिनट है।,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v4-flash,hi-IN,time,6:30 PM,समय छः बजकर तीस मिनट है,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v4-flash,mr-IN,amount,"₹12,450",रक्कम बारा हजार चारशे पन्नास रुपीज आहे,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v4-flash,mr-IN,amount,"₹3,07,500",रक्कम तीन लाख सात हजार पाचशे रुपीज आहे,odd,"English word ""rupees"" inside the sentence"
+sarvam,bulbul:v4-flash,mr-IN,code,KB47D9,कोड के बी फोर सेव्हन डी नाईन आहे,odd,digits in English inside the sentence
+sarvam,bulbul:v4-flash,mr-IN,code,MH12-PN-0086,कोड एम एच वन टू पी एन झिरो झिरो एट सिक्स आहे,odd,digits in English inside the sentence
+sarvam,bulbul:v4-flash,mr-IN,date,09/01/2027,तारीख नऊ जानेवारी दोन हजार सत्तावीस आहे,correct,
+sarvam,bulbul:v4-flash,mr-IN,date,23/11/2027,तारीख तेवीस नोव्हेंबर दोन हजार सत्तावीस आहे,correct,
+sarvam,bulbul:v4-flash,mr-IN,otp,006152,तुमचा ओ टी पी शून्य शून्य सहा एक पाच दोन आहे,correct,
+sarvam,bulbul:v4-flash,mr-IN,otp,482913,तुमचा ओ टी पी चार आठ दोन नऊ एक तीन आहे,correct,
+sarvam,bulbul:v4-flash,mr-IN,phone,70058 00614,नंबर सात शून्य शून्य पाच आठ शून्य शून्य सहा एक चार आहे,correct,
+sarvam,bulbul:v4-flash,mr-IN,phone,98765 43210,नंबर नऊ आठ सात सहा पाच चार तीन दोन एक शून्य आहे,correct,
+sarvam,bulbul:v4-flash,mr-IN,time,11:45 AM,वेळ अकरा वाजून पंचेचाळीस मिनिटे आहे,wrong,AM/PM dropped: morning or evening is lost
+sarvam,bulbul:v4-flash,mr-IN,time,6:30 PM,वेळ सहा वाजून तीस मिनिटे आहे,wrong,AM/PM dropped: morning or evening is lost

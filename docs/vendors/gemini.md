@@ -1,8 +1,8 @@
 # Google Gemini: speech-to-text and speech generation (AI Studio API)
 
-**Status: verified on 2026-12-24** with three calls: one Hindi clip from `gemini-3.8-flash-lite-tts`, transcribed by
+**Status: verified on 2026-12-24** with a few calls: one Hindi clip from `gemini-3.8-flash-lite-tts`, transcribed by
 `gemini-transcribe-1` and by `gemini-3.5-flash-lite`. The wrong-key answer was seen live too. Marathi, Gujarati,
-Indian English, `gemini-3.8-flash-tts`, raw PCM, `text_normalization` and `custom_vocabulary` have not been tried.
+Indian English, raw PCM, `text_normalization` and `custom_vocabulary` have not been tried.
 
 | Page | Fetched |
 | --- | --- |
@@ -17,6 +17,10 @@ Everything goes to one address: `POST https://generativelanguage.googleapis.com/
 `v1beta`. We send `"store": false`, so Google does not keep the interaction for later retrieval.
 
 **Privacy:** on the free tier, Google uses what you send to improve its products. Send only invented text there.
+
+The probe (`data/probe/findings.md`) added 5 `gemini-3.8-flash-tts` clips in Hindi and Marathi before stopping: the free
+tier answered 429, "limit: 3 requests per minute". `speech_metadata.style` "speak slowly" gave 0.58 to 0.59 of the
+default speaking speed and "speak fast" 1.63 (3 clips). Pause tags, readings, Gujarati and English were not tried.
 
 ## Speech-to-text
 

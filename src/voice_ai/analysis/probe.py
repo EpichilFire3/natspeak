@@ -21,6 +21,9 @@ Repeat runs
 Identical requests have identical cache keys, so a repeat would replay the first clip. Run k > 0
 therefore uses its own cache folder, `<cache_dir>/_repeats/<k>`. The request the vendor sees is
 unchanged, and one cost guard (with one ledger) covers all the folders.
+
+The live study (`collect`, `capability_rows`) judges less strictly than `judge`: see `pace_verdict`. It
+keeps clips that stop in mid-sound, records the flag in probe.csv and names it in the pace evidence.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -40,7 +44,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..contracts import Capability, ProbeRow, SynthRequest, SynthResult, SynthStatus, TestItem, Verdict
-from .measures import measure_clip
+from .measures import F0_STEP_S, f0_track, find_pauses, measure_clip
 
 if TYPE_CHECKING:
     from ..cache.store import CacheStore
@@ -131,11 +135,45 @@ class Target(_Plan):
     sweeps: list[Sweep] = Field(default_factory=list)
 
 
+class StudyVendor(_Plan):
+    """One vendor model in the live study: which controls to send, and how many sentences of each section."""
+
+    provider: str
+    model: str
+    voice: str = "default"
+    pace_param: str | None = "speed"
+    pace_values: list[float | str] = Field(default_factory=list)
+    pace_sentences: int = 0  # per language, of the plain sentences and again of the digit ones
+    punct_sentences: dict[str, int] = Field(default_factory=dict)  # per language
+    extra_variants: dict[str, str] = Field(default_factory=dict)  # more joiners, e.g. a vendor's pause tag
+    value_sentences: int = 0  # values of each kind, per language
+    repeat_sentences: int = 0  # pace sentences sent again, to see the spread between identical requests
+    repeat_takes: int = 0
+    seed_sentences: int = 0
+    seed_params: dict[str, Any] = Field(default_factory=dict)
+    level_sweeps: dict[str, list[float]] = Field(default_factory=dict)  # pitch, loudness
+    context: bool = False  # previous_text and next_text around a stitched span
+
+
+class Study(_Plan):
+    """The live vendor study (data/probe/): written texts for pace, pauses, values and stitching."""
+
+    plain: dict[str, list[str]]
+    digit: dict[str, list[str]]
+    punct: dict[str, list[tuple[str, str]]]  # (before, after) the one boundary that is varied
+    stops: dict[str, str]  # the sentence-ending mark of each language
+    carriers: dict[str, dict[str, str]]  # language -> value kind -> text with {v}
+    values: dict[str, list[str]]  # value kind -> written forms
+    join: dict[str, tuple[str, str, str]]  # language -> (before, span, after)
+    vendors: list[StudyVendor]
+
+
 class ProbePlan(_Plan):
     version: Literal[1] = 1
     variant: Literal["punctuated", "unpunctuated"] = "punctuated"
     targets: list[Target]
     offline_targets: list[Target] = Field(default_factory=list)
+    study: Study | None = None
 
     def restricted_to(self, name: str, models: Sequence[str] = ()) -> ProbePlan:
         """The plan for one provider: its own targets, or else its default settings only."""
@@ -723,3 +761,582 @@ def run_probe(
 
         summary.charts = draw_charts(rows, judgements, out / "charts")
     return summary
+
+
+# --- live study: pace, punctuation pauses, value readings, stitching ----------------------------------
+
+# What goes at the varied boundary. `{stop}` is the language's full stop or danda.
+JOINERS = {
+    "nothing": " ", "comma": ", ", "stop": "{stop} ", "ellipsis": "... ", "dash": " \u2014 ",
+    "newline": "\n", "two_commas": ",, ",
+}
+
+
+@dataclass(frozen=True)
+class StudyCall:
+    section: str  # pace | punct | value | level | join | seed
+    item: str  # the sentence's id, e.g. hi-plain0
+    variant: str  # default, the parameter's value, the joiner, the value kind or the stitched piece
+    request: SynthRequest
+    take: int = 0  # > 0: the same request again
+    boundary: str = ""  # punct: the text before the varied boundary
+    value: str = ""  # value: what was written
+
+
+def study_calls(study: Study, v: StudyVendor, limit: int | None = None) -> list[StudyCall]:
+    """One vendor model's requests, most important first. `limit` is the pilot: the first few of them."""
+
+    def call(section, item, variant, language, text, params=None, take=0, **extra) -> StudyCall:
+        request = SynthRequest(provider=v.provider, model=v.model, voice=v.voice, text=text,
+                               language=language, params=params or {})
+        return StudyCall(section, item, variant, request, take, **extra)
+
+    calls: list[StudyCall] = []
+    sentences = [
+        (f"{lang[:2]}-{kind}{k}", lang, text)
+        for k in range(v.pace_sentences)
+        for kind, table in (("plain", study.plain), ("digit", study.digit))
+        for lang, texts in table.items() for text in texts[k:k + 1]
+    ]
+    for item, lang, text in sentences:
+        calls.append(call("pace", item, "default", lang, text))
+        calls += [call("pace", item, str(x), lang, text, {v.pace_param: x}) for x in v.pace_values]
+    most = max(v.punct_sentences.values(), default=0)
+    for k in range(most):
+        for lang, pairs in study.punct.items():
+            if k >= min(v.punct_sentences.get(lang, 0), len(pairs)):
+                continue
+            left, right = pairs[k]
+            for name, joiner in {**JOINERS, **v.extra_variants}.items():
+                stop = study.stops[lang]
+                text = left + joiner.format(stop=stop) + right + stop
+                calls.append(call("punct", f"{lang[:2]}-punct{k}", name, lang, text, boundary=left))
+    for k in range(v.value_sentences):
+        for kind, written in study.values.items():
+            for lang, carriers in study.carriers.items():
+                for value in written[k:k + 1]:
+                    calls.append(call("value", f"{lang[:2]}-{kind}{k}", kind, lang,
+                                      carriers[kind].format(v=value), value=value))
+    repeated = sentences[: v.repeat_sentences]
+    for take in range(1, v.repeat_takes + 1):
+        calls += [call("pace", item, "default", lang, text, take=take) for item, lang, text in repeated]
+    for item, lang, text in sentences[: v.seed_sentences]:
+        calls += [call("seed", item, "seeded", lang, text, v.seed_params, take) for take in (0, 1)]
+    for param, values in v.level_sweeps.items():
+        for item, lang, text in [s for s in sentences if "-plain0" in s[0]]:
+            calls += [call("level", item, f"{param}={x:g}", lang, text, {param: x}) for x in values]
+    if v.context:
+        for take in (0, 1):
+            for lang, (before, span, after) in study.join.items():
+                item, seed = f"{lang[:2]}-join", dict(v.seed_params)
+                calls.append(call("join", item, "before", lang, before, seed, take))
+                calls.append(call("join", item, "alone", lang, span, seed, take))
+                context = {**seed, "previous_text": before, "next_text": after}
+                calls.append(call("join", item, "context", lang, span, context, take))
+    return calls if limit is None else calls[:limit]
+
+
+def boundary_index(boundary: str, words: Sequence[tuple[str, float, float]]) -> int | None:
+    """Index of the last timed word before the boundary, matching the text before it letter by letter.
+
+    Punctuation, marks' encoding and the recogniser's own word splits are ignored. None when the words
+    heard do not cover the boundary.
+    """
+    import unicodedata
+    from difflib import SequenceMatcher
+
+    def letters(text: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFD", text.lower())
+                       if unicodedata.category(c)[0] in "LMN")
+
+    wanted = letters(boundary)
+    heard, owner = "", []
+    for i, (text, _, _) in enumerate(words):
+        heard += letters(text)
+        owner += [i] * len(letters(text))
+    blocks = SequenceMatcher(None, wanted, heard, autojunk=False).get_matching_blocks()
+    ends = [(a + size, b + size) for a, b, size in blocks if size]
+    if not ends:
+        return None
+    reached, at = max(((a, b) for a, b in ends), key=lambda e: e[0])
+    if reached < 0.7 * len(wanted):
+        return None
+    index = owner[min(at + len(wanted) - reached, len(owner)) - 1]
+    return index if index + 1 < len(words) else None
+
+
+def boundary_pause(audio: np.ndarray, sr: int, words: Sequence[tuple[str, float, float]],
+                   boundary: str) -> float | None:
+    """Seconds of silence in the signal at the boundary; 0 when the words run on. None: not located.
+
+    The word times only say where to look (from the middle of the word before to the middle of the word
+    after); the silence itself is measured on the audio, down to 30 ms.
+    """
+    i = boundary_index(boundary, words)
+    if i is None:
+        return None
+    lo = (words[i][1] + words[i][2]) / 2
+    hi = (words[i + 1][1] + words[i + 1][2]) / 2
+    inside = [min(b, hi) - max(a, lo) for a, b in find_pauses(audio, sr, min_s=0.03) if b > lo and a < hi]
+    return max(inside, default=0.0)
+
+
+def edge_f0(audio: np.ndarray, sr: int, end: bool, window_s: float = 0.3) -> float:
+    """Median F0 in Hz over the last (`end`) or first `window_s` of voiced frames; NaN if unvoiced."""
+    _, hz = f0_track(audio, sr)
+    voiced = hz[hz > 0]
+    n = int(round(window_s / F0_STEP_S))
+    if voiced.size < 10:
+        return math.nan
+    return float(np.median(voiced[-n:] if end else voiced[:n]))
+
+
+def f0_join_jump(before: np.ndarray, after: np.ndarray, sr: int) -> float:
+    """Semitones from the end of one clip to the start of the next, as they would be heard stitched."""
+    a, b = edge_f0(before, sr, end=True), edge_f0(after, sr, end=False)
+    return 12 * math.log2(b / a) if a > 0 and b > 0 else math.nan
+
+
+def speed_factor(default: dict[str, float], changed: dict[str, float]) -> float:
+    """Achieved speed against the default take of the same text: 1.25 means a quarter faster.
+
+    Pauses of 150 ms or more are left out of both, so this is the rate of the speaking itself.
+    """
+    return default["phonated_s"] / changed["phonated_s"]
+
+
+def pace_verdict(factors: dict[float, list[float]], noise: float | None) -> Verdict:
+    """`factors` maps each requested speed to the achieved factors, one per sentence.
+
+    Each median has a margin (`median_margin`, from the spread over sentences and between identical
+    requests). Without repeats (`noise` None), or with a step moving the wrong way, it is untested.
+    works: at the outermost value of each side the median moved the right way by more than the margin (and
+    at least 5%). A middle step may still do nothing: see `weak_steps`.
+    ignored: no step moved beyond its margin, and at the outermost values even half of the change asked
+    for is ruled out. Too much noise to rule that out is untested, not ignored.
+    """
+    sides = [min(factors), max(factors)]
+    if noise is None or any(not factors.get(x) for x in sides):
+        return Verdict.untested
+    moved = {x: _moved(x, f) for x, f in factors.items() if f}
+    margin = {x: median_margin([v - 1 for v in f], noise) for x, f in factors.items() if f}
+    floor = {x: max(margin[x], 0.05) for x in moved}
+    if any(moved[x] < -floor[x] for x in moved):
+        return Verdict.untested
+    if all(moved[x] > floor[x] for x in sides):
+        return Verdict.works
+    if all(abs(moved[x]) <= floor[x] for x in moved) and all(
+            abs(moved[x]) + margin[x] < abs(x - 1) / 2 for x in sides):
+        return Verdict.ignored
+    return Verdict.untested
+
+
+# Sections in order of importance, so that a spending cap cuts the least important calls.
+_PRIORITY = {"pace": 0, "punct": 1, "value": 2, "level": 3}
+
+
+def ordered_calls(study: Study, provider: str, limit: int | None = None) -> list[StudyCall]:
+    """All of one provider's calls, its models interleaved by importance."""
+    found = [c for v in study.vendors if v.provider == provider for c in study_calls(study, v)]
+
+    def rank(c: StudyCall) -> int:
+        if c.section == "join":
+            return 5 if c.take else 3
+        return 4 if c.take or c.section == "seed" else _PRIORITY[c.section]
+
+    found.sort(key=rank)
+    return found if limit is None else found[:limit]
+
+
+class StudyGuard:
+    """The study's own caps, on top of the shared guard. Its ledger records what the study spent."""
+
+    def __init__(self, ledger: Path, shared: CostGuard, max_inr: dict[str, float],
+                 max_chars: dict[str, int]):
+        from ..cost.guard import CostGuard
+
+        self.own = CostGuard(ledger, max_spend_inr=math.inf, max_chars=max_chars)
+        self.shared, self.max_inr = shared, max_inr
+        self.ledger_path = shared.ledger_path
+        self._ids: dict[str, str] = {}
+
+    def spent(self) -> dict[str, tuple[int, float]]:
+        """(characters, INR) per provider."""
+        rows = {}
+        if self.own.ledger_path.exists():
+            for line in self.own.ledger_path.read_text("utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    rows[row["id"]] = row  # a settlement replaces its reservation
+        out: dict[str, tuple[int, float]] = {}
+        for r in rows.values():
+            chars, inr = out.get(r["provider"], (0, 0.0))
+            out[r["provider"]] = chars + r["chars"], inr + r["cost_inr"]
+        return out
+
+    def estimate(self, provider: str, model: str, n_chars: int) -> float:
+        return self.shared.estimate(provider, model, n_chars)
+
+    def reserve(self, provider: str, model: str, chars: int, cost_inr: float, request_hash: str = "") -> str:
+        from ..cost.guard import OverBudget
+
+        cap = self.max_inr.get(provider)
+        if cap is not None and self.spent().get(provider, (0, 0.0))[1] + cost_inr > cap:
+            raise OverBudget(f"the study's cap of INR {cap} for {provider} is reached")
+        own = self.own.reserve(provider, model, chars, cost_inr, request_hash)
+        key = self.shared.reserve(provider, model, chars, cost_inr, request_hash)
+        self._ids[key] = own
+        return key
+
+    def settle(self, key: str, provider: str, model: str, chars: int, cost_inr: float, status: str,
+               request_hash: str = "") -> None:
+        self.own.settle(self._ids.pop(key), provider, model, chars, cost_inr, status, request_hash)
+        self.shared.settle(key, provider, model, chars, cost_inr, status, request_hash)
+
+
+def collect(calls: Sequence[StudyCall], providers: dict[str, Any], store: CacheStore,
+            guard: Any, transcriber: Any = None, log: Callable[[str], None] = print) -> list[dict[str, Any]]:
+    """Synthesise, measure and (for values and pauses) transcribe each call. One record per call.
+
+    A provider is stopped at its first 402 or 429 and at a spending cap; cached answers still load.
+    """
+    from ..audio import read_wav, sha256_file
+    from ..cache.store import CacheMiss, CacheStore, cached_synth
+    from ..cost.guard import OverBudget
+
+    records, stopped = [], {}
+    for c in calls:
+        r = c.request
+        rec: dict[str, Any] = {
+            "provider": r.provider, "model": r.model, "voice": r.voice, "section": c.section,
+            "item": c.item, "variant": c.variant, "take": c.take, "language": r.language, "text": r.text,
+            "params": r.params, "boundary": c.boundary, "value": c.value, "status": "missing",
+        }
+        records.append(rec)
+        root = store.root / "_repeats" / str(c.take) if c.take else store.root
+        # A stopped vendor still answers from the cache.
+        mode = "replay" if r.provider in stopped else store.mode
+        try:
+            result = cached_synth(providers[r.provider], r, CacheStore(root, mode), guard=guard)
+        except OverBudget as e:
+            stopped[r.provider] = str(e)
+            log(f"stop {r.provider}: {e}")
+            continue
+        except CacheMiss:
+            rec["error"] = stopped.get(r.provider, "not in the cache")
+            continue
+        rec.update(status=result.status.value, code=result.error_code, latency_ms=result.latency_ms,
+                   error=result.error_detail, hash=result.request_hash)
+        if result.status is not SynthStatus.ok or result.audio_path is None:
+            log(f"{r.provider} {r.model} {c.item} {c.variant}: {result.status.value} {result.error_code} "
+                f"{(result.error_detail or '')[:300]}")
+            if result.error_code in (401, 402, 403, 429):
+                stopped[r.provider] = f"HTTP {result.error_code}"
+                log(f"stop {r.provider}: HTTP {result.error_code}")
+            continue
+        audio, sr = read_wav(result.audio_path)
+        rec.update(measure_clip(audio, sr), audio=str(result.audio_path), sr=sr,
+                   audio_sha=sha256_file(result.audio_path))
+        words = [(w.text, w.start, w.end) for w in result.provider_timing.words] \
+            if result.provider_timing else []
+        rec["vendor_words"] = len(words)
+        if transcriber and (c.section == "value" or (c.section == "punct" and not words)):
+            try:
+                heard = transcriber.transcribe(result.audio_path, r.language)
+                rec["transcript"] = heard.text
+                words = words or [(w.text, w.start, w.end) for w in heard.words]
+            except Exception as e:  # noqa: BLE001 - a cap or a refusal must not lose the clips
+                log(f"stt {c.item} {c.variant}: {type(e).__name__}: {str(e)[:200]}")
+        if c.section == "punct":
+            rec["pause_s"] = boundary_pause(audio, sr, words, c.boundary)
+    return records
+
+
+# --- live study: results ------------------------------------------------------------------------------
+
+_MEASURED = {"duration_s": "s", "phonated_s": "s", "pause_total_s": "s", "pause_s": "s",
+             "f0_median_hz": "Hz", "level_dbfs": "dBFS", "cut_off": ""}
+# The parameter or markup each API offers for each need; a need that is not listed is not offered.
+_NATIVE = {
+    "sarvam": {"request_pace": "pace", "punctuation_pause": "punctuation", "pronunciation": "dict_id"},
+    "elevenlabs": {"request_pace": "speed", "punctuation_pause": "punctuation", "seed": "seed",
+                   "continuity": "previous_text,next_text", "word_timings": "with-timestamps",
+                   "span_emphasis": "audio tags", "pronunciation": "pronunciation_dictionary_locators"},
+    "gemini": {"request_pace": "style", "punctuation_pause": "punctuation"},
+}
+PAUSE_EFFECT_S = 0.08  # a mark "draws a pause" when it adds this much over the unmarked sentence
+
+
+def study_rows(records: Sequence[dict[str, Any]]) -> list[ProbeRow]:
+    """probe.csv: one row per clip and measure. `param` is the section, `value` the variant."""
+    rows = []
+    for r in records:
+        if r["status"] == "missing":
+            continue
+        plain = r["section"] == "pace" and r["variant"] == "default"
+        common = {
+            "provider": r["provider"], "model": r["model"], "voice": r["voice"], "item_id": r["item"],
+            "language": r["language"], "status": r["status"], "latency_ms": r.get("latency_ms", 0.0),
+            "request_hash": r.get("hash", ""), "error_detail": r.get("error"),
+            "param": (REPEAT_PARAM if r["take"] else None) if plain else r["section"],
+            "value": (r["take"] or None) if plain else r["variant"] + (f"#{r['take']}" if r["take"] else ""),
+        }
+        found = [(m, u) for m, u in _MEASURED.items() if m in r]
+        if not found:
+            rows.append(ProbeRow(measure="none", **common))
+        for m, unit in found:
+            value = r[m] if r[m] is not None and math.isfinite(r[m]) else None
+            rows.append(ProbeRow(measure=m, measured=value, unit=unit, **common))
+    return rows
+
+
+def pace_factors(
+    records: Sequence[dict[str, Any]],
+) -> tuple[dict[str, dict[float, list[float]]], float | None]:
+    """(language -> requested speed -> achieved factors, the spread between identical requests).
+
+    For one provider and model. A sentence's baseline is the median over all its default takes. The spread
+    is the median over the repeated sentences of (longest - shortest) / median speaking time, or None when
+    no sentence was repeated.
+    """
+    takes: dict[str, list[float]] = defaultdict(list)
+    for r in records:
+        if r["section"] == "pace" and r["variant"] == "default" and r["status"] == "ok":
+            takes[r["item"]].append(r["phonated_s"])
+    spreads = [(max(v) - min(v)) / float(np.median(v)) for v in takes.values() if len(v) > 1]
+    factors: dict[str, dict[float, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for r in records:
+        if r["section"] != "pace" or r["variant"] == "default" or r["status"] != "ok":
+            continue
+        if r["item"] not in takes:
+            continue
+        try:
+            asked = float(r["variant"])
+        except ValueError:
+            continue  # a direction in words has no requested number
+        base = {"phonated_s": float(np.median(takes[r["item"]]))}
+        factors[r["language"]][asked].append(speed_factor(base, r))
+    return factors, float(np.median(spreads)) if spreads else None
+
+
+def _moved(asked: float, achieved: Sequence[float]) -> float:
+    """How far the median moved from 1 in the direction asked for; negative: the wrong way."""
+    return (float(np.median(achieved)) - 1) * (1 if asked > 1 else -1)
+
+
+def weak_steps(factors: dict[float, list[float]]) -> list[float]:
+    """Requested speeds at which the median achieved less than half of the change asked for."""
+    return sorted(x for x, f in factors.items() if f and _moved(x, f) < abs(x - 1) / 2)
+
+
+def _pace_evidence(records: Sequence[dict[str, Any]]) -> tuple[Verdict, list[str], list[float], str]:
+    """(verdict, languages, requested values, evidence) for one model's numeric pace.
+
+    The verdict comes from the sentences of all languages together. A language is listed when its own
+    medians at the outermost values agree with it: a few clips each, so not a verdict of their own.
+    """
+    factors, noise = pace_factors(records)
+    if not factors:
+        said = [r for r in records if r["section"] == "pace" and r["variant"] != "default"
+                and r["status"] == "ok"]
+        return Verdict.untested, [], [], (
+            f"{len(said)} clips with a direction in words and no repeats to set the noise; see findings.md."
+            if said else "No clip.")
+    pooled: dict[float, list[float]] = defaultdict(list)
+    for f in factors.values():
+        for x, v in f.items():
+            pooled[x] += v
+    verdict = pace_verdict(pooled, noise)
+    sides = [min(pooled), max(pooled)]
+    languages = []
+    for lang, f in sorted(factors.items()):
+        if any(not f.get(x) for x in sides):
+            continue
+        if (verdict is Verdict.works and all(_moved(x, f[x]) > 0.05 for x in sides)) or (
+                verdict is Verdict.ignored and all(abs(_moved(x, f[x])) < abs(x - 1) / 2 for x in sides)):
+            languages.append(lang)
+
+    def medians(found: dict[float, list[float]]) -> str:
+        return ", ".join(
+            f"{x:g} gave {float(np.median(v)):.2f} (n={len(v)})" for x, v in sorted(found.items()))
+
+    parts = [f"Achieved speed (speaking time, median) at each requested value: {medians(pooled)}.",
+             "No sentence was repeated, so the noise is unknown." if noise is None
+             else f"Identical requests differ by {100 * noise:.0f}%."]
+    if verdict is Verdict.works:
+        weak = [(f"{x:g}", "all languages") for x in weak_steps(pooled)]
+        weak += [(f"{x:g}", lang) for lang, f in sorted(factors.items()) for x in weak_steps(f)]
+        if weak:
+            parts.insert(0, "Partly: less than half of the change asked for at "
+                         + ", ".join(f"{x} in {lang}" for x, lang in weak) + ".")
+    mine = [r for r in records if r["section"] == "pace" and r["status"] == "ok"]
+    cut = sum(bool(r.get("cut_off")) for r in mine)
+    if cut:
+        kept: dict[float, list[float]] = defaultdict(list)
+        for f in pace_factors([r for r in mine if not r.get("cut_off")])[0].values():
+            for x, v in f.items():
+                kept[x] += v
+        parts.append(f"{cut} of {len(mine)} pace clips stop in mid-sound and are counted here; without them: "
+                     f"{medians(kept) or 'nothing left to compare'}.")
+    return verdict, languages, sorted(pooled), " ".join(parts)
+
+
+def _punct_gains(records: Sequence[dict[str, Any]]) -> dict[str, list[float]]:
+    """language -> per sentence, the pause that a comma and a stop add over the unmarked sentence (s).
+
+    The two marks are fixed in advance: picking the longest of all marks mostly rewards noise.
+    """
+    found: dict[tuple[str, str], dict[str, float]] = defaultdict(dict)
+    for r in records:
+        if r["section"] == "punct" and r.get("pause_s") is not None:
+            found[r["language"], r["item"]][r["variant"]] = r["pause_s"]
+    out: dict[str, list[float]] = defaultdict(list)
+    for (lang, _), marks in sorted(found.items()):
+        marked = [marks[m] for m in ("comma", "stop") if m in marks]
+        if marked and "nothing" in marks:
+            out[lang].append(float(np.mean(marked)) - marks["nothing"])
+    return out
+
+
+def punct_pauses(records: Sequence[dict[str, Any]]) -> dict[str, dict[str, list[float]]]:
+    """language -> mark -> the pauses in seconds at the varied boundary (located ones only)."""
+    out: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for r in records:
+        if r["section"] == "punct" and r.get("pause_s") is not None:
+            out[r["language"]][r["variant"]].append(r["pause_s"])
+    return out
+
+
+def capability_rows(records: Sequence[dict[str, Any]], probed_on: str) -> list[Any]:
+    """One adapt.models.CapabilityRow per (provider, model) in the records and per Need."""
+    from ..adapt.models import CapabilityRow, Need
+
+    rows = []
+    for provider, model in sorted({(r["provider"], r["model"]) for r in records}):
+        mine = [r for r in records if (r["provider"], r["model"]) == (provider, model)]
+        ok = [r for r in mine if r["status"] == "ok"]
+        for need in Need:
+            native = _NATIVE.get(provider, {}).get(need.value)
+            verdict, lo, hi, languages = Verdict.untested, None, None, []
+            evidence = "Not probed." if native else "The API offers nothing for this."
+            if need is Need.request_pace and native:
+                verdict, languages, asked, evidence = _pace_evidence(mine)
+                if verdict is Verdict.works:
+                    lo, hi = min(asked), max(asked)
+            elif need is Need.punctuation_pause and native:
+                gains = _punct_gains(mine)
+                every = [g for found in gains.values() for g in found]
+                pooled_marks: dict[str, list[float]] = defaultdict(list)
+                for marks in punct_pauses(mine).values():
+                    for m, v in marks.items():
+                        pooled_marks[m] += v
+                by_mark = {m: 1000 * float(np.median(v)) for m, v in pooled_marks.items()}
+                evidence = "No clip."
+                if by_mark:
+                    evidence = "Median pause in ms at one word boundary: " + ", ".join(
+                        f"{m} {v:.0f} (n={len(pooled_marks[m])})" for m, v in by_mark.items()) + "."
+                middle = float(np.median(every)) if every else 0.0
+                if len(every) >= MIN_TEXTS and middle >= PAUSE_EFFECT_S and middle > median_margin(every, 0):
+                    verdict = Verdict.works
+                    languages = sorted(k for k, v in gains.items() if np.median(v) >= PAUSE_EFFECT_S)
+                    lo, hi = round(min(by_mark.values())), round(max(by_mark.values()))
+                    evidence += (f" A comma or stop adds a median {1000 * middle:.0f} ms over no mark "
+                                 f"({len(every)} sentences).")
+            elif need is Need.continuity and native:
+                sent = [r for r in mine if r["section"] == "join" and r["variant"] == "context"]
+                refused = [r for r in sent if r["status"] == "rejected"]
+                if refused:
+                    verdict, languages = Verdict.rejected, sorted({r["language"] for r in refused})
+                    evidence = f"HTTP {refused[0]['code']} on {len(refused)} requests: {refused[0]['error']}"
+                elif sent and any(r["status"] == "ok" for r in sent):
+                    evidence = "Accepted (HTTP 200); the audible effect was not measured."
+            elif need is Need.seed:
+                pairs: dict[str, set[str]] = defaultdict(set)
+                count: Counter[str] = Counter()
+                for r in ok:
+                    if r["section"] == "seed":
+                        pairs[r["item"]].add(r["audio_sha"])
+                        count[r["item"]] += 1
+                both = [i for i, n in count.items() if n > 1]
+                if both:
+                    same = sum(len(pairs[i]) == 1 for i in both)
+                    how = "a fixed seed" if native else "temperature 0.01 (there is no seed)"
+                    evidence = (f"With {how}, {same} of {len(both)} pairs of identical requests gave "
+                                "identical audio.")
+                    if native:
+                        verdict = Verdict.works if same == len(both) else Verdict.ignored
+                        languages = sorted({r["language"] for r in ok if r["item"] in both})
+            elif need is Need.word_timings:
+                timed = sum(bool(r.get("vendor_words")) for r in ok)
+                evidence = f"{timed} of {len(ok)} answers carried timings."
+                if native and ok and timed == len(ok):
+                    verdict, languages = Verdict.works, sorted({r["language"] for r in ok})
+            elif need is Need.exact_pause and provider == "gemini":
+                evidence = "Only <short pause> and <long pause>, with no stated length."
+            rows.append(CapabilityRow(
+                provider=provider, model=model, need=need, native=native, verdict=verdict, lo=lo, hi=hi,
+                evidence=evidence, probed_on=probed_on if ok else None, languages=languages))
+    return rows
+
+
+def write_results(records: Sequence[dict[str, Any]], out: Path, probed_on: str) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    _write_csv(study_rows(records), out / "probe.csv")
+    rows = [r.model_dump(mode="json") for r in capability_rows(records, probed_on)]
+    (out / "capabilities.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", "utf-8")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Run one provider of the study. The cache mode comes from KIT_CACHE_MODE."""
+    import argparse
+
+    from ..cache.store import CacheStore, adapter_version, request_hash
+    from ..cost.guard import CostGuard
+    from ..providers.registry import get_provider
+    from ..stt.registry import get_transcriber
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("provider", choices=["sarvam", "elevenlabs", "gemini", "report"],
+                        help="report: rebuild the result files from the cache, sending nothing")
+    parser.add_argument("--plan", default="config/probe_plan.yaml")
+    parser.add_argument("--limit", type=int, help="pilot: only the first N calls")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--out", default="data/probe")
+    args = parser.parse_args(argv)
+    study = load_plan(args.plan).study
+    out = Path(args.out)
+    if args.provider == "report":
+        store = CacheStore(mode="replay")
+        guard = StudyGuard(out / "ledger.jsonl", CostGuard.from_settings(), {}, {})
+        records = []
+        for name in ("sarvam", "elevenlabs", "gemini"):
+            records += collect(ordered_calls(study, name), {name: get_provider(name)}, store, guard,
+                               get_transcriber("sarvam", store=store, guard=guard), log=lambda m: None)
+        last = max(json.loads(line)["time"] for line in
+                   (out / "ledger.jsonl").read_text("utf-8").splitlines())
+        probed = datetime.fromisoformat(last).astimezone().date().isoformat()  # the ledger is in UTC
+        write_results(records, out, probed)
+        print(Counter(r["status"] for r in records))
+        return
+    calls = ordered_calls(study, args.provider, args.limit)
+    provider = get_provider(args.provider)
+    store = CacheStore()
+    new = [c for c in calls if store.get(
+        args.provider, request_hash(c.request, adapter_version(provider))) is None or c.take]
+    chars = sum(len(c.request.text) for c in new)
+    print(f"{len(calls)} calls, at most {len(new)} new, {chars} characters, "
+          f"INR {sum(provider.estimate_cost(c.request) for c in new):.2f} at list price")
+    if args.dry_run:
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    guard = StudyGuard(out / "ledger.jsonl", CostGuard.from_settings(),
+                       {"sarvam": 100.0, "sarvam_stt": 15.0}, {"elevenlabs": 6000})
+    if args.provider == "gemini":
+        provider.http.max_attempts = 1  # the free tier: stop at the first 429, without retrying
+    records = collect(calls, {args.provider: provider}, store, guard,
+                      get_transcriber("sarvam", guard=guard))
+    print(Counter(r["status"] for r in records), guard.spent())
+
+
+if __name__ == "__main__":
+    main()
