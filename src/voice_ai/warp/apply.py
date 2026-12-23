@@ -27,16 +27,20 @@ OVERRUN_S = 0.050  # a timing may run this far past the audio before it counts a
 CUT_SEARCH_S = 0.035  # how far from the timed boundary the signal is searched
 CUT_DIP_DB = 10.0
 # Opening a pause in continuous sound drops twice this much, from the quiet side of the cut: neighbouring
-# sounds overlap there. A `//` syllable gets the same time back in the stretch.
+# sounds overlap there. A `//` syllable gets back in its stretch what the cut takes off its end.
 CUT_TRIM_S = 0.005
+MAX_MAKE_UP_S = 0.025  # a cut further than this into the word means the timing is off, not that sound is lost
 # Consonant noise starting or stopping: the level above the cutoff changes this much between two windows.
 EDGE_HZ = 4000.0
 EDGE_DB = 12.0
 EDGE_WINDOW_S = 0.008
-# Levels below these count as quiet. A start can be faint; a noise dying away has stopped well before -65.
-ONSET_FLOOR_DB = -65.0
-OFFSET_FLOOR_DB = -55.0
+EDGE_FLOOR_DB = -65.0  # anything quieter counts as this, so that steps within silence are not edges
 EDGE_MARGIN_S = 0.002  # stay this far on the quiet side of an edge
+SLIVER_S = 0.025  # noise ending this soon after the cut would be left as a sliver behind the pause
+# The voice is below VOICE_HZ. A noise with the next vowel already under it is not heard on its own.
+VOICE_HZ = 1000.0
+VOICE_DB = 6.0
+VOICE_LEAD_S = 0.004  # the vowel must be there this long before the noise ends to cover it
 
 
 @dataclass
@@ -85,11 +89,12 @@ class _Plan:
         timing: Timing,
         doc: MarkupDoc,
         config: WarpConfig,
-        duration: float,
-        silences: list[tuple[float, float]],
+        audio: np.ndarray,
+        sr: int,
     ):
-        self.timing, self.doc, self.config, self.duration = timing, doc, config, duration
-        self.silences = silences  # in the source audio
+        self.timing, self.doc, self.config, self.duration = timing, doc, config, len(audio) / sr
+        self.audio, self.sr = audio, sr
+        self.silences = find_pauses(audio, sr, min_s=0.02)
         self.extra: list[tuple[float, float, float]] = []  # seconds added to a span, to make up for a cut
         self.warnings: list[str] = []
         self.stretches: list[tuple[float, float, float]] = []
@@ -105,6 +110,7 @@ class _Plan:
                 break
         for tag in doc.tags:
             self._add(tag)
+        self._make_up_for_cuts()
 
     def _add(self, tag: Tag) -> None:
         c = self.config
@@ -114,8 +120,7 @@ class _Plan:
             gap = self._gap(tag)
             if gap and gap not in self.phrases:
                 a, b = self._last_syllable(gap - 1)
-                if self._stretch(tag, a, b, c.phrase_stretch) and self._will_trim(gap):
-                    self.extra.append((a, b, 2 * CUT_TRIM_S))
+                self._stretch(tag, a, b, c.phrase_stretch)
             self.phrases.add(gap)
         elif tag.kind is TagKind.emphasis:
             for i in self._words(tag):
@@ -155,13 +160,28 @@ class _Plan:
             self.stretches.append((a, b, factor))
         return ok
 
-    def _will_trim(self, gap: int) -> bool:
-        """Whether the pause at `gap` will be opened in continuous sound, which drops some of it."""
+    def _make_up_for_cuts(self) -> None:
+        """A word lengthened just before a pause gets back, on its last syllable, what the cut will drop."""
+        c = self.config
+        for gap in self.pause_requests():
+            factor = c.phrase_stretch if gap in self.phrases else 1.0
+            if gap - 1 in self.emphasised:
+                factor *= c.emphasis_stretch
+            if gap and factor > 1 and (lost := self._lost_to_cut(gap)):
+                a, b = self._last_syllable(gap - 1)
+                if b - a >= MIN_SPAN_S:
+                    self.extra.append((a, b, factor * lost))
+
+    def _lost_to_cut(self, gap: int) -> float:
+        """Seconds the pause at `gap` will take off the end of the word before it, judged on the source."""
         words = self.timing.words
         if gap >= len(words):
-            return False
-        lo, hi = words[gap - 1].end - 0.03, words[gap].start + 0.03
-        return not any(min(b, hi) > max(a, lo) for a, b in self.silences)
+            return 0.0
+        lo, hi = words[gap - 1].end, words[gap].start
+        if any(min(b, hi + 0.03) > max(a, lo - 0.03) for a, b in self.silences):
+            return 0.0  # the pause is already there, so no sound is dropped
+        start, _ = _cut_region(self.audio, self.sr, lo, hi)
+        return float(np.clip(lo - start, 0.0, MAX_MAKE_UP_S))
 
     def _words(self, tag: Tag) -> list[int]:
         hit = [
@@ -217,7 +237,9 @@ class _Plan:
         if syls:
             return syls[-1].start, syls[-1].end
         w = self.timing.words[word]
-        self.warnings.append(f"no syllables for {w.text!r}; lengthened the end of the word")
+        message = f"no syllables for {w.text!r}; lengthened the end of the word"
+        if message not in self.warnings:
+            self.warnings.append(message)
         return w.end - min(0.2, w.duration / 2), w.end
 
     def _nucleus(self, word: int) -> tuple[float, float]:
@@ -273,7 +295,7 @@ class _Plan:
 
 
 def _noise_edges(audio: np.ndarray, sr: int, start: float, stop: float) -> list[tuple[float, bool]]:
-    """Where high-frequency noise starts (True) or stops (False) between `start` and `stop`."""
+    """Where high-frequency noise starts (True) or stops (False) between `start` and `stop`, in time order."""
     pad, win = int(0.02 * sr), max(1, int(EDGE_WINDOW_S * sr))
     first = max(0, int(start * sr) - win - pad)
     part = audio[first : int(stop * sr) + win + pad].astype(np.float64)
@@ -281,28 +303,52 @@ def _noise_edges(audio: np.ndarray, sr: int, start: float, stop: float) -> list[
         return []
     high = sosfiltfilt(butter(4, min(EDGE_HZ, 0.3 * sr), "highpass", fs=sr, output="sos"), part)
     total = np.concatenate([[0.0], np.cumsum(high**2)])
-    level = 10 * np.log10((total[win:] - total[:-win]) / win + 1e-12)
+    level = np.maximum(10 * np.log10((total[win:] - total[:-win]) / win + 1e-12), EDGE_FLOOR_DB)
+    change = level[win:] - level[:-win]  # change[i] is the step at sample first + win + i
     edges = []
-    for sign, floor in ((1, ONSET_FLOOR_DB), (-1, OFFSET_FLOOR_DB)):
-        floored = np.maximum(level, floor)
-        step = sign * (floored[win:] - floored[:-win])  # step[i] is at sample first + win + i
+    for sign in (1, -1):
+        step = sign * change
         for a, b in _runs(step >= EDGE_DB):
-            at = (first + win + a + int(np.argmax(step[a:b]))) / sr
+            # A noise dies away gradually: it has ended where the step first counts, not where it is largest.
+            at = (first + win + a + (int(np.argmax(step[a:b])) if sign > 0 else 0)) / sr
             if start <= at <= stop:
                 edges.append((at, sign > 0))
-    return edges
+    return sorted(edges)
+
+
+def _voice_has_started(audio: np.ndarray, sr: int, start: float, end: float) -> bool:
+    """Whether the voice gets clearly louder between `start` and `end` than just before `start`."""
+    pad = int(0.02 * sr)
+    first = max(0, int((start - 0.02) * sr) - pad)
+    part = audio[first : int(end * sr) + pad].astype(np.float64)
+    if len(part) <= 32:
+        return False
+    low = sosfiltfilt(butter(4, min(VOICE_HZ, 0.3 * sr), "lowpass", fs=sr, output="sos"), part)
+    before = low[max(0, int((start - 0.02) * sr) - first) : int(start * sr) - first]
+    after = low[int(start * sr) - first : int(end * sr) - first]
+    if not len(before) or not len(after):
+        return False
+    return bool(np.mean(after**2) > np.mean(before**2) * 10 ** (VOICE_DB / 10))
 
 
 def _cut_region(audio: np.ndarray, sr: int, lo: float, hi: float) -> tuple[float, float]:
     """The audio to drop when a pause is opened between a word ending at `lo` and the next starting at `hi`.
 
     The timing only says roughly where that is, so the signal around it decides: a clear dip in level first,
-    else the quiet side of the nearest start of consonant noise, else the nearest end of it, else the
-    middle of the gap. Cutting just inside a noise would leave a sliver of it beside the pause: a tick.
+    else the quiet side of the nearest start of consonant noise, else whichever side of the middle is
+    quieter, moved on past a noise that is just ending. A cut just inside a noise would leave a sliver of it
+    beside the pause: a tick.
     """
     duration, trim = len(audio) / sr, 2 * CUT_TRIM_S
     middle = min(max((lo + hi) / 2, 0.0), duration)
     start, stop = max(0.0, min(lo, hi) - CUT_SEARCH_S), min(duration, max(lo, hi) + CUT_SEARCH_S)
+
+    edges = _noise_edges(audio, sr, start, stop)
+
+    def in_noise(at: float) -> bool:
+        """A consonant is quieter than the vowels around it, but the middle of one is no place to cut."""
+        before = [up for t, up in edges if t <= at]
+        return bool(before) and before[-1]
 
     win = max(1, int(0.01 * sr))
     a = max(0, int(start * sr) - win // 2)
@@ -312,24 +358,30 @@ def _cut_region(audio: np.ndarray, sr: int, lo: float, hi: float) -> tuple[float
         best = int(np.argmin(power))
         # A dip has louder sound on both sides; the edge between a soft consonant and a vowel does not count.
         rim = min(power[: best + 1].max(), power[best:].max())
-        if power[best] <= rim * 10 ** (-CUT_DIP_DB / 10):
-            at = (a + best + win / 2) / sr
+        at = (a + best + win / 2) / sr
+        if power[best] <= rim * 10 ** (-CUT_DIP_DB / 10) and not in_noise(at):
             return max(0.0, at - CUT_TRIM_S), min(duration, at + CUT_TRIM_S)
 
-    edges = _noise_edges(audio, sr, start, stop)
-    for rising in (True, False):
-        near = [t for t, up in edges if up is rising]
-        if near:
-            at = min(near, key=lambda t: abs(t - middle))
-            at += -EDGE_MARGIN_S if rising else EDGE_MARGIN_S
-            return max(0.0, at - trim), min(duration, at)  # an end of noise gives up its tail, not what follows
+    onsets = [t for t, rising in edges if rising]
+    if onsets:
+        at = max(0.0, min(onsets, key=lambda t: abs(t - middle)) - EDGE_MARGIN_S)
+        return max(0.0, at - trim), at
 
     # No landmark: drop whichever side of the middle is quieter.
     def energy(a: float) -> float:
         return float(np.sum(audio[max(0, int(a * sr)) : int((a + trim) * sr)].astype(np.float64) ** 2))
 
     a = max(0.0, min((middle - trim, middle), key=energy))
-    return a, min(duration, a + trim)
+    b = min(duration, a + trim)
+    for t, rising in edges:  # unless a noise is still dying away there, with no new vowel under it yet
+        end = t + EDGE_MARGIN_S
+        if (
+            not rising
+            and b < end <= middle + SLIVER_S
+            and not _voice_has_started(audio, sr, middle, t - VOICE_LEAD_S)
+        ):
+            a, b = max(0.0, end - trim), min(duration, end)
+    return a, b
 
 
 def _plan_cuts(audio, sr, words: list[WordSpan], requests: dict[int, float]) -> list[_Cut]:
@@ -475,7 +527,7 @@ def apply_markup(
     audio = np.asarray(audio, dtype=np.float32)
     duration = len(audio) / sr
     timing = _fit_timing(timing, duration)
-    plan = _Plan(timing, doc, config, duration, find_pauses(audio, sr, min_s=0.02))
+    plan = _Plan(timing, doc, config, audio, sr)
     time_map, f0_edit = plan.time_map(), plan.f0_edit()
 
     out, warped = audio, timing

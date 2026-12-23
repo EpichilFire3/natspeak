@@ -55,6 +55,7 @@ class _Parser:
         self.open: dict[TagKind, list] = {}
         self.after_tag = False
         self.after_phrase = False
+        self.space_after_tag = False
 
     def _pop_spaces(self) -> None:
         while self.plain and self.plain[-1].isspace():
@@ -74,6 +75,9 @@ class _Parser:
                 self._pop_spaces()
             elif self.after_phrase and _is_word(prev) and _is_word(ch):
                 self.plain.append(" ")  # "a//b" is two words
+        elif self.space_after_tag and ch in _CLOSING_PUNCT:
+            self._pop_spaces()  # the same space, written after the tag instead of before it
+        self.space_after_tag = ch.isspace() and (self.after_tag or self.space_after_tag)
         self.plain.append(ch)
         self.after_tag = self.after_phrase = False
 
@@ -151,7 +155,7 @@ class _Parser:
                 self.char(ch)
                 i += 1
                 continue
-            self.after_tag = True
+            self.after_tag, self.space_after_tag = True, False
         if self.open:
             first = min(self.open.values(), key=lambda t: t[4])
             raise MarkupError(f"unclosed {first[0]} tag", first[4])

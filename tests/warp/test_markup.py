@@ -110,3 +110,10 @@ def test_any_plain_text_can_be_escaped(text):
 
     doc = MarkupDoc(plain_text=text)
     assert parse(render(doc)) == doc
+
+
+@pytest.mark.parametrize("text", ["एक{pitch +3st}{rate 0.85} ।{/pitch}{/rate}", "एक[pause 600ms] ।"])
+def test_space_between_a_tag_and_closing_punctuation_is_dropped(text):
+    doc = parse(text)
+    assert doc.plain_text == "एक।"
+    assert parse(render(doc)) == doc
