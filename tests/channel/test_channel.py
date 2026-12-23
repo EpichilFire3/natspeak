@@ -2,8 +2,10 @@
 
 import importlib
 import shutil
+import subprocess
 import warnings
 from dataclasses import replace
+from functools import lru_cache
 
 import numpy as np
 import pytest
@@ -11,7 +13,7 @@ import pytest
 from voice_ai.analysis.spans import active_level_dbfs
 from voice_ai.channel import PRESETS, ChannelSpec, CodecUnavailable, simulate
 from voice_ai.channel.noise import NOISES, make_noise
-from voice_ai.channel.sim import PACKET_S, alaw_decode, alaw_encode, mulaw_decode, mulaw_encode
+from voice_ai.channel.sim import _FFMPEG, PACKET_S, alaw_decode, alaw_encode, mulaw_decode, mulaw_encode
 from voice_ai.contracts import SynthRequest
 from voice_ai.providers.synthetic import SyntheticProvider
 
@@ -161,17 +163,37 @@ def test_missing_ffmpeg_names_the_fix(speech, codec, monkeypatch, tmp_path):
         simulate(*speech, ChannelSpec("coded", codec=codec))
 
 
-@pytest.mark.ffmpeg
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not on PATH")
-@pytest.mark.parametrize("codec", ["gsm", "amr-nb", "opus"])
+@lru_cache
+def ffmpeg_encoders():
+    exe = shutil.which("ffmpeg")
+    if exe is None:
+        return frozenset()
+    listed = subprocess.run([exe, "-hide_banner", "-encoders"], capture_output=True, text=True, check=True)
+    return frozenset(line.split()[1] for line in listed.stdout.splitlines() if len(line.split()) > 1)
+
+
+def can_encode(codec):
+    """A pytest param that is skipped, with the reason, when this ffmpeg has no encoder for the codec."""
+    encoder = _FFMPEG[codec].encoder
+    missing = encoder not in ffmpeg_encoders()
+    why = f"no ffmpeg on PATH with the encoder {encoder}"
+    return pytest.param(codec, marks=[pytest.mark.ffmpeg, pytest.mark.skipif(missing, reason=why)])
+
+
+def test_missing_encoder_names_the_fix(speech, monkeypatch, tmp_path):
+    fake = tmp_path / "ffmpeg"
+    fake.write_text("#!/bin/sh\necho \"Unknown encoder 'libopencore_amrnb'\" >&2\nexit 1\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    with pytest.raises(CodecUnavailable, match="built without libopencore_amrnb.*libavcodec-extra"):
+        simulate(*speech, ChannelSpec("coded", codec="amr-nb"))
+
+
+@pytest.mark.parametrize("codec", [can_encode(c) for c in ("gsm", "amr-nb", "opus")])
 def test_ffmpeg_codecs(speech, codec):
     spec = ChannelSpec("coded", codec=codec)
     clean, sr = simulate(*speech, ChannelSpec("clean"))
-    try:
-        coded, _ = simulate(*speech, spec)
-    except CodecUnavailable as e:  # ffmpeg is here, but built without this encoder: the error must say so
-        assert "built without" in str(e) and "libavcodec-extra" in str(e)
-        return
+    coded, _ = simulate(*speech, spec)
     assert len(coded) == len(clean) and not np.array_equal(coded, clean)
     assert np.array_equal(coded, simulate(*speech, spec)[0])
     assert abs(active_level_dbfs(coded, sr) - active_level_dbfs(clean, sr)) < 1.5

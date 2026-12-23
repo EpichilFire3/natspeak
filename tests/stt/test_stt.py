@@ -1,6 +1,7 @@
 """Speech-to-text adapters against answers shaped like the documented schemas (docs/vendors/). No network."""
 
 import base64
+import hashlib
 import io
 import json
 import re
@@ -167,6 +168,26 @@ def test_gemini_json_is_checked_strictly(clip, text):
         get_transcriber("gemini").transcribe(clip, "hi-IN", model="gemini-3.5-flash-lite")
 
 
+@respx.mock
+@pytest.mark.parametrize("wrap", [
+    "```json\n{}\n```", "```\n{}\n```", "Here is the transcript: {}", "Set {{x}}:\n{}\nAnything else?",
+    "\n{}\n",
+])
+def test_gemini_json_in_a_fence_or_a_sentence(clip, wrap):
+    text = wrap.format(json.dumps({"transcript": f"{TEXT} {{4}}"}, ensure_ascii=False))
+    respx.post(GEMINI_URL).respond(json=interaction([{"type": "text", "text": text}]))
+    t = get_transcriber("gemini").transcribe(clip, "hi-IN", model="gemini-3.5-flash-lite")
+    assert t.text == f"{TEXT} {{4}}"
+
+
+@respx.mock
+def test_gemini_two_answers_are_not_one(clip):
+    text = '{"transcript": "4"} or {"transcript": "5"}'
+    respx.post(GEMINI_URL).respond(json=interaction([{"type": "text", "text": text}]))
+    with pytest.raises(VendorError, match="found 2"):
+        get_transcriber("gemini").transcribe(clip, "hi-IN", model="gemini-3.5-flash-lite")
+
+
 # --- Failures ---------------------------------------------------------------------------------------------
 
 
@@ -220,6 +241,47 @@ def test_an_unreadable_answer_is_charged_and_kept(clip, tmp_path, name):
     assert ledger(tmp_path)[-1]["status"] == "ok" and ledger(tmp_path)[-1]["cost_inr"] > 0
     [kept] = (tmp_path / f"cache/{name}_stt").glob("*.unreadable.json")
     assert json.loads(kept.read_text()) == {"unexpected": True}
+
+
+@respx.mock
+@pytest.mark.parametrize("name", NAMES)
+def test_an_unreadable_answer_is_never_paid_for_twice(clip, tmp_path, monkeypatch, name):
+    url, answer = VENDORS[name]
+    route = respx.post(url).respond(json={"unexpected": True})
+    stt = get_transcriber(name)
+    for mode in ("record", "record", "replay"):
+        monkeypatch.setenv("KIT_CACHE_MODE", mode)
+        with pytest.raises(VendorError, match="could not read the answer"):
+            stt.transcribe(clip, "hi-IN")
+    assert route.call_count == 1 and len(ledger(tmp_path)) == 2  # reserved, settled
+
+    # A reader that has learned the shape gets the transcript, at the price of the original call.
+    paid = ledger(tmp_path)[-1]["cost_inr"]
+    with monkeypatch.context() as m:
+        m.setattr(type(stt), "_read", lambda self, body, model: ("हाँ", []))
+        t = stt.transcribe(clip, "hi-IN")
+    assert t.text == "हाँ" and t.cost_inr == pytest.approx(paid, abs=1e-6) and t.latency_ms > 0
+    assert stt.transcribe(clip, "hi-IN") == t and route.call_count == 1
+    assert not list((tmp_path / f"cache/{name}_stt").glob("*unreadable*"))
+
+    monkeypatch.setenv("KIT_CACHE_MODE", "live")
+    route.respond(json=answer)
+    assert stt.transcribe(clip, "hi-IN").text == TEXT and route.call_count == 2
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("name", "answer"),
+    [("sarvam", SARVAM | {"transcript": None}), ("groq", GROQ | {"text": None}),
+     ("gemini", interaction([{"type": "text", "text": None}])), ("gemini", interaction([]))],
+)
+def test_a_null_transcript_is_a_vendor_error_and_is_kept(clip, tmp_path, name, answer):
+    respx.post(VENDORS[name][0]).respond(json=answer)
+    with pytest.raises(VendorError, match="could not read the answer") as e:
+        get_transcriber(name).transcribe(clip, "hi-IN")
+    assert e.value.code == 200
+    [kept] = (tmp_path / f"cache/{name}_stt").glob("*.unreadable.json")
+    assert json.loads(kept.read_text("utf-8")) == answer
 
 
 @respx.mock
@@ -302,6 +364,39 @@ def test_cache_key_covers_audio_language_model_and_params(clip, tmp_path):
     renamed.write_bytes(clip.read_bytes())
     stt.transcribe(renamed, "hi-IN")
     assert route.call_count == 4
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("name", "default", "other"),
+    [("sarvam", {"mode": "verbatim"}, {"mode": "translit"}),
+     ("groq", {"temperature": 0.0}, {"temperature": 0.2})],
+)
+def test_a_default_left_out_or_spelled_out_is_paid_once(clip, name, default, other):
+    url, answer = VENDORS[name]
+    route = respx.post(url).respond(json=answer)
+    stt = get_transcriber(name)
+    first = stt.transcribe(clip, "hi-IN")
+    assert stt.transcribe(clip, "hi-IN", **default) == first
+    assert stt.transcribe(clip, "hi-IN", **dict.fromkeys(default)) == first
+    assert route.call_count == 1
+    stt.transcribe(clip, "hi-IN", **other)
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_entries_made_before_defaults_were_in_the_key_still_count(clip, tmp_path):
+    """The key as it was then: no `temperature` in the parameters."""
+    route = respx.post(GROQ_URL).respond(json=GROQ)
+    first = get_transcriber("groq").transcribe(clip, "hi-IN")
+    folder = first.raw_response_path.parent
+    request = json.loads((folder / "request.json").read_text("utf-8"))
+    assert request["params"] == {"temperature": 0}
+    text = json.dumps(request | {"params": {}}, sort_keys=True, ensure_ascii=False)
+    folder.rename(folder.with_name(hashlib.sha256(text.encode()).hexdigest()))
+    assert get_transcriber("groq").transcribe(clip, "hi-IN").text == first.text
+    assert get_transcriber("groq").transcribe(clip, "hi-IN", temperature=0).text == first.text
+    assert route.call_count == 1
 
 
 @respx.mock

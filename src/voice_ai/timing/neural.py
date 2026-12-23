@@ -19,6 +19,7 @@ from scipy.signal import resample_poly
 
 from voice_ai.audio import read_wav, sha256_file
 from voice_ai.contracts import SyllableSpan, Timing, WordSpan
+from voice_ai.text import spoken as numbers
 from voice_ai.text.tokens import tokenize_words
 
 from .aligners import _even_syllables, _interpolate, _syllables_in_words
@@ -48,6 +49,11 @@ _LETTER_NAMES = dict(
         strict=True,
     )
 )
+
+
+# English ordinals that are not just the number and "th".
+_ORDINALS = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth",
+             "nine": "ninth", "twelve": "twelfth"}  # fmt: skip
 
 
 def extra_installed() -> bool:
@@ -89,6 +95,23 @@ def _edges(word: str, language: str) -> list[tuple[int, str]]:
     return [(e.start, e.txt) for e in edges]
 
 
+def _ordinal_stem(unit: WordUnit, follower: WordUnit | None) -> str | None:
+    """What the number of "17th" adds to its suffix: "seventeen", and "fir" for "1st". None for other words.
+
+    The two are separate tokens, and voices read the pair in English whatever the language.
+    """
+    if follower is None or follower.text not in ("st", "nd", "rd", "th"):
+        return None
+    if follower.char_start != unit.char_end:
+        return None
+    digits = unit.spoken.replace(",", "")
+    if not digits.isdecimal() or int(digits) > numbers.MAX_NUMBER:
+        return None
+    *head, last = numbers.cardinal(int(digits), "en-IN").split()
+    ordinal = _ORDINALS.get(last) or (f"{last[:-1]}ieth" if last.endswith("y") else f"{last}th")
+    return " ".join([*head, ordinal.removesuffix(follower.text)])
+
+
 def romanise(units: list[WordUnit], language: str) -> list[Letter]:
     """The letters the model should hear, each tagged with its word and syllable.
 
@@ -99,9 +122,16 @@ def romanise(units: list[WordUnit], language: str) -> list[Letter]:
     for w, unit in enumerate(units):
         ends = np.cumsum([len(s) for s in unit.syllables])
         offset = 0  # position in the spoken words written without spaces, as the syllables are
-        for spoken, _, _ in tokenize_words(unit.spoken or unit.text):
+        said, scale = unit.spoken or unit.text, 1.0
+        stem = _ordinal_stem(unit, units[w + 1] if w + 1 < len(units) else None)
+        if stem is not None:
+            said = stem
+            if language != "en-IN":  # the syllables are those of another language's word: share them out
+                scale = ends[-1] / len(stem.replace(" ", ""))
+        for spoken, _, _ in tokenize_words(said):
             for start, text in _edges(spoken, language):
-                syl = min(int(np.searchsorted(ends, offset + start, side="right")), len(ends) - 1)
+                at = (offset + start) * scale
+                syl = min(int(np.searchsorted(ends, at, side="right")), len(ends) - 1)
                 out += [Letter(c, w, syl) for c in text.lower() if c in LABELS[1:]]
             offset += len(spoken)
     return out

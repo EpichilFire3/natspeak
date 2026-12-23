@@ -22,6 +22,7 @@ class GroqTranscriber(HttpTranscriber):
     name = "groq"
     models = ["whisper-large-v3", "whisper-large-v3-turbo"]
     allowed_params = frozenset({"prompt", "temperature"})
+    default_params = {"temperature": 0}
     adapter_version = "2"
 
     def _send(self, wav: bytes, model: str, language: str, params: dict[str, Any]) -> str:
@@ -29,7 +30,7 @@ class GroqTranscriber(HttpTranscriber):
         form = {
             "model": model, "language": language.split("-")[0], "response_format": "verbose_json",
             "timestamp_granularities[]": ["word", "segment"],
-            "temperature": str(params.get("temperature", 0)),
+            "temperature": str(params["temperature"]),
         }
         if "prompt" in params:
             form["prompt"] = params["prompt"]

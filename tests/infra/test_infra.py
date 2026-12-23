@@ -235,9 +235,9 @@ def test_cli_vendor_in_replay_fails_clearly():
     assert "no cached response for sarvam" in result.output
 
 
-def test_cli_sing_is_a_stub():
-    result = runner.invoke(app, ["sing"])
-    assert result.exit_code == 2 and "not built yet" in result.output
+def test_cli_sing_help():
+    result = runner.invoke(app, ["sing", "--help"])
+    assert result.exit_code == 0 and "Sing lyrics to a line of sargam" in result.output
 
 
 def test_settings_error_does_not_echo_values(monkeypatch):

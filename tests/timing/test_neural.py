@@ -19,6 +19,12 @@ def needs_extra(test):
     return pytest.mark.neural(skip(test))
 
 
+# Romanisation runs no model, so it needs uroman and not torch.
+needs_uroman = pytest.mark.skipif(
+    importlib.util.find_spec("uroman") is None, reason="uroman is not installed"
+)
+
+
 def test_import_does_not_load_torch():
     code = "import sys, voice_ai.timing.neural; sys.exit('torch' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
@@ -49,7 +55,7 @@ def check_letters(units, words, syllables):
         assert ids == sorted(ids) and set(ids) == set(range(len(unit.syllables)))
 
 
-@needs_extra
+@needs_uroman
 def test_hindi_number_hinglish_conjunct_nukta_and_repeats():
     text = "25 Booking पक्का ज़रूरत है है"
     units, words, syllables = romanised(text, "hi-IN")
@@ -60,21 +66,37 @@ def test_hindi_number_hinglish_conjunct_nukta_and_repeats():
     assert syllables[2] == [0, 0, 1, 1, 1, 1]  # प | क्का
 
 
-@needs_extra
+@needs_uroman
 def test_gujarati_words_and_number():
     units, words, syllables = romanised("મારું બિલ ૨૫ રૂપિયા", "gu-IN")
     check_letters(units, words, syllables)
     assert words == ["maarum", "bil", "pacciis", "ruupiyaa"]
 
 
-@needs_extra
+@needs_uroman
 def test_spelled_abbreviation_is_heard_as_letter_names():
     units, words, syllables = romanised("OTP", "en-IN")
     check_letters(units, words, syllables)
     assert words == ["otipi"] and syllables == [[0, 1, 1, 2, 2]]
 
 
-@needs_extra
+@needs_uroman
+@pytest.mark.parametrize(("text", "language", "said"), [
+    ("17th March", "en-IN", ["seventeen", "th", "march"]),
+    ("1st 2nd 3rd", "en-IN", ["fir", "st", "seco", "nd", "thi", "rd"]),
+    ("12th 21st 30th", "en-IN", ["twelf", "th", "twentyfir", "st", "thirtie", "th"]),
+    ("1,000th", "en-IN", ["onethousand", "th"]),
+    ("17th मार्च", "hi-IN", ["seventeen", "th", "maarca"]),
+    ("17th", "mr-IN", ["seventeen", "th"]),
+    ("17 th", "en-IN", ["seventeen", "th"]),
+])  # fmt: skip
+def test_ordinal_digits_are_heard_as_words(text, language, said):
+    units, words, syllables = romanised(text, language)
+    assert words == said
+    check_letters(units, words, syllables)
+
+
+@needs_uroman
 def test_word_with_nothing_to_romanise_has_no_letters():
     _, words, _ = romanised("नमस्ते ॰ जी", "hi-IN")
     assert words == ["namaste", "", "jii"]

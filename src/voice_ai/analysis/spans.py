@@ -1,7 +1,7 @@
 """How one stretch of an utterance (an amount, a phone number) was spoken: rate, pauses, level, pitch.
 
-Measure the clean clip, before any phone-line noise: with noise less than 20 dB below the speech,
-`find_pauses` cannot see the silences.
+Measure the clean clip, before any phone-line noise: with noise less than about 20 dB below the speech,
+`find_pauses` cannot see the silences, and the pauses are reported as None.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from voice_ai.contracts import Timing
+from voice_ai.contracts import Timing, WordSpan
 
 from .measures import _frame_db, _mono, _sounding, f0_track, find_pauses
 
@@ -18,6 +18,9 @@ from .measures import _frame_db, _mono, _sounding, f0_track, find_pauses
 # are shorter, so spans count from 80 ms. A long stop closure can reach that and be counted as a pause.
 SPAN_MIN_PAUSE_S = 0.08
 EDGE_TOLERANCE_S = 0.04  # a pause this close to a span's edge touches it: aligners are no finer
+# From the loudest frame down to the quietest ones. Below this, noise hides pauses or cuts them short
+# (synthetic speech in white, babble and street noise). Clean vendor clips measured 34 dB or more.
+MIN_RANGE_DB = 25.0
 
 
 @dataclass(frozen=True)
@@ -29,9 +32,9 @@ class SpanMeasure:
     duration_s: float  # end - start, inner pauses included
     n_syllables: int | None
     rate_syl_s: float | None  # syllables per second of speaking time, pauses taken out
-    pause_before_s: float  # 0.0 when there is none, and when the span opens the clip
-    pause_after_s: float  # 0.0 when there is none, and when the span closes the clip
-    inner_pauses_s: tuple[float, ...]  # lengths, in order
+    pause_before_s: float | None  # 0.0 when there is none, and when the span opens the text
+    pause_after_s: float | None  # 0.0 when there is none, and when the span closes the text
+    inner_pauses_s: tuple[float, ...]  # lengths, in order; empty, with a note, when noise hides them
     level_db_rel: float | None  # against the active level of the whole utterance
     f0_median_hz: float | None
     notes: tuple[str, ...] = ()
@@ -50,8 +53,10 @@ def _mean_db(db: np.ndarray) -> float:
     return float(10 * np.log10(np.mean(10 ** (db / 10))))
 
 
-def _locate(timing: Timing, char_start: int, char_end: int) -> tuple[float, float, int | None, list[str]]:
-    """(start, end, syllable count, notes) of the characters [char_start, char_end)."""
+def _locate(
+    timing: Timing, char_start: int, char_end: int
+) -> tuple[float, float, int | None, list[str], list[int]]:
+    """(start, end, syllable count, notes, word indexes) of the characters [char_start, char_end)."""
     if char_end <= char_start:
         raise ValueError(f"empty span: {char_start} to {char_end}")
     hit = [i for i, w in enumerate(timing.words) if w.char_start < char_end and w.char_end > char_start]
@@ -84,7 +89,19 @@ def _locate(timing: Timing, char_start: int, char_end: int) -> tuple[float, floa
             count += len(syllables)
     if count is None:
         notes.append("the timing has no syllables for this span, so there is no syllable count or rate")
-    return pieces[0][0], max(end for _, end in pieces), count, notes
+    return pieces[0][0], max(end for _, end in pieces), count, notes, hit
+
+
+def _pauses_hidden(x: np.ndarray, sr: int) -> bool:
+    """True when nothing in the clip is quiet enough for a pause to be told from the background."""
+    if not _sounding(x, sr)[0].any():
+        return False  # a silent clip has no speech to pause
+    db = _frame_db(x, sr)[0]
+    return bool(db.max() - np.percentile(db, 2) < MIN_RANGE_DB)
+
+
+def _middle(word: WordSpan) -> float:
+    return (word.start + word.end) / 2
 
 
 def measure_span(audio: np.ndarray, sr: int, timing: Timing, char_start: int, char_end: int) -> SpanMeasure:
@@ -95,11 +112,17 @@ def measure_span(audio: np.ndarray, sr: int, timing: Timing, char_start: int, ch
     syllables when they are known, and whole when they are not.
     """
     x = _mono(audio)
-    start, end, count, notes = _locate(timing, char_start, char_end)
+    start, end, count, notes, hit = _locate(timing, char_start, char_end)
+
+    first, last = timing.words[hit[0]], timing.words[hit[-1]]
+    previous = timing.words[hit[0] - 1] if hit[0] else None
+    following = timing.words[hit[-1] + 1] if hit[-1] + 1 < len(timing.words) else None
 
     before = after = silent = 0.0
     inner = []
-    for a, b in find_pauses(x, sr, min_s=SPAN_MIN_PAUSE_S):
+    hidden = _pauses_hidden(x, sr)
+    pauses = [] if hidden else find_pauses(x, sr, min_s=SPAN_MIN_PAUSE_S)
+    for a, b in pauses:
         silent += max(0.0, min(b, end) - max(a, start))
         # A pause that touches an edge is outside the span, even when the aligner put the edge inside it.
         if a <= start + EDGE_TOLERANCE_S:
@@ -110,6 +133,20 @@ def measure_span(audio: np.ndarray, sr: int, timing: Timing, char_start: int, ch
                 after = b - a
         else:
             inner.append(b - a)
+    if hidden:
+        notes.append("noise is too close to the speech for pauses to be seen; the rate counts any as speech")
+        before = None if previous else before
+        after = None if following else after
+    # A pause that misses the edge, but lies within half a word of it, shows the edge to be misplaced: it may
+    # be the pause at this edge. A span that starts or ends inside a word has no such pause.
+    if not before and previous and start == first.start:
+        if any(b > _middle(previous) and a < _middle(first) for a, b in pauses):
+            before = None
+            notes.append("the span's start lies inside sound, near a pause, so the pause before is unknown")
+    if not after and following and end == last.end:
+        if any(b > _middle(last) and a < _middle(following) for a, b in pauses):
+            after = None
+            notes.append("the span's end lies inside sound, near a pause, so the pause after is unknown")
     speaking = end - start - silent
     rate = count / speaking if count and speaking > 0 else None
 

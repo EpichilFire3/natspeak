@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -66,7 +67,7 @@ class GeminiTranscriber(HttpTranscriber):
         blocks = content_blocks(body, "text")
         text = "".join(b["text"] for b in blocks)
         if "transcribe" not in model:
-            return _Answer.model_validate_json(text).transcript, []
+            return _transcript(text), []
         notes = [a for b in blocks for a in b.get("annotations") or [] if a.get("type") == "word_info"]
         return text, [
             Word(text=a["text"], start=_seconds(a["start_offset"]), end=_seconds(a["end_offset"]))
@@ -79,6 +80,25 @@ class GeminiTranscriber(HttpTranscriber):
         out = usage["total_output_tokens"] + usage.get("total_thought_tokens", 0)
         cost = usage["total_input_tokens"] * p["input_per_mtok"] + out * p["output_per_mtok"]
         return cost / 1e6 * p["rate"]
+
+
+def _transcript(text: str) -> str:
+    """The transcript in a general model's answer, also from inside a code fence or a sentence.
+
+    Raises ValueError unless exactly one JSON object in it is an answer, with nothing extra.
+    """
+    decoder = json.JSONDecoder(strict=False)  # allows a raw line break inside a string
+    found, at = [], text.find("{")
+    while at >= 0:
+        try:
+            value, end = decoder.raw_decode(text, at)
+            found.append(value)
+        except ValueError:
+            end = at + 1
+        at = text.find("{", end)
+    if len(found) != 1:
+        raise ValueError(f"expected one JSON object in the answer, found {len(found)}")
+    return _Answer.model_validate(found[0]).transcript
 
 
 def _seconds(offset: str) -> float:

@@ -476,15 +476,56 @@ _BEFORE_CURRENCY = {
 }
 
 
+@lru_cache
+def _long_number_words() -> dict[bool, tuple[str, ...]]:
+    """The spelling keys of the numbers from 11 up, for words in Latin letters (True) and in others."""
+    keys = [k for k, (cat, val) in _lexicon().items() if cat == "unit" and val > 10 and len(k) >= 4]
+    return {latin: tuple(k for k in keys if k.isascii() is latin) for latin in (True, False)}
+
+
+# Everyday words that come close to a number word: "within", "new", "progress", "session".
+_NOT_NUMBERS = {_fold(w) for w in "અંદર નવું નવુ उन्नति सत्र સત્ર".split()}
+
+
+@lru_cache(maxsize=4096)
+def _like_a_number(word: str) -> bool:
+    """True for a word that is nearly a number word: a spelling our lists lack, such as निन्यानवें.
+
+    Both the sound and the letters must be close: भरा ("pay") sounds like बारा but is not written like it.
+    """
+    key = _fold(word)
+    if key in _NOT_NUMBERS:
+        return False
+    if len(key) > 2 and key.endswith("सौ"):  # छैसौ
+        return True
+    if key.endswith("ty") and any(SequenceMatcher(None, key, k).ratio() >= 0.8 for k in _EN_TENS):  # fivty
+        return True
+    return len(key) >= 4 and any(
+        SequenceMatcher(None, key, k).ratio() >= 0.7 and name_similarity(key, k) >= 0.75
+        for k in _long_number_words()[key.isascii()]
+    )
+
+
 def _cut_short(text: str, toks: list[_Token], j: int) -> bool:
-    """True when the number ending before token j is followed by a word we cannot read and then the
-    currency: that word is probably the rest of the number, so what was read must not count."""
-    if j + 1 >= len(toks) or toks[j + 1].cat not in ("rupee", "paise"):
+    """True when the number ending before token j is followed by a word we cannot read that is probably the
+    rest of the number, so what was read must not count. It is one when it stands between the number and
+    the currency or a hundred or thousand, or when it looks like a number word.
+
+    Any other unknown word is taken for ordinary text, so "पाँच हज़ार" and a badly garbled number still
+    reads as 5000.
+    """
+    if j >= len(toks):
         return False
     t = toks[j]
-    if t.type != "word" or t.cat or _fold(t.text) in _BEFORE_CURRENCY:
+    if t.type != "word" or t.cat or text[toks[j - 1].end : t.start].strip():
         return False
-    return not text[toks[j - 1].end : t.start].strip() and not text[t.end : toks[j + 1].start].strip()
+    if toks[j - 1].cat in ("scale", "hundred", "fused") and _like_a_number(t.text):
+        return True
+    if j + 1 >= len(toks) or toks[j + 1].cat not in ("rupee", "paise", "hundred", "scale"):
+        return False
+    if j + 2 < len(toks) and toks[j + 2].cat == "unit" and toks[j + 1].text.casefold() in ("₹", "rs", "inr"):
+        return False  # "25/12 for Rs 500": the sign belongs to the number after it
+    return _fold(t.text) not in _BEFORE_CURRENCY and not text[t.end : toks[j + 1].start].strip()
 
 
 def _items(text: str, spelled_out: bool = False) -> list[_Item]:
@@ -492,6 +533,7 @@ def _items(text: str, spelled_out: bool = False) -> list[_Item]:
     toks = _tokens(text)
     out: list[_Item] = []
     i, repeat = 0, None
+    broken = -1  # the token at which a number goes on after a word we could not read
     while i < len(toks):
         t = toks[i]
         if t.cat == "repeat":
@@ -506,8 +548,11 @@ def _items(text: str, spelled_out: bool = False) -> list[_Item]:
             if kind == "ordinal" and t.type == "num":
                 item.chars = ""  # "2nd EMI" is not the code 2EMI
             item.soft = j == i + 1 and t.text.casefold() == "oh"
-            if _cut_short(text, toks, j):
+            cut = _cut_short(text, toks, j)
+            if cut or i == broken:
                 item.cat, item.chars = "partial", ""
+            if cut:
+                broken = j + 1
             i = j
         else:
             item = _Item(t.cat, t.val, t.start, t.end)
@@ -698,9 +743,109 @@ def _year_at(text: str, items: list[_Item], k: int) -> tuple[int, int] | None:
     return None
 
 
-def _dates(text: str, items: list[_Item]) -> list[_Found]:
-    """Values are (year, month, day); 0 where not said."""
+def _word_set(words: str) -> frozenset[str]:
+    return frozenset(map(_fold, words.split()))
+
+
+# What साढ़े पाँच or 5/12 counts or measures can be almost any noun, so a time or a date that is not marked as
+# one is read only before a word that can follow a moment. Any other word means it is a quantity.
+_AFTER_MOMENT = _word_set(
+    "तक पर को है हैं होगा होगी होंगे ला पर्यंत नंतर पूर्वी आहे होईल येईल "
+    "સુધી પછી પહેલાં પહેલા છે થશે આવશે at by before after please"
+)
+_LINKS = _word_set("के से च्या ના થી")  # these need one of the next words after them
+_AFTER_LINK = _word_set("पहले बाद आसपास करीब शुरू नंतर आधी पूर्वी सुमारास પહેલાં પહેલા પછી આસપાસ રોજ")
+_MOMENT_ENDINGS = tuple(_word_set("ला पर्यंत नंतर સુધી \u0ac7"))  # साडेपाचला
+_COUNTED = {"unit", "partial", "ordinal", "hundred", "scale", "rupee", "paise", "percent", "measure",
+            "minute"}  # fmt: skip
+
+_DATE_AFTER = _word_set("को ला तारीख तारिख तारखेला तारखेस रोजी તારીખ તારીખે રોજ")
+_DATE_BEFORE = _word_set("on date dated due दिनांक तारीख तारिख દિનાંક તારીખ")
+_DEADLINE_BEFORE = _word_set("by before after from till until")
+_OF_DATE = _word_set("का की चा ची चे નો ની નું")
+_HOUSE_BEFORE = _word_set("flat house plot block no number फ्लैट फ्लॅट मकान घर प्लॉट नंबर ફ્લેટ ઘર પ્લોટ નંબર")
+
+
+def _after_moment(text: str, items: list[_Item], k: int) -> str:
+    """What comes after item k: the "end" of the clause, a "word" that can follow a time or a date, or ""."""
+    if k + 1 >= len(items):
+        return "end"
+    gap, nxt = text[items[k].end : items[k + 1].start], items[k + 1]
+    if _SENTENCE.search(gap):
+        return "end"
+    if gap.strip():  # "ढाई, तीन महीने" goes on; "ढाई-तीन" does too
+        return "end" if gap.strip() in (",", ";", ":") and nxt.cat not in _COUNTED else ""
+    word = _fold(nxt.text)
+    linked = word in _LINKS and k + 2 < len(items) and _fold(items[k + 2].text) in _AFTER_LINK
+    return "word" if linked or word in _AFTER_MOMENT or nxt.cat == "part" else ""
+
+
+def _is_short_date(text: str, items: list[_Item], k: int, day: int, month: int) -> bool:
+    """True when "5/12" at items k and k + 1 is a date, not a fraction, a score or a house number."""
+    before = _fold(items[k - 1].text) if k else ""
+    after = [_fold(it.text) for it in items[k + 2 : k + 4]]
+    follows = _after_moment(text, items, k + 1)
+    if after and not text[items[k + 1].end : items[k + 2].start].strip():
+        if after[0] in _DATE_AFTER or (after[0] in _LINKS and after[-1] in _DATE_AFTER):
+            return True
+    if before in _DATE_BEFORE and (follows or day > 12):
+        return True
+    if day <= month <= 10:  # 1/2, 3/4, 9/10
+        return False
+    if before in _DEADLINE_BEFORE and (follows or day > 12):
+        return True
+    return follows == "word" or (follows == "end" and day > 12 and before not in _HOUSE_BEFORE)
+
+
+def _is_full_date(text: str, items: list[_Item], first: int, last: int) -> bool:
+    """True when the day, month and year at items first to last are not "two, three 2000 rupee notes"."""
+    nxt = items[last + 1] if last + 1 < len(items) else None
+    if first and items[first - 1].cat == "rupee":
+        return False
+    if items[first].val > 12 and items[last].val % 100:
+        return not nxt or nxt.cat not in _COUNTED or bool(_after_moment(text, items, last))
+    if nxt and _fold(nxt.text) in _OF_DATE | _DATE_AFTER:
+        return True
+    return bool(_after_moment(text, items, last))
+
+
+def _bare_dates(text: str, items: list[_Item]) -> list[_Found]:
+    """Dates without a month name: "25/12", and "25 12 2026" in digits or words. Day first.
+
+    The numbers must stand alone: "4 25 12 2026" and "1/25/12" are something else.
+    """
     out = []
+
+    def small(k: int, high: int) -> int | None:
+        if 0 <= k < len(items) and items[k].cat == "unit" and 1 <= items[k].val <= high:
+            return int(items[k].val) if items[k].val == int(items[k].val) else None
+        return None
+
+    def gap(k: int) -> str:
+        return text[items[k - 1].end : items[k].start].strip()
+
+    def alone(first: int, last: int) -> bool:
+        before = first > 0 and items[first - 1].chars and gap(first) in ("", "/", "-", ",")
+        after = last + 1 < len(items) and items[last + 1].chars and gap(last + 1) in ("", "/", "-")
+        return not before and not after
+
+    for k in range(len(items) - 1):
+        day, month = small(k, 31), small(k + 1, 12)
+        if day is None or month is None or gap(k + 1) not in ("", "/", "-", ","):
+            continue
+        got = _year_at(text, items, k + 2)
+        if got and gap(k + 2) in ("", "/", "-", ",") and alone(k, got[1]):
+            if _is_full_date(text, items, k, got[1]):
+                out.append(_Found((got[0], month, day), items[k].start, items[got[1]].end, True))
+        elif gap(k + 1) == "/" and alone(k, k + 1) and (day, month) != (24, 7):  # "24/7" is not a date
+            if _is_short_date(text, items, k, day, month):
+                out.append(_Found((0, month, day), items[k].start, items[k + 1].end, True))
+    return out
+
+
+def _dates(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
+    """Values are (year, month, day); 0 where not said. loose: a date may lack a month name."""
+    out = _bare_dates(text, items) if loose else []
     for k, it in enumerate(items):
         if it.cat == "date":
             a, b, c = (int(x) for x in re.split(r"[-/.]", it.val))
@@ -752,6 +897,25 @@ def _resolve(hour: int, part: int | None, ampm: str | None) -> int:
 
 _PART_SKIP = {"in", "the", "at", "को"}
 
+def _said_as_fraction(it: _Item) -> bool:
+    """साढ़े पाँच, सवा दो, डेढ़: how clock times are said. "5.5" is not."""
+    word = _TOKEN.match(it.text)
+    entry = (_lexicon().get(_fold(word[0])) or _lookup_stem(_fold(word[0]))) if word else None
+    return bool(entry) and entry[0] in ("mod", "frac", "fused_frac")
+
+
+def _fraction_is_time(text: str, items: list[_Item], k: int) -> bool:
+    """True when साढ़े पाँच without a clock word is a time, not a quantity (साढ़े पाँच बीघा, ढाई-तीन)."""
+    if not _said_as_fraction(items[k]):
+        return False
+    if k and items[k - 1].cat in _COUNTED and not text[items[k - 1].end : items[k].start].strip(" -"):
+        return False
+    word = _fold(re.split(r"[\s\-]+", items[k].text)[-1])
+    if word in _lexicon():
+        return bool(_after_moment(text, items, k))
+    linked = word.endswith(_fold("च्या")) and k + 1 < len(items) and _fold(items[k + 1].text) in _AFTER_LINK
+    return linked or word.endswith(_MOMENT_ENDINGS)
+
 
 def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
     """Values are (hour 0-23, minute, whether am or pm is known). loose: any "H M" pair counts."""
@@ -792,9 +956,10 @@ def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
                 last, cue = k + 2, True
         elif it.cat == "unit" and it.val < 24:
             if it.val != int(it.val):  # साढ़े पाँच बजे
-                if cat(k + 1) == "oclock":
+                clock = cat(k + 1) == "oclock"
+                if clock or _fraction_is_time(text, items, k):
                     hour = int(it.val) or 12
-                    minute, last, cue = int((it.val % 1) * 60), k + 1, True
+                    minute, last, cue = int((it.val % 1) * 60), k + clock, clock or loose
             elif cat(k + 1) == "past" and whole(k + 2, 0, 59) is not None:
                 hour, minute, last, cue = int(it.val), whole(k + 2, 0, 59), k + 2, True
             elif cat(k + 1) == "oclock":
@@ -981,6 +1146,7 @@ def _romanise(word: str) -> str:
 
 @lru_cache(maxsize=4096)
 def _keys(word: str) -> tuple[str, ...]:
+    """Sound keys of a name: the plain one, then other readings of its spelling."""
     w = re.sub("[^a-z]", "", _romanise(word).casefold())
     for a, b in (("chh", "C"), ("ch", "C"), ("ksh", "ks"), ("sh", "s"), ("ph", "f"), ("ngh", "nh"),
                  ("w", "v"), ("z", "j"), ("q", "k"), ("x", "ks"), ("c", "k"), ("C", "c"),
@@ -988,8 +1154,14 @@ def _keys(word: str) -> tuple[str, ...]:
         w = w.replace(a, b)
     w = re.sub("([kgtdbj])h", r"\1", w)
     w = re.sub(r"(.)\1+", r"\1", w)
+    w = re.sub("^[ie]y[ea]", "aya", w)  # अय्यर and ऐयर are Iyer
     w = re.sub("y$", "i", w)
-    forms = (w, w.replace("ai", "e"), re.sub("ahe(?=[^aeiou])", "eh", w))  # शेख; મહેતા is Mehta
+    forms = (
+        w, w.replace("ai", "e"),  # शेख
+        re.sub("ahe(?=[^aeiou])", "eh", w),  # મહેતા is Mehta
+        re.sub("ei$", "e", w),  # पांडे is Pandey
+        re.sub("ao$", "av", w),  # राव is Rao
+    )
     return tuple(dict.fromkeys(forms))
 
 
@@ -1031,9 +1203,10 @@ def _size(key: str) -> int:
 def name_similarity(a: str, b: str) -> float:
     """0 to 1 for two single words in any of Latin, Devanagari or Gujarati."""
     best = 0.0
-    for x in _keys(a):
-        for y in _keys(b):
-            if x and y:
+    for i, x in enumerate(_keys(a)):
+        for j, y in enumerate(_keys(b)):
+            # One other reading explains a difference in spelling; two would make Dubey and Dubai the same.
+            if x and y and not (i and j):
                 best = max(best, 1 - _cost(x, y) / max(_size(x), _size(y)))
     return best
 
@@ -1091,42 +1264,98 @@ _ADDRESS_ALIASES = {
 }
 
 
-def _address_parts(text: str) -> tuple[list[str], list[str]]:
-    """(numbers and letters, words) of an address."""
-    fixed, words = [], []
-    for it in _items(text):
-        if it.cat == "letter":
-            fixed.append(it.chars)
+_FLOORS = {_fold(w) for w in "floor मंज़िल मंजिल मजला માળ માળે".split()}
+
+
+@dataclass(frozen=True)
+class _Part:
+    """One piece of an address: a word, or a whole run of digits and letters ("B-204" is B204)."""
+
+    text: str
+    number: bool
+    firm: str = ""  # a number without the everyday words at its ends that are also letter names
+
+
+def _address_parts(text: str) -> list[_Part]:
+    items = _items(text)
+    for it in items:
+        if it.cat == "ordinal":
+            it.chars = ""  # "Flat 12, 3rd Cross" is not 123
+    runs = {id(run[0]): run for run in _runs(text, items)}
+    parts = []
+    for it in items:
+        if run := runs.get(id(it)):
+            firm = list(run)
+            if len(run) > 1 and run[-1].text == "I" and re.match(r" [a-z]", text[run[-1].end :]):
+                firm.pop()  # "Flat 12 I think"
+            while firm and firm[-1].soft:
+                firm.pop()
+            while firm and firm[0].soft:
+                firm.pop(0)
+            parts.append(_Part("".join(i.chars for i in run), True, "".join(i.chars for i in firm)))
         elif it.chars:
-            fixed.append(it.chars)
-        elif it.cat == "ordinal":
-            fixed.append(_decimal(it.val))
+            continue  # inside a run that is already there
+        elif it.cat in ("ordinal", "unit"):
+            parts.append(_Part(_decimal(it.val), True, _decimal(it.val)))
         else:
-            words += [_ADDRESS_ALIASES.get(_fold(w), w) for w in _NAME_WORD.findall(it.text)]
-    return fixed, words
+            words = _NAME_WORD.findall(it.text)
+            parts += [_Part(_ADDRESS_ALIASES.get(_fold(w), w), False) for w in words]
+    return parts
+
+
+def _heard_at(want: _Part, got: list[_Part]) -> list[int]:
+    """Where in `got` a part of the address was heard. A word may be heard as two."""
+    if want.number:
+        return [i for i, g in enumerate(got) if g.number and want.text in (g.text, g.firm)]
+    out = []
+    for i, g in enumerate(got):
+        if g.number:
+            continue
+        pair = g.text + got[i + 1].text if i + 1 < len(got) and not got[i + 1].number else g.text
+        if max(name_similarity(want.text, g.text), name_similarity(want.text, pair)) >= NAME_THRESHOLD:
+            out.append(i)
+    return out
 
 
 def _match_address(value: str, heard: str) -> Match:
-    want_fixed, want = _address_parts(value)
-    got_fixed, got = _address_parts(heard)
-    pool = list(got_fixed)
-    hits = 0
-    for f in want_fixed:
-        if f in pool:
-            pool.remove(f)
-            hits += 1
-    if hits < len(want_fixed) and "".join(want_fixed) == "".join(got_fixed):
-        hits = len(want_fixed)  # "B-204" heard as "बी टू ज़ीरो फोर"
-    numbers_ok = hits == len(want_fixed)
-    joined = got + [a + b for a, b in zip(got, got[1:], strict=False)]
-    for w in want:
-        hits += any(name_similarity(w, g) >= NAME_THRESHOLD for g in joined)
-    total = len(want_fixed) + len(want)
-    if not total:
+    """Every part of the address must be heard. A number that is not in the address must not be heard next to
+    one of its numbers or among its parts, unless it is a floor; elsewhere it does not matter."""
+    want, got = _address_parts(value), _address_parts(heard)
+    if not want:
         return Match(False, None, 0.0, "empty address")
-    found = hits == total
-    how = "all parts" if found else "wrong or missing number" if not numbers_ok else "missing words"
-    return Match(found, heard if hits else None, round(hits / total, 3), how)
+
+    def is_floor(p: _Part) -> bool:
+        return not p.number and _fold(p.text) in _FLOORS
+
+    # "Flat 12, 2nd floor": saying the floor as well does not make it another flat
+    floors = set() if any(map(is_floor, want)) else {i for i, p in enumerate(got[1:]) if is_floor(p)}
+    places = [_heard_at(w, got) for w in want]
+
+    def around(center: int) -> tuple[int, int, bool]:
+        """(parts heard, numbers that do not belong, no number missing), with each part nearest to center."""
+        taken: set[int] = set()
+        numbers_ok, hits = True, 0
+        for w, at in zip(want, places, strict=True):
+            free = [i for i in at if not w.number or i not in taken]
+            if free:
+                hits += 1
+                taken.add(min(free, key=lambda i: abs(i - center)))
+            elif w.number:
+                numbers_ok = False
+        inside = range(min(taken), max(taken)) if taken else ()
+        extra = [i for i in inside if got[i].number and got[i].firm and i not in taken | floors]
+        return hits, len(extra), numbers_ok
+
+    centers = sorted({i for at in places for i in at}) or [0]
+    hits, extra, numbers_ok = max((around(c) for c in centers), key=lambda r: (r[0], -r[1]))
+    found = hits == len(want) and not extra
+    if found:
+        how = "all parts"
+    elif not numbers_ok:
+        how = "wrong or missing number"
+    else:
+        how = "extra number" if extra else "missing words"
+    return Match(found, heard if hits else None, round(hits / (len(want) + extra), 3), how)
 
 
 # ---------------------------------------------------------------- match
@@ -1172,7 +1401,8 @@ def _match_number(kind: str, value: str, heard: str) -> Match:
     found = _amounts(heard, items)
     if kind == "amount":
         marked = [f for f in found if f.marked]
-        spans = [] if marked else [(f.start, f.end) for f in _dates(heard, items) + _times(heard, items)]
+        others = [] if marked else _dates(heard, items, loose=True) + _times(heard, items)
+        spans = [(f.start, f.end) for f in others]
         found = marked or [f for f in found if not any(a <= f.start < b for a, b in spans)]
         if not marked:  # "one two four five zero": an amount confirmed digit by digit
             for run in _runs(heard, items):
@@ -1192,7 +1422,7 @@ def _match_number(kind: str, value: str, heard: str) -> Match:
 def _match_date(value: str, heard: str) -> Match:
     y, m, d = (int(x) for x in value.split("-"))
     best = Match(False, None, 0.0, "no date")
-    for f in _dates(heard, _items(heard)):
+    for f in _dates(heard, _items(heard), loose=True):
         hy, hm, hd = f.value
         parts = [(m, hm)] + ([(d, hd)] if d else []) + ([(y, hy)] if y else [])
         score = sum(a == b for a, b in parts) / len(parts)

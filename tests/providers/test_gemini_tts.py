@@ -113,6 +113,58 @@ def test_unreadable_answers_are_errors(tmp_path, body):
 
 
 @respx.mock
+def test_an_unreadable_answer_is_never_paid_for_twice(tmp_path, monkeypatch, wav_bytes):
+    """Gemini sometimes answers a speech request with text and no audio."""
+    monkeypatch.setenv("KIT_CACHE_MODE", "record")
+    route = respx.post(URL).respond(json={"status": "completed", "steps": [
+        {"type": "model_output", "content": [{"type": "text", "text": "नमस्ते"}]}]})
+    store = CacheStore(mode="record")
+
+    def ask():  # a new output folder each time, as in a new process
+        out = tmp_path / f"out{len(list(tmp_path.glob('out*')))}"
+        return cached_synth(get_provider("gemini", out_dir=out), req(), store)
+
+    first = ask()
+    assert (first.status, first.error_code) == ("error", 200) and "no audio" in first.error_detail
+    spent = CostGuard(store.root / "ledger.jsonl").totals()[0]
+    assert spent > 0
+    again = ask()
+    assert again.status == "error" and "already paid for" in again.error_detail
+    assert "no audio" in again.error_detail and again.raw_response_path.exists()
+    assert route.call_count == 1 and CostGuard(store.root / "ledger.jsonl").totals()[0] == spent
+
+    # Once the reader understands the answer, the same file gives the audio.
+    again.raw_response_path.write_text(json.dumps(answer(wav_bytes)), "utf-8")
+    assert ask().status == "ok" and ask().status == "ok" and route.call_count == 1
+    assert not list(store.root.glob("gemini/*unreadable*"))
+
+
+@respx.mock
+def test_live_mode_calls_again_after_an_unreadable_answer(tmp_path, monkeypatch, wav_bytes):
+    monkeypatch.setenv("KIT_CACHE_MODE", "live")
+    route = respx.post(URL).respond(json={})
+    assert get_provider("gemini", out_dir=tmp_path).synth(req()).status == "error"
+    route.respond(json=answer(wav_bytes))
+    assert get_provider("gemini", out_dir=tmp_path).synth(req()).status == "ok" and route.call_count == 2
+
+
+@respx.mock
+@pytest.mark.parametrize("body", [
+    {"error": {"code": "failed_precondition", "message": "Enable billing for this project."}},
+    [{"error": {"code": 400, "message": "Enable billing.", "status": "FAILED_PRECONDITION"}}],
+])
+def test_an_account_problem_is_not_cached_as_a_refused_request(tmp_path, wav_bytes, body):
+    route = respx.post(URL).respond(400, json=body)
+    store = CacheStore(tmp_path / "c", "record")
+    r = cached_synth(get_provider("gemini", out_dir=tmp_path), req(), store)
+    assert r.status != "ok" and r.error_code == 402 and "billing" in r.error_detail
+    assert not list((tmp_path / "c").glob("gemini/*"))
+    assert CostGuard(tmp_path / "c/ledger.jsonl").totals()[0] == 0
+    route.respond(json=answer(wav_bytes))  # billing is enabled
+    assert cached_synth(get_provider("gemini", out_dir=tmp_path), req(), store).status == "ok"
+
+
+@respx.mock
 def test_an_echoed_key_is_redacted(tmp_path):
     respx.post(URL).respond(403, json={"error": {"code": "permission_denied", "message": f"bad key {KEY}"}})
     r = get_provider("gemini", out_dir=tmp_path).synth(req())

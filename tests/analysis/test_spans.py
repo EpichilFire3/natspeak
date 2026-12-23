@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 
-from voice_ai.analysis.spans import SPAN_MIN_PAUSE_S, measure_span
+from voice_ai.analysis.spans import SPAN_MIN_PAUSE_S, active_level_dbfs, measure_span
+from voice_ai.channel.noise import make_noise
 from voice_ai.contracts import SyllableSpan, SynthRequest, Timing, WordSpan
 from voice_ai.providers.synthetic import SyntheticProvider
 
@@ -103,6 +104,55 @@ def test_a_loose_word_edge_does_not_hide_the_pause():
     m = measure_span(r.audio, r.sr, swallowed, first, text.index(", for"))
     assert m.pause_before_s == exact.pause_before_s and m.inner_pauses_s == ()
     assert m.rate_syl_s == pytest.approx(exact.rate_syl_s, rel=0.05)
+
+
+def test_a_pause_near_a_misplaced_edge_is_unknown_not_absent():
+    text = "The total is, six hundred rupees, for two people."
+    r = render(text)
+    a, b = text.index("six"), text.index(", for")
+    exact = measure_span(r.audio, r.sr, r.timing, a, b)
+    for shift in (-0.16, -0.08, 0.08, 0.16):
+        words = [
+            w.model_copy(update={"start": w.start + shift, "end": w.end + shift}) for w in r.timing.words
+        ]
+        m = measure_span(r.audio, r.sr, Timing(words=words, source="shifted"), a, b)
+        # One edge still lands in its pause; the other lands inside a word, away from its pause.
+        seen, lost = ("before", "after") if shift < 0 else ("after", "before")
+        assert getattr(m, f"pause_{seen}_s") == getattr(exact, f"pause_{seen}_s") > 0.15
+        assert getattr(m, f"pause_{lost}_s") is None
+        assert any(f"pause {lost} is unknown" in n for n in m.notes)
+
+    plain = "Your table is booked for seven thirty in the evening."
+    r = render(plain)
+    a = plain.index("seven")
+    words = [w.model_copy(update={"start": w.start + 0.1, "end": w.end + 0.1}) for w in r.timing.words]
+    shifted = Timing(words=words, syllables=r.timing.syllables, source="shifted")
+    m = measure_span(r.audio, r.sr, shifted, a, a + 12)
+    assert (m.pause_before_s, m.pause_after_s, m.notes) == (0.0, 0.0, ())  # there is none anywhere near
+
+
+@pytest.mark.parametrize("noise", ["white", "babble"])
+def test_noise_hides_pauses_and_says_so(noise):
+    text = "The total is, six hundred rupees, for two people."
+    r = render(text)
+    a, b = text.index("six"), text.index(", for")
+    exact = measure_span(r.audio, r.sr, r.timing, a, b)
+    hum = make_noise(noise, len(r.audio), r.sr, 1)
+    level = active_level_dbfs(r.audio, r.sr)
+
+    def at(snr, *where):
+        noisy = r.audio + hum * 10 ** ((level - snr) / 20)
+        return measure_span(noisy, r.sr, r.timing, *where)
+
+    fair = at(30, a, b)
+    assert fair.pause_before_s == pytest.approx(exact.pause_before_s, abs=0.02)
+    assert fair.pause_after_s == pytest.approx(exact.pause_after_s, abs=0.02) and fair.notes == ()
+    for snr in (16, 10, 0):
+        m = at(snr, a, b)
+        assert m.pause_before_s is None and m.pause_after_s is None and m.inner_pauses_s == ()
+        assert any("noise" in n for n in m.notes)
+    whole = at(10, 0, len(text))  # nothing comes before the text or after it
+    assert (whole.pause_before_s, whole.pause_after_s) == (0.0, 0.0)
 
 
 def test_part_of_a_word():

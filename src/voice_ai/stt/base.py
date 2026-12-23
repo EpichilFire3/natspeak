@@ -1,8 +1,12 @@
 """What every speech-to-text adapter shares: the transcript, the cache, and the spend caps.
 
 Answers are kept in <cache>/<name>_stt/<hash>/, under the same modes as speech synthesis (see cache/store.py).
-The hash covers the audio's bytes, the model, the language, the parameters and the adapter's version. Only
-successes are stored, so a failure can always be tried again.
+The hash covers the audio's bytes, the model, the language, the parameters (defaults filled in) and the
+adapter's version.
+
+A refusal or a failed call is not stored, so it can be tried again. An answer we cannot read was paid for: it
+is kept as <hash>.unreadable.json, and asking again reads that file instead of paying again. Delete it, or
+use live mode, to call the vendor anew.
 """
 
 from __future__ import annotations
@@ -91,6 +95,7 @@ class HttpTranscriber:
     name: str
     models: list[str]  # the first is the default
     allowed_params: frozenset[str] = frozenset()
+    default_params: dict[str, Any] = {}  # what a left-out parameter means; part of the cache key
     max_duration_s: float = math.inf
     adapter_version = "1"
 
@@ -129,8 +134,9 @@ class HttpTranscriber:
     def transcribe(self, audio_path: Path | str, language: str, **params: Any) -> Transcript:
         """Transcribe a clip, from the cache if possible. `model` picks a model other than the default.
 
-        Raises CacheMiss in replay mode, MissingKey, OverBudget, ValueError for a request we will not send,
-        and VendorError when the vendor refuses, cannot be reached, or sends something unreadable.
+        A parameter set to None counts as left out. Raises CacheMiss in replay mode, MissingKey, OverBudget,
+        ValueError for a request we will not send, and VendorError when the vendor refuses, cannot be reached,
+        or sends something unreadable.
         """
         path = Path(audio_path)
         model = params.pop("model", None) or self.models[0]
@@ -140,18 +146,26 @@ class HttpTranscriber:
         if unknown:
             raise ValueError(f"{self.name} speech-to-text does not take {', '.join(sorted(unknown))}")
 
+        params = self.default_params | {k: v for k, v in params.items() if v is not None}
         request = {
             "audio_sha256": sha256_file(path), "provider": self.name, "model": model, "language": language,
             "params": _canonical(params), "adapter_version": self.adapter_version,
         }
-        text = json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False)
-        digest = hashlib.sha256(text.encode()).hexdigest()
+        digest = _digest(request)
         store = self.store or CacheStore()
         folder = store.entry_dir(f"{self.name}_stt", digest)
         if store.mode != "live":
-            hit = _load(folder)
+            # Entries made before defaults were part of the key left them out. They are still good.
+            defaults = _canonical(self.default_params)
+            bare = {k: v for k, v in request["params"].items() if k not in defaults or v != defaults[k]}
+            older = folder.with_name(_digest(request | {"params": bare}))
+            hit = _load(folder) or _load(older)
             if hit:
                 return hit
+            kept = _load_unread(folder)
+            if kept:
+                raw, cost, latency = kept
+                return self._finish(folder, request, raw, cost, latency)
             if store.mode == "replay":
                 raise CacheMiss(f"{self.name}_stt", digest, store.root)
 
@@ -162,17 +176,27 @@ class HttpTranscriber:
         wav = pcm16_wav(path)
         cost = self.estimate_cost(duration, model)
         raw, latency, cost = self._paid_call(store, digest, model, cost, wav, language, params)
+        _save_unread(folder, raw, cost, latency)  # it is paid for, whatever happens next
+        return self._finish(folder, request, raw, cost, latency)
+
+    def _finish(
+        self, folder: Path, request: dict[str, Any], raw: str, cost: float, latency: float
+    ) -> Transcript:
+        """Read an answer that is on disk as unread, and turn it into a cache entry."""
         try:
-            heard, words = self._read(json.loads(raw), model)
+            heard, words = self._read(json.loads(raw), request["model"])
+            result = Transcript(text=heard.strip(), words=words, language=request["language"],
+                                provider=self.name, model=request["model"], cost_inr=cost, latency_ms=latency)
         except _UNREADABLE as e:
-            kept = folder.with_name(f"{digest}.unreadable.json")  # it was paid for
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            kept.write_text(raw, "utf-8")
             why = get_settings().redact(f"{type(e).__name__}: {e}")
-            raise VendorError(f"could not read the answer, kept in {kept}: {why}", 200) from None
-        result = Transcript(text=heard.strip(), words=words, language=language, provider=self.name,
-                            model=model, cost_inr=cost, latency_ms=latency)
-        return _save(folder, request, result, raw)
+            raise VendorError(
+                f"could not read the answer, kept in {_unread(folder)}: {why}. It is not paid for again; "
+                "delete that file to call the vendor anew", 200
+            ) from None
+        saved = _save(folder, request, result, raw)
+        for path in (_unread(folder), _unread(folder).with_suffix(".meta")):
+            path.unlink(missing_ok=True)
+        return saved
 
     def _paid_call(
         self, store: CacheStore, digest: str, model: str, cost: float, wav: bytes, language: str,
@@ -207,6 +231,35 @@ class HttpTranscriber:
                 guard.settle(reservation, ledger_name, model, 0, charged, status, digest)
             except OSError as e:  # the reservation still counts, so keep the answer that was paid for
                 warnings.warn(f"could not settle {guard.ledger_path}: {e}", stacklevel=2)
+
+
+def _digest(request: dict[str, Any]) -> str:
+    text = json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _unread(folder: Path) -> Path:
+    return folder.with_name(f"{folder.name}.unreadable.json")
+
+
+def _save_unread(folder: Path, raw: str, cost: float, latency: float) -> None:
+    path = _unread(folder)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_suffix(".meta").write_text(json.dumps({"cost_inr": cost, "latency_ms": latency}), "utf-8")
+    path.write_text(raw, "utf-8")
+
+
+def _load_unread(folder: Path) -> tuple[str, float, float] | None:
+    """(answer, cost, latency) of an answer that was paid for but not read. Costs are 0 if not recorded."""
+    path = _unread(folder)
+    if not path.exists():
+        return None
+    try:
+        meta = json.loads(path.with_suffix(".meta").read_text("utf-8"))
+        cost, latency = float(meta["cost_inr"]), float(meta["latency_ms"])
+    except (OSError, *_UNREADABLE):
+        cost = latency = 0.0
+    return path.read_text("utf-8"), cost, latency
 
 
 def _load(folder: Path) -> Transcript | None:

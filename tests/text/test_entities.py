@@ -270,10 +270,12 @@ def test_recogniser_formats(kind, value, heard):
 SAME = """Sharma:शर्मा Sharma:શર્મા Deshmukh:देशमुख Kulkarni:कुलकर्णी Patil:पाटील Joshi:जोशी Mehta:મહેતા
 Shaikh:शेख Gupta:गुप्ता Krishna:कृष्ण Nair:नायर Chaudhary:चौधरी Singh:सिंह Desai:દેસાઈ Makwana:મકવાણા
 Deshpande:देशपांडे Priya:प्रिया Sneha:स्नेहा Lakshmi:लक्ष्मी Rathod:રાઠોડ Gaikwad:गायकवाड Banerjee:बनर्जी
-Chavan:चव्हाण Trivedi:ત્રિવેદી Parekh:પારેખ""".split()
+Chavan:चव्हाण Trivedi:ત્રિવેદી Parekh:પારેખ Pandey:पांडे Pandey:પાંડે Dubey:दुबे Chaubey:चौबे Rao:राव Rao:રાવ
+Bhalerao:भालेराव Iyer:अय्यर Iyer:ઐયર Iyengar:अय्यंगार""".split()
 DIFFERENT = """Patil:Patel Sharma:Verma Ramesh:Rajesh Sunita:Sumita Anita:Anil Aditi:Aditya Sunil:Sunita
 Mehta:Mehra Joshi:Doshi Kiran:Karan Neha:Sneha Gupta:Gupte Pawar:Parmar Manish:Manisha Amit:Sumit
-Rana:Raina""".split()
+Rana:Raina Pandey:Pandya Pandey:Pandit Pandey:पंड्या Dubey:Dubai Rao:Ravi Rao:Roy Rao:राय Rao:रवि Rao:Raj
+Iyer:Nair Iyer:Ajay Iyer:अमर Iyer:Ayesha""".split()
 
 
 @pytest.mark.parametrize("pair", SAME)
@@ -406,3 +408,160 @@ def test_ordinals_as_written_give_a_date_and_no_code():
     found = find_entities("the 1st and 2nd EMI", "en-IN")
     assert "code" not in [e.kind for e in found]
     assert [e.value for e in find_entities("Pay by 2nd March", "en-IN")] == ["0000-03-02"]
+
+
+# ---- found by the second review: a match, or a miss, that was wrong
+
+
+@pytest.mark.parametrize("value,wrong,heard", [
+    (None, "5000", "पाँच हज़ार निन्यानवें"),  # a spelling of 99 that is not in the word lists
+    (None, "5000", "पाँच हज़ार निन्यानवें का भुगतान"),
+    (None, "5000", "five thousand ninty"),
+    (None, "5000", "पाँच हज़ार झमकू सौ रुपये"),
+    (None, "100", "पाँच हज़ार झमकू सौ रुपये"),
+    ("5000", "5099", "पाँच हज़ार बकाया है"),  # ordinary words after a number are not part of it
+    ("5000", "5012", "पाच हजार भरा"),
+    ("500", "522", "पाँच सौ बस"),
+    ("4000", "4018", "ચાર હજાર ઉધાર છે"),
+    ("5000", "5030", "five thousand for this"),
+])  # fmt: skip
+def test_a_number_that_goes_on_in_an_unknown_word_does_not_count(value, wrong, heard):
+    for kind in ("amount", "quantity"):
+        assert not match(kind, wrong, heard, "hi-IN").found
+        assert value is None or match(kind, value, heard, "hi-IN").found
+
+
+@pytest.mark.parametrize("value,heard", [
+    ("Flat 12", "Flat 12 13"), ("Flat 12", "Flat 12 B"), ("Flat 1", "Flat 1 1"), ("Flat 12", "फ्लैट बारह तेरह"),
+    ("Flat 12, Gulmohar Road", "Flat 12, Tower 3, Gulmohar Road"),
+    ("Flat 12, Gulmohar Road", "Flat 112, Gulmohar Road"),
+    ("Flat 12B, Gulmohar Road", "Flat 12, Gulmohar Road"),
+    ("Flat 12, 3rd Cross", "Flat 12, 4th Cross"),
+])  # fmt: skip
+def test_a_number_that_is_not_in_the_address_is_not_ignored(value, heard):
+    assert not match("address", value, heard, "hi-IN").found
+
+
+@pytest.mark.parametrize("value,heard", [
+    ("Flat 12, Gulmohar Road", "Order 45 goes to Flat 12, Gulmohar Road at 5 pm"),
+    ("Third Floor, Kamal Plaza", "Bring 3 copies to Third Floor, Kamal Plaza."),
+    ("Flat 12, Sai Nagar", "फ्लैट बारह के पास साई नगर"),
+    ("Flat 12, 3rd Cross", "flat twelve third cross"),
+    ("B-204, Sai Nagar", "बी टू ज़ीरो फोर साई नगर पर 5 बजे"),
+])  # fmt: skip
+def test_numbers_elsewhere_in_the_sentence_do_not_spoil_an_address(value, heard):
+    assert match("address", value, heard, "hi-IN").found
+
+
+@pytest.mark.parametrize("right,wrong,heard", [
+    ("17:30", "05:30", "शाम साढ़े पाँच"), ("17:30", "18:30", "डिलीवरी साढ़े पाँच तक होगी"),
+    ("09:45", "10:15", "सकाळी पावणे दहा"), ("17:30", "05:30", "સાંજે સાડા પાંચ"), ("13:30", "02:30", "दोपहर डेढ़"),
+    ("17:15", "17:45", "शाम सवा पाँच"),
+])  # fmt: skip
+def test_a_clock_time_without_a_clock_word(right, wrong, heard):
+    assert match("time", right, heard, "hi-IN").found
+    assert not match("time", wrong, heard, "hi-IN").found
+
+
+@pytest.mark.parametrize("heard", [
+    "साढ़े पाँच किलो", "साढ़े पाँच रुपये", "साढ़े पाँच हज़ार", "साढ़े पाँच घंटे", "साडेपाच टक्के", "5.5"
+])  # fmt: skip
+def test_other_halves_are_not_times(heard):
+    assert not match("time", "05:30", heard, "hi-IN").found
+    assert "time" not in [e.kind for e in find_entities(heard, "hi-IN")]
+
+
+@pytest.mark.parametrize("right,wrong,heard", [
+    ("0000-12-25", "0000-11-25", "25/12 तक भरें"),
+    ("0000-12-05", "0000-05-12", "५/१२ तक"),
+    ("2026-12-25", "2025-12-25", "25 12 2026"),
+    ("2026-12-05", "2026-05-12", "5 12 2026"),
+    ("2026-12-25", "2026-12-26", "पच्चीस बारह दो हज़ार छब्बीस"),
+    ("2026-12-25", "2020-12-25", "twenty five twelve twenty twenty six"),
+])  # fmt: skip
+def test_a_date_without_a_month_name(right, wrong, heard):
+    assert match("date", right, heard, "hi-IN").found
+    assert not match("date", wrong, heard, "hi-IN").found
+
+
+@pytest.mark.parametrize("value,heard", [
+    ("0000-07-24", "24/7 सेवा"), ("2026-12-25", "9 25 12 2026"), ("2026-12-25", "25/12"),
+    ("0000-12-25", "25 12"),
+    ("0000-12-25", "12/25"), ("0000-12-25", "1/25/12"),
+])  # fmt: skip
+def test_other_pairs_of_numbers_are_not_dates(value, heard):
+    assert not match("date", value, heard, "hi-IN").found
+
+
+def test_a_short_date_is_not_an_amount():
+    assert not match("amount", "25", "25/12 तक", "hi-IN").found
+
+
+# ---- found by the third review: quantities read as times and dates
+
+
+@pytest.mark.parametrize("value,phrases", [
+    ("02:15", "सवा दो घंटों में|सव्वा दोन तासांनी|સવા બે કલાકમાં|सवा दो की दर"),
+    ("14:30", "ढाई महीनों में|ढाई सालों से|અઢી વર્ષની|अडीच इंच पाइप|ढाई चम्मच चीनी|ढाई गज कपड़ा|ढाई से तीन महीने|"
+              "ढाई, तीन घंटे|ढाई-तीन किलो|ढाई या तीन किलो|दो-ढाई"),
+    ("02:30", "सुबह ढाई चम्मच चीनी"),  # a part of the day does not make it a time
+    ("15:30", "साढ़े तीन बीघा ज़मीन है|साडेतीन युनिट वीज|સાડા ત્રણ વીઘા જમીન|साडेतीनची रक्कम|साडेतीन वर्षांनी|साडेतीन पट"),
+])  # fmt: skip
+def test_a_fraction_that_counts_something_is_not_a_time(value, phrases):
+    for heard in phrases.split("|"):
+        assert not match("time", value, heard, "hi-IN").found, heard
+        assert "time" not in [e.kind for e in find_entities(heard, "hi-IN")], heard
+
+
+@pytest.mark.parametrize("heard", [
+    "साडेपाचला या", "साडेपाचपर्यंत", "साडेपाचच्या आधी", "साडेपाच नंतर", "સાડા પાંચ સુધી", "સાડા પાંચે", "સાડા પાંચ પછી",
+    "साढ़े पाँच के बाद", "साढ़े पाँच से पहले", "साढ़े पाँच शाम को", "साढ़े पाँच, ठीक है", "साढ़े पाँच पर मिलेंगे",
+])  # fmt: skip
+def test_a_fraction_before_a_word_that_follows_a_moment_is_a_time(heard):
+    assert match("time", "17:30", heard, "hi-IN").found
+    assert not match("time", "17:45", heard, "hi-IN").found
+
+
+@pytest.mark.parametrize("value,phrases", [
+    ("0000-02-01", "take 1/2 tablet daily|1/2 किलो चीनी|1/2 किलो साखर|1/2 કિલો ખાંડ|paid 1/2 of it|1/2|by 1/2|"
+                   "due 1/2 payment|1/2 तक भरें"),
+    ("0000-04-03", "3/4 inch pipe|on 3/4 inch pipe|3/4 भरा है"),
+    ("0000-10-09", "score 9/10|rated 9/10."),
+    ("0000-12-25", "Flat 25/12, Kamal Road"),
+    ("2000-03-02", "दो तीन दो हज़ार रुपये|दोन तीन दोन हजार रुपये|બે ત્રણ બે હજાર રૂપિયા|two, three 2000 rupee notes|"
+                   "दो तीन दो हज़ार लोग|two three two thousand people"),
+    ("2026-12-25", "₹25 12 2026|25 12 2026 rupees"),
+])  # fmt: skip
+def test_fractions_and_counts_are_not_dates(value, phrases):
+    for heard in phrases.split("|"):
+        assert not match("date", value, heard, "hi-IN").found, heard
+
+
+@pytest.mark.parametrize("value,phrases", [
+    ("0000-02-01", "1/2 को|due on 1/2.|तारीख 1/2 है|1/2 तारीख"),
+    ("0000-03-05", "5/3 को|on 5/3|5/3 तक|by 5/3"),
+    ("0000-12-25", "25/12|by 25/12|25/12 से पहले|25/12 ના રોજ|25/12ला|due 25/12 for Rs 500"),
+    ("2026-03-05", "5 3 2026 को|पाँच तीन दो हज़ार छब्बीस|पाँच तीन दो हज़ार छब्बीस की किस्त"),
+])  # fmt: skip
+def test_numbers_marked_as_a_date_are_dates(value, phrases):
+    for heard in phrases.split("|"):
+        assert match("date", value, heard, "hi-IN").found, heard
+
+
+@pytest.mark.parametrize("value,heard,found", [
+    ("5000", "પાંચ હજાર અંદર", True), ("5000", "પાંચ હજાર નવું ખાતું", True), ("5000", "पाँच हज़ार उन्नति", True),
+    ("5000", "पाँच हज़ार सत्र", True), ("5000", "पाँच हज़ार छैसौ", False), ("500", "five hundred fivty", False),
+    ("12", "12 for Rs 500", False), ("500", "12 for Rs 500", True),
+])  # fmt: skip
+def test_words_that_resemble_numbers(value, heard, found):
+    assert match("amount", value, heard, "hi-IN").found is found
+
+
+@pytest.mark.parametrize("heard,found", [
+    ("Flat 12 I think Kamal Road", True), ("Flat 12 I, Kamal Road", False),
+    ("Flat 12, 2nd floor, Kamal Road", True), ("फ्लैट बारह दूसरी मंज़िल कमल रोड", True),
+    ("Flat 12, Tower 3, Kamal Road", False), ("Flat 12 13, 2nd floor, Kamal Road", False),
+])  # fmt: skip
+def test_what_may_stand_inside_an_address(heard, found):
+    assert match("address", "Flat 12, Kamal Road", heard, "en-IN").found is found
+    assert not match("address", "Flat 12, 4th floor, Kamal Road", heard, "en-IN").found

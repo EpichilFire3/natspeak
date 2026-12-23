@@ -20,11 +20,12 @@ class SarvamTranscriber(HttpTranscriber):
     name = "sarvam"
     models = ["saaras:v4"]
     allowed_params = frozenset({"mode", "keyterms"})
+    default_params = {"mode": "verbatim"}
     max_duration_s = 30.0
 
     def _send(self, wav: bytes, model: str, language: str, params: dict[str, Any]) -> str:
         key = require_key(get_settings().sarvam_api_key, "SARVAM_API_KEY")
-        form = {"model": model, "mode": params.get("mode", "verbatim"), "language_code": language,
+        form = {"model": model, "mode": params["mode"], "language_code": language,
                 "timestamp_granularity": "word"}
         if "keyterms" in params:
             form["keyterms"] = json.dumps(params["keyterms"], ensure_ascii=False)
