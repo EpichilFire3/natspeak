@@ -1,0 +1,95 @@
+# What each vendor API documents (docs/vendors/*.md). Everything is `untested`: the policy does not use it
+# natively until the live probe writes a `works` row to data/probe/capabilities.json.
+# The synthetic voice is our own code: its pace works by construction, so it alone is marked `works`.
+version: 1
+rows:
+  - {provider: sarvam, model: "bulbul:v3", need: request_pace, native: pace, lo: 0.5, hi: 2.0, evidence: "docs/vendors/sarvam.md: 0.5 to 2.0, times the voice's own speed"}
+  - {provider: sarvam, model: "bulbul:v3", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v3", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v3", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/sarvam.md: punctuation only"}
+  - {provider: sarvam, model: "bulbul:v3", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v3", need: continuity, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v3", need: word_timings, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v3", need: pronunciation, native: dict_id, evidence: "docs/vendors/sarvam.md: dict_id, enable_preprocessing"}
+  - {provider: sarvam, model: "bulbul:v3", need: seed, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: request_pace, native: pace, lo: 0.5, hi: 2.0, evidence: "docs/vendors/sarvam.md: 0.5 to 2.0, times the voice's own speed"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/sarvam.md: punctuation only"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: continuity, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: word_timings, evidence: "no such control in the documentation"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: pronunciation, native: dict_id, evidence: "docs/vendors/sarvam.md: dict_id, enable_preprocessing"}
+  - {provider: sarvam, model: "bulbul:v4-flash", need: seed, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v3", need: request_pace, native: speed, lo: 0.7, hi: 1.2, evidence: "docs/vendors/elevenlabs.md: speed, unconfirmed on v3"}
+  - {provider: elevenlabs, model: "eleven_v3", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v3", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v3", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/elevenlabs.md: tags and punctuation, no break tag"}
+  - {provider: elevenlabs, model: "eleven_v3", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v3", need: continuity, native: previous_text, evidence: "docs/vendors/elevenlabs.md: request stitching documented as not available on v3"}
+  - {provider: elevenlabs, model: "eleven_v3", need: word_timings, native: alignment, evidence: "docs/vendors/elevenlabs.md: character times"}
+  - {provider: elevenlabs, model: "eleven_v3", need: pronunciation, native: pronunciation_dictionary_locators, evidence: "docs/vendors/elevenlabs.md: pronunciation dictionaries or IPA"}
+  - {provider: elevenlabs, model: "eleven_v3", need: seed, native: seed, evidence: "docs/vendors/elevenlabs.md: best effort"}
+  - {provider: elevenlabs, model: "eleven_v4", need: request_pace, native: speed, lo: 0.7, hi: 1.2, evidence: "docs/vendors/elevenlabs.md: v4 page says no speed slider; one live Hindi pair showed no effect"}
+  - {provider: elevenlabs, model: "eleven_v4", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v4", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v4", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/elevenlabs.md: tags and punctuation, no break tag"}
+  - {provider: elevenlabs, model: "eleven_v4", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v4", need: continuity, native: previous_text, evidence: "docs/vendors/elevenlabs.md: previous_text and next_text listed"}
+  - {provider: elevenlabs, model: "eleven_v4", need: word_timings, native: alignment, evidence: "docs/vendors/elevenlabs.md: character times"}
+  - {provider: elevenlabs, model: "eleven_v4", need: pronunciation, native: ipa, evidence: "docs/vendors/elevenlabs.md: pronunciation dictionaries or IPA"}
+  - {provider: elevenlabs, model: "eleven_v4", need: seed, native: seed, evidence: "docs/vendors/elevenlabs.md: best effort"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: request_pace, native: speed, lo: 0.7, hi: 1.2, evidence: "docs/vendors/elevenlabs.md: v4 page says no speed slider; one live Hindi pair showed no effect"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/elevenlabs.md: tags and punctuation, no break tag"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: continuity, native: previous_text, evidence: "docs/vendors/elevenlabs.md: previous_text and next_text listed"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: word_timings, native: alignment, evidence: "docs/vendors/elevenlabs.md: character times"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: pronunciation, native: ipa, evidence: "docs/vendors/elevenlabs.md: pronunciation dictionaries or IPA"}
+  - {provider: elevenlabs, model: "eleven_v4_turbo", need: seed, native: seed, evidence: "docs/vendors/elevenlabs.md: best effort"}
+  - {provider: google_chirp, model: "chirp3-hd", need: request_pace, native: speakingRate, lo: 0.25, hi: 2.0, evidence: "docs/vendors/google_chirp.md: speakingRate; the two pages disagree on the upper bound"}
+  - {provider: google_chirp, model: "chirp3-hd", need: span_pace, native: prosody, evidence: "docs/vendors/google_chirp.md: SSML prosody, synchronous requests only"}
+  - {provider: google_chirp, model: "chirp3-hd", need: exact_pause, native: breaks, evidence: "docs/vendors/google_chirp.md: SSML break"}
+  - {provider: google_chirp, model: "chirp3-hd", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/google_chirp.md: punctuation in plain text"}
+  - {provider: google_chirp, model: "chirp3-hd", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: google_chirp, model: "chirp3-hd", need: continuity, evidence: "no such control in the documentation"}
+  - {provider: google_chirp, model: "chirp3-hd", need: word_timings, evidence: "no such control in the documentation"}
+  - {provider: google_chirp, model: "chirp3-hd", need: pronunciation, native: phoneme, evidence: "docs/vendors/google_chirp.md: SSML phoneme and sub"}
+  - {provider: google_chirp, model: "chirp3-hd", need: seed, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: request_pace, native: style, evidence: "docs/vendors/gemini.md: free-text style, no number for pace"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/gemini.md: punctuation; pause tags have no stated length"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: continuity, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: word_timings, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: pronunciation, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-tts", need: seed, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: request_pace, native: style, evidence: "docs/vendors/gemini.md: free-text style, no number for pace"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: punctuation_pause, native: punctuation, evidence: "docs/vendors/gemini.md: punctuation; pause tags have no stated length"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: continuity, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: word_timings, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: pronunciation, evidence: "no such control in the documentation"}
+  - {provider: gemini, model: "gemini-3.8-flash-lite-tts", need: seed, evidence: "no such control in the documentation"}
+  - {provider: local_espeak, model: "espeak-ng", need: request_pace, native: pace, lo: 0.5, hi: 2.0, evidence: "providers/local_espeak.py: pace"}
+  - {provider: local_espeak, model: "espeak-ng", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: local_espeak, model: "espeak-ng", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: local_espeak, model: "espeak-ng", need: punctuation_pause, native: punctuation, evidence: "espeak-ng pauses at punctuation"}
+  - {provider: local_espeak, model: "espeak-ng", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: local_espeak, model: "espeak-ng", need: continuity, evidence: "no such control in the documentation"}
+  - {provider: local_espeak, model: "espeak-ng", need: word_timings, evidence: "no such control in the documentation"}
+  - {provider: local_espeak, model: "espeak-ng", need: pronunciation, evidence: "no such control in the documentation"}
+  - {provider: local_espeak, model: "espeak-ng", need: seed, evidence: "no such control in the documentation"}
+  - {provider: synthetic, model: "synthetic-v1", need: request_pace, native: pace, lo: 0.5, hi: 2.0, verdict: works, languages: [hi-IN, mr-IN, gu-IN, en-IN], evidence: "providers/synthetic.py: pace is exact by construction; not a real voice"}
+  - {provider: synthetic, model: "synthetic-v1", need: span_pace, evidence: "no such control in the documentation"}
+  - {provider: synthetic, model: "synthetic-v1", need: exact_pause, evidence: "no such control in the documentation"}
+  - {provider: synthetic, model: "synthetic-v1", need: punctuation_pause, native: punctuation, evidence: "providers/synthetic.py"}
+  - {provider: synthetic, model: "synthetic-v1", need: span_emphasis, evidence: "no such control in the documentation"}
+  - {provider: synthetic, model: "synthetic-v1", need: continuity, evidence: "no such control in the documentation"}
+  - {provider: synthetic, model: "synthetic-v1", need: word_timings, native: timing, evidence: "providers/synthetic.py: exact"}
+  - {provider: synthetic, model: "synthetic-v1", need: pronunciation, evidence: "no such control in the documentation"}
+  - {provider: synthetic, model: "synthetic-v1", need: seed, evidence: "no such control in the documentation"}

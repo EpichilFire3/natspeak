@@ -68,8 +68,8 @@ lever after the recogniser has failed a span.
 
 | Kind | Max rate | Pause before / between groups / after (ms) | Grouping | Label |
 | --- | --- | --- | --- | --- |
-| phone | 2.5 digits/s | 300 / 400 / 300 | `models.group_sizes(n)`: 10 as 3-3-4; others in 3s, last group 2 to 4 | assumed |
-| code (digits, letters) | 2.2 digits/s | 300 / 400 / 300 | `models.group_sizes(n)`: 4 as 2-2, 6 as 3-3; letters one by one | assumed |
+| phone | 2.5 digits/s | 300 / 400 / 300 | printed parts are not cut (`targets.digit_groups`); else `models.group_sizes(n)`; 10-digit Indian mobiles 3-3-4 | assumed |
+| code (digits, letters) | 2.2 digits/s | 300 / 400 / 300 | printed parts are not cut (`targets.digit_groups`); else 4 as 2-2, 6 as 3-3; letters one by one | assumed |
 | amount | 4.0 syl/s | 300 / 0 / 250 | number words, never split | assumed |
 | date | 4.0 syl/s | 250 / 150 / 250 | day, month, year | assumed |
 | time | 4.0 syl/s | 250 / 0 / 250 | day part, then time | assumed |
@@ -272,7 +272,8 @@ spend ledger. `level0` output is `adaptive`'s attempt 0.
   wrong (`BenchRow.counted_correct`). A second table drops spans where either side had no audio.
 - **First reading only.** For `say_twice` audio, `correct` is scored on the audio before
   `Attempt.repeat_start_s`; the whole audio is `correct_full`, reported apart.
-- **Comparisons, fixed now,** on `phone_noisy`, all kinds pooled, per vendor, exact McNemar on paired spans:
+- **Comparisons.** First fixed on `phone_noisy`; after the pilot (which used 40 test utterances) the clean
+  `phone` line became primary and `phone_noisy` secondary (2026-12-24). The report gives both, all kinds pooled, per vendor, exact McNemar on paired spans:
   **A:** `adaptive` against `redraw` (does changing the delivery help beyond text shaping and lucky draws?).
   **B:** `adaptive` against `level0` (the whole system's gain, which includes rewriting digits into words and
   cannot by itself be credited to adaptation). The adaptive claim needs A. Everything else is exploratory.
@@ -280,7 +281,7 @@ spend ledger. `level0` output is `adaptive`'s attempt 0.
   `transcript`, `heard` and `match_score` on every row, for hand-checking 30 misses per language.
 - **Coverage:** `handled` is 100% of the bench by construction (every kind has a spoken form, a target and a
   matcher), so it is no evidence of coverage. The headline is the share of (kind, language) cells, out of 32,
-  where `adaptive` matches at least 90% of spans on `phone_noisy` with a real vendor and recogniser; cells
+  where `adaptive` matches at least 90% of spans on `phone` with a real vendor and recogniser; cells
   with fewer than 5 spans are marked.
 
 ### Money and order of runs

@@ -1,0 +1,80 @@
+# Delivery targets and planning constants for voice_ai.adapt (docs/adapt-design.md, section 2).
+# Every number here is the design's starting value, evidence "assumed": nothing has been measured or heard.
+# Rates are upper bounds on the `phone` channel. Human norms (data/norms/human_norms.json) override some of
+# them at run time; see `norms` below.
+version: 1
+source: "docs/adapt-design.md section 2, starting value"
+
+kinds:
+  phone:    {rate_unit: digits_s,    max_rate: 2.5, before: 300, group: 400, after: 300, digit_groups: true}
+  code:     {rate_unit: digits_s,    max_rate: 2.2, before: 300, group: 400, after: 300, digit_groups: true}
+  amount:   {rate_unit: syllables_s, max_rate: 4.0, before: 300, group: 0,   after: 250}
+  date:     {rate_unit: syllables_s, max_rate: 4.0, before: 250, group: 150, after: 250}
+  time:     {rate_unit: syllables_s, max_rate: 4.0, before: 250, group: 0,   after: 250}
+  quantity: {rate_unit: syllables_s, max_rate: 4.5, before: 150, group: 0,   after: 150}
+  name:     {rate_unit: syllables_s, max_rate: 4.0, before: 200, group: 0,   after: 200, emphasis: true}
+  address:  {rate_unit: syllables_s, max_rate: 4.0, before: 250, group: 300, after: 250}
+
+# Multipliers on the phone targets; they stack.
+context:
+  wideband:    {rate: 1.2,  pause: 0.7}
+  phone_noisy: {rate: 0.9,  pause: 1.15}
+  slow_pace:   {rate: 0.85, pause: 1.0}
+  repeat_1:    {rate: 0.85, pause: 1.25}
+  repeat_2:    {rate: 0.75, pause: 1.5}
+
+# How human reading norms override the values above. Only these kinds are number words that a reader said;
+# dictated digits (phone, code), names and addresses are not in the corpus, so they stay assumed.
+norms:
+  kinds: [amount, date, time, quantity]
+  rate_percentile: p75      # an upper bound: faster than three readers in four fails
+  pause_percentile: p25     # of comma pauses that happened; a lower bound for the span's pauses
+  min_n: 30
+
+planning:
+  default_rate: {digits_s: 3.0, syllables_s: 5.0}  # the vendor's own reading, until it has been measured
+  warp_rate_floor: 0.72     # the warp flags stretches outside 0.7 to 1.4
+  native_rate_floor: 0.7
+  tighten: 0.85             # per recogniser miss on a span
+  cap_slack: 1.1            # a plan predicted over cap x this is not realised
+  most_critical_share: 0.5  # above this share of characters, slow the whole request
+  free_text_params: [style]  # vendor parameters that take words; a numeric speed is never written there
+  max_plans: 5
+
+repeat_priority: [amount, code, phone, date, time, address, name, quantity]
+
+# Needs native review.
+lead_in:
+  hi-IN: "दोबारा सुनिए"
+  mr-IN: "पुन्हा ऐका"
+  gu-IN: "ફરી સાંભળો"
+  en-IN: "I repeat"
+
+# A comma is never put between a value and one of these: they belong to it. Needs native review.
+no_comma_before:
+  hi-IN: [जी, को, का, की, के, से, तक, पर, में, ने, है, हैं, बजे, ही, वाला, वाले, वाली]
+  mr-IN: [जी, ला, चा, ची, चे, च्या, ने, पर्यंत, पासून, मध्ये, आहे, आहेत, रोजी, पूर्वी, वर, येथे, हा, ही, या]
+  gu-IN: [જી, ને, નો, ની, નું, ના, થી, માં, એ, પર, સુધી, છે, રોજ, પરથી, વાળા, વાળી, વાળો, પછી]
+  en-IN: [only]
+
+# What may be written straight after a value with no space. Anything else (a unit, "दिनों") gets one once the
+# value is in words. Needs native review.
+joined_suffixes:
+  hi-IN: [वाला, वाले, वाली]
+  mr-IN: [ला, ना, चा, ची, चे, च्या, च्यात, ने, नी, त, ात, पर्यंत, पासून, पूर्वी, मध्ये, नंतर, साठी, वर, पेक्षा, कडे, मुळे, हून]
+  gu-IN: [ના, ની, નો, નું, નાં, ને, થી, થીં, માં, એ, પર, પરથી, સુધી, વાળા, વાળી, વાળો, મા, એથી]
+  en-IN: []
+
+# Endings that make an ordinal or a plural of the figures ("2nd", "5वीं"): such a span is left as written.
+ordinal_endings:
+  hi-IN: [st, nd, rd, th, s, वाँ, वां, वीं, वें, रा, री, रे, था, थी, थे, ला, ली, ठा, ठी]
+  mr-IN: [st, nd, rd, th, s, वा, वी, वे, व्या, रा, री, रे, था, थी, थे]
+  gu-IN: [st, nd, rd, th, s, મો, મી, મું, જો, જી, જું, થો, થું, લો, લી, લું, ઠો, ઠી, ઠું]
+  en-IN: [st, nd, rd, th, s]
+
+# "o'clock" words the application may have left after a time.
+clock_words:
+  hi-IN: [बजे]
+  mr-IN: [वाजता]
+  gu-IN: [વાગ્યે]
+  en-IN: ["o'clock"]

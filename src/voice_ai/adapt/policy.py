@@ -1,0 +1,569 @@
+"""Turn an utterance and a listener context into a Plan, and pick the next one after a failed attempt.
+
+What the levers in a Plan ask of the realiser (targets in `ShapedSpan.target` are never tightened here; the
+lever values carry the request):
+
+- `pace_request`, span_index None: the whole request at speed `value`; `plan.params[param]` holds it too.
+- `pace_request` with a span_index: the vendor's own span-level rate control, speed `value`.
+- `stitch_span`: synthesise the span on its own; `value` is the speed for its piece (request pace
+  `param`), or None for an exact pause only.
+- `pause_markup`: `plan.params["breaks"]` holds [char offset, ms] pairs.
+- `warp_rate`: stretch the span to speed `value` of the default-pace reading (never below 0.72).
+- `warp_pause`, `warp_emphasis`: pauses and emphasis as in the span's target.
+
+A speed below 1 is slower. A second reading (`say_twice`) is appended after the whole text, so everything
+before `repeat_start(plan)` is the first reading.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import unicodedata
+from dataclasses import dataclass
+
+from voice_ai.contracts import CriticalSpan, SpanKind, SynthStatus, Utterance
+from voice_ai.text import spoken
+from voice_ai.text.schwa import syllable_count
+from voice_ai.text.tokens import tokenize_words
+
+from .capabilities import Capabilities
+from .models import (
+    TEXT_LEVERS,
+    Attempt,
+    Level,
+    Lever,
+    LeverUse,
+    ListenerContext,
+    Need,
+    Plan,
+    ShapedSpan,
+    SpanTarget,
+    span_slowing_lever,
+)
+from .targets import config, target_for, units_in
+
+_PUNCT = ",.;:!?।॥—–…(-"
+
+
+@dataclass
+class _Said:
+    """One span's spoken form; `groups` are offsets into `text`."""
+
+    text: str
+    groups: list[tuple[int, int]]
+    units: int
+    target: SpanTarget
+    handled: bool = True
+
+
+def _split_at_commas(text: str) -> list[tuple[int, int]]:
+    out, pos = [], 0
+    for piece in text.split(","):
+        core = piece.strip()
+        if core:
+            start = pos + piece.index(core)
+            out.append((start, start + len(core)))
+        pos += len(piece) + 1
+    return out
+
+
+def _date_with_commas(value: str, language: str) -> str:
+    """Day, month and year as three groups."""
+    said = spoken.say("date", value, language)
+    month = spoken.MONTHS[spoken.lang_code(language)][_dt.date(2000, int(value[5:7]), 1).month - 1]
+    words = said.split(" ")
+    i = words.index(month)
+    return ", ".join(" ".join(p) for p in (words[:i], words[i : i + 1], words[i + 1 :]) if p)
+
+
+def _word_char(c: str) -> bool:
+    """A letter, digit or vowel sign: two of these side by side are read as one word."""
+    return bool(c) and unicodedata.category(c)[0] in "LMN"
+
+
+def _attached(rest: str, language: str, key: str) -> bool:
+    """Whether the word written straight after a value is one of config[key] for the language."""
+    words = tokenize_words(rest)
+    return bool(words) and words[0][1] == 0 and words[0][0] in config()[key][language]
+
+
+def _say(
+    span: CriticalSpan, source: str, language: str, context: ListenerContext, after: str = ""
+) -> _Said:
+    target = target_for(span.kind, span.value, language, context, source)
+    try:
+        # "2nd", "5वीं": the cardinal plus the ending is not a word, so the source is left as written.
+        if _attached(after, language, "ordinal_endings"):
+            raise ValueError("an ordinal")
+        if span.kind in (SpanKind.phone, SpanKind.code):
+            text = spoken.say(span.kind, span.value, language, groups=target.grouping)
+            units = units_in(span.value)
+        else:
+            if span.kind is SpanKind.date:
+                text = _date_with_commas(span.value, language)
+            else:
+                text = spoken.say(span.kind, span.value, language)
+            units = sum(syllable_count(w, language) for w, _, _ in tokenize_words(text))
+        if not units:
+            raise ValueError("nothing to say")
+    except (ValueError, ArithmeticError, IndexError):
+        target = target.model_copy(update={"grouping": []})
+        return _Said(source, [], 0, target, handled=False)
+    grouped = span.kind in (SpanKind.phone, SpanKind.code, SpanKind.date, SpanKind.address)
+    return _Said(text, _split_at_commas(text) if grouped else [], units, target)
+
+
+def _comma_fits_after(kind: SpanKind, rest: str, language: str) -> bool:
+    # A quantity's unit follows it, so they are not split.
+    if kind is SpanKind.quantity or not rest[:1].isspace() or not rest.strip():
+        return False
+    if rest.lstrip()[0] in _PUNCT:
+        return False
+    words = tokenize_words(rest)
+    return not words or words[0][0] not in config()["no_comma_before"][language]
+
+
+def _repeated_words(utterance: Utterance, index: int, s: _Said) -> tuple[int, int]:
+    """(start, end) of the source text around a span once words its spoken form already says are dropped.
+
+    "शाम [5:30] बजे" is read as "शाम पाँच बजकर तीस मिनट": the outer शाम and बजे would be said twice.
+    """
+    span, language = utterance.spans[index], utterance.language
+    start, end = span.char_start, span.char_end
+    if not s.handled or span.kind not in (SpanKind.time, SpanKind.amount):
+        return start, end
+    lang = spoken.lang_code(language)
+    floor = utterance.spans[index - 1].char_end if index else 0
+    ceiling = utterance.spans[index + 1].char_start if index + 1 < len(utterance.spans) else None
+    before, after = utterance.text[floor:start], utterance.text[end:ceiling]
+    if span.kind is SpanKind.time:
+        for part in spoken.DAY_PARTS[lang]:
+            head = before.rstrip()
+            if (
+                s.text.startswith(part + " ")
+                and head != before
+                and head.endswith(part)
+                and not _word_char(head[: -len(part)][-1:])
+            ):
+                start = floor + len(head) - len(part)
+            tail = after.lstrip()
+            if (
+                s.text.endswith(" " + part)
+                and tail != after
+                and tail.startswith(part)
+                and not _word_char(tail[len(part) :][:1])
+            ):
+                end += len(after) - len(tail) + len(part)
+                after = tail[len(part) :]
+        units = config()["clock_words"][language]
+    else:
+        units = [spoken.WORDS[lang][k] for k in ("₹", "rupee")]
+    tail = after.lstrip()
+    words = tokenize_words(tail)
+    if tail != after and words and words[0][1] == 0 and words[0][0] in units:
+        said_words = [w for w, _, _ in tokenize_words(s.text)]
+        if any(w in units for w in said_words) or (span.kind is SpanKind.time and "बजकर" in said_words):
+            end += len(after) - len(tail) + words[0][2]
+    return start, end
+
+
+def _shape(utterance: Utterance, said: list[_Said]) -> tuple[str, list[ShapedSpan], set[int]]:
+    """(text, spans, indexes of spans given a comma) for level 1 and above."""
+    text, prev, spans, punctuated = "", 0, [], set()
+    for i, (span, s) in enumerate(zip(utterance.spans, said, strict=True)):
+        start_at, end_at = _repeated_words(utterance, i, s)
+        lead = utterance.text[prev:start_at]
+        changed = s.text != utterance.text[span.char_start : span.char_end]
+        if s.handled and s.target.pause_before_ms and lead[-1:].isspace():
+            so_far = (text + lead).rstrip()
+            if so_far and so_far[-1] not in _PUNCT:
+                text, lead = so_far, ", "
+                punctuated.add(i)
+        text += lead
+        # "Rs500", or two values written together: keep the new words apart from what comes before.
+        if changed and _word_char(text[-1:]) and _word_char(s.text[:1]):
+            text += " "
+        start = len(text)
+        text += s.text
+        spans.append(_shaped(i, start, s))
+        rest = utterance.text[end_at:]
+        if s.handled and s.target.pause_after_ms and _comma_fits_after(span.kind, rest, utterance.language):
+            text += ","
+            punctuated.add(i)
+        # "15kg": a unit needs a space; a case suffix such as "ના" stays joined.
+        elif changed and _word_char(rest[:1]) and _word_char(s.text[-1:]):
+            if not _attached(rest, utterance.language, "joined_suffixes"):
+                text += " "
+        prev = end_at
+    return text + utterance.text[prev:], spans, punctuated
+
+
+def _shaped(index: int, start: int, s: _Said, occurrence: int = 0) -> ShapedSpan:
+    return ShapedSpan(
+        span_index=index,
+        occurrence=occurrence,
+        char_start=start,
+        char_end=start + len(s.text),
+        groups=[(start + a, start + b) for a, b in s.groups],
+        units=s.units,
+        target=s.target,
+        handled=s.handled,
+    )
+
+
+def repeat_start(plan: Plan) -> int | None:
+    """Offset in plan.text where the lead-in of the second reading begins."""
+    again = next((s for s in plan.spans if s.occurrence), None)
+    if again is None:
+        return None
+    lead = config()["lead_in"][again.target.language]
+    return plan.text.rfind(lead, 0, again.char_start)
+
+
+def _clamp(x: float, lo: float, hi: float) -> float:
+    return round(min(max(x, lo), hi), 2)
+
+
+def _build(
+    utterance: Utterance,
+    context: ListenerContext,
+    level: Level,
+    caps: Capabilities,
+    provider: str,
+    model: str,
+    voice: str,
+    say_twice: int | None,
+    baseline_s: float | None,
+    speeds: dict[int, float],
+    pauses: set[int],
+) -> Plan:
+    """`speeds`: wanted speed (<= 1) per span for levels 2 and 3. `pauses`: spans whose pauses matter."""
+    language = utterance.language
+    said = [
+        _say(s, utterance.text[s.char_start : s.char_end], language, context, utterance.text[s.char_end :])
+        for s in utterance.spans
+    ]
+
+    if level is Level.default:
+        spans = [
+            _shaped(
+                i,
+                c.char_start,
+                _Said(utterance.text[c.char_start : c.char_end], [], s.units, s.target, s.handled),
+            )
+            for i, (c, s) in enumerate(zip(utterance.spans, said, strict=True))
+        ]
+        return Plan(level=level, text=utterance.text, spans=spans, predicted_duration_s=baseline_s)
+
+    text, spans, punctuated = _shape(utterance, said)
+    levers: list[LeverUse] = []
+    for i, s in enumerate(said):
+        if not s.handled:
+            continue
+        levers.append(LeverUse(lever=Lever.spoken_forms, span_index=i))
+        if len(s.groups) > 1:
+            levers.append(LeverUse(lever=Lever.grouping, span_index=i))
+        if i in punctuated or len(s.groups) > 1:
+            levers.append(LeverUse(lever=Lever.punctuation, span_index=i))
+
+    if say_twice is not None:
+        if not (0 <= say_twice < len(said) and said[say_twice].handled):
+            raise ValueError(f"span {say_twice} cannot be repeated")
+        end = "।" if language == "hi-IN" else "."
+        text = text.rstrip()
+        if text[-1] not in ".!?।॥":
+            text += end
+        text += f" {config()['lead_in'][language]}, "
+        spans.append(_shaped(say_twice, len(text), said[say_twice], occurrence=1))
+        text += said[say_twice].text + end
+        levers.append(LeverUse(lever=Lever.say_twice, span_index=say_twice))
+
+    handled = [i for i, s in enumerate(said) if s.handled]
+    speeds = {i: v for i, v in speeds.items() if i in handled and v < 0.98}
+    pauses = {
+        i
+        for i in pauses
+        if i in handled
+        and (said[i].target.pause_before_ms or said[i].target.pause_after_ms or len(said[i].groups) > 1)
+    }
+    params: dict = {}
+    request_speed, span_speeds = 1.0, {}
+    if level is Level.native:
+        cfg = config()["planning"]
+
+        def row(need: Need):
+            return caps.lookup(provider, model, voice, need)
+
+        pace, span_pace, exact = row(Need.request_pace), row(Need.span_pace), row(Need.exact_pause)
+        # A speed is a number: a control that takes free text (Gemini's `style`) cannot carry it.
+        pace, span_pace = (
+            r.model_copy(update={"languages": []}) if r.native in cfg["free_text_params"] else r
+            for r in (pace, span_pace)
+        )
+
+        def speed(value: float, r) -> float:
+            return _clamp(value, max(r.lo or 0.0, cfg["native_rate_floor"]), min(r.hi or 1.0, 1.0))
+
+        critical = sum(utterance.spans[i].char_end - utterance.spans[i].char_start for i in handled)
+        whole = (
+            bool(speeds)
+            and pace.usable_for(language)
+            and not span_pace.usable_for(language)
+            and (
+                context.repeat_requests > 0
+                or context.slow_pace
+                or critical / len(utterance.text) >= cfg["most_critical_share"]
+            )
+        )
+        if whole:
+            request_speed = speed(min(speeds.values()), pace)
+            params[pace.native] = request_speed
+            levers.append(LeverUse(lever=Lever.pace_request, param=pace.native, value=request_speed))
+        if exact.usable_for(language) and pauses:
+            breaks = []
+            for s in spans:
+                if s.span_index not in pauses or s.occurrence:
+                    continue
+                t = s.target
+                if t.pause_before_ms and s.char_start:
+                    breaks.append([s.char_start, t.pause_before_ms])
+                breaks += [[a, t.group_pause_ms] for a, _ in s.groups[1:] if t.group_pause_ms]
+                if t.pause_after_ms and s.char_end < len(text):
+                    breaks.append([s.char_end, t.pause_after_ms])
+                levers.append(
+                    LeverUse(
+                        lever=Lever.pause_markup, span_index=s.span_index, param="breaks",
+                        value=float(t.pause_before_ms),
+                    )  # fmt: skip
+                )
+            if breaks:
+                params["breaks"] = breaks
+        for i in handled:
+            slow = i in speeds and not whole
+            how = span_slowing_lever(pace, span_pace, language)
+            if slow and how is Lever.pace_request:
+                span_speeds[i] = speed(speeds[i], span_pace)
+                levers.append(
+                    LeverUse(lever=how, span_index=i, param=span_pace.native, value=span_speeds[i])
+                )
+            elif slow and how is Lever.stitch_span:
+                span_speeds[i] = speed(speeds[i], pace)
+                levers.append(LeverUse(lever=how, span_index=i, param=pace.native, value=span_speeds[i]))
+            elif i in pauses and not whole and not exact.usable_for(language):
+                levers.append(LeverUse(lever=Lever.stitch_span, span_index=i))
+    elif level is Level.warp:
+        floor = config()["planning"]["warp_rate_floor"]
+        for i in handled:
+            if i in speeds:
+                span_speeds[i] = _clamp(speeds[i], floor, 1.0)
+                levers.append(LeverUse(lever=Lever.warp_rate, span_index=i, value=span_speeds[i]))
+            if i in pauses:
+                levers.append(LeverUse(lever=Lever.warp_pause, span_index=i))
+            if said[i].target.emphasis and (i in speeds or i in pauses):
+                levers.append(LeverUse(lever=Lever.warp_emphasis, span_index=i))
+
+    predicted = None
+    if baseline_s:
+        # Time per character of the spoken-form reading, then what the levers add.
+        reference = len(utterance.text) + sum(
+            len(s.text.replace(",", "")) - (c.char_end - c.char_start)
+            for c, s in zip(utterance.spans, said, strict=True)
+        )
+        per_char = baseline_s / max(reference, 1)
+        added = len(text) - len(utterance.text) - reference + len(utterance.text)
+        commas = text.count(",") - utterance.text.count(",")
+        total = per_char * (reference + added - commas)
+        total /= request_speed
+        for s in spans:
+            i = s.span_index
+            if i in span_speeds:
+                total += per_char * (s.char_end - s.char_start) * (1 / span_speeds[i] - 1)
+            t = s.target
+            if s.handled and (i in punctuated or len(s.groups) > 1 or i in pauses):
+                total += (
+                    t.pause_before_ms + t.pause_after_ms + t.group_pause_ms * max(len(s.groups) - 1, 0)
+                ) / 1000
+        predicted = round(total, 3)
+
+    return Plan(
+        level=level,
+        text=text,
+        spans=spans,
+        params=params,
+        levers=levers,
+        say_twice=say_twice is not None,
+        predicted_duration_s=predicted,
+    )
+
+
+def _wanted_speed(target: SpanTarget, measured_rate: float | None = None, misses: int = 0) -> float:
+    cfg = config()["planning"]
+    default = measured_rate or cfg["default_rate"][target.rate_unit]
+    return min(1.0, target.max_rate / default) * cfg["tighten"] ** misses
+
+
+def make_plan(
+    utterance: Utterance,
+    context: ListenerContext,
+    level: Level | int,
+    caps: Capabilities,
+    provider: str,
+    model: str,
+    voice: str = "default",
+    say_twice: int | None = None,
+    baseline_s: float | None = None,
+) -> Plan:
+    """One open-loop plan: the context's targets applied to every span once.
+
+    `say_twice` is the index of the span to repeat (level 1 and above). `baseline_s` is the level-0 duration,
+    used to predict this plan's length.
+    """
+    level = Level(level)
+    if level is Level.default and say_twice is not None:
+        raise ValueError("level 0 has no repeat")
+    speeds = {
+        i: _wanted_speed(target_for(s.kind, s.value, utterance.language, context))
+        for i, s in enumerate(utterance.spans)
+    }
+    return _build(
+        utterance, context, level, caps, provider, model, voice, say_twice, baseline_s, speeds,
+        set(range(len(utterance.spans))),
+    )  # fmt: skip
+
+
+def _missed(attempt: Attempt) -> set[int]:
+    card = attempt.scorecard
+    return {s.span_index for s in card.spans if s.correct is False} if card else set()
+
+
+def _same(a: Plan, b: Plan) -> bool:
+    """Whether two plans would make the same audio, whatever their level numbers say."""
+
+    def realised(p: Plan):
+        return p.text, p.params, [u for u in p.levers if u.lever not in TEXT_LEVERS]
+
+    return realised(a) == realised(b)
+
+
+def _diagnose(
+    utterance: Utterance, context: ListenerContext, history: list[Attempt]
+) -> tuple[dict[int, float], set[int]]:
+    """Speeds and pause spans the next plan should work on, from what the attempts so far showed."""
+    n = len(utterance.spans)
+    targets = [target_for(s.kind, s.value, utterance.language, context) for s in utterance.spans]
+    misses = [sum(i in _missed(a) for a in history) for i in range(n)]
+    default_rate: dict[int, float] = {}  # measured on readings at the vendor's own pace
+    for a in history:
+        if a.scorecard and a.plan.level <= Level.text:
+            default_rate |= {s.span_index: s.rate for s in a.scorecard.spans if s.rate}
+
+    last = next((a.scorecard for a in reversed(history) if a.scorecard), None)
+    fast, short = set(), set()
+    for score in last.spans if last else []:
+        if score.span_index >= n:
+            continue
+        t = targets[score.span_index]
+        if score.rate is not None and score.rate > t.max_rate:
+            fast.add(score.span_index)
+        for got, want in (
+            (score.pause_before_ms, t.pause_before_ms),
+            (score.pause_after_ms, t.pause_after_ms),
+            (score.min_group_pause_ms, t.group_pause_ms),
+        ):
+            if got is not None and got < want:
+                short.add(score.span_index)
+    missed = {i for i in range(n) if misses[i]}
+    rate_spans, pause_spans = missed | fast, missed | short
+    if not rate_spans and not pause_spans:  # nothing points at a span: work on all of them
+        rate_spans = pause_spans = set(range(n))
+    speeds = {i: _wanted_speed(targets[i], default_rate.get(i), misses[i]) for i in rate_spans}
+    return speeds, pause_spans
+
+
+def _repeat_index(utterance: Utterance, history: list[Attempt], handled: set[int]) -> int | None:
+    order = config()["repeat_priority"]
+    missed: set[int] = next((_missed(a) for a in reversed(history) if a.scorecard), set())
+    choices = (missed & handled) or handled
+    return min(choices, key=lambda i: (order.index(utterance.spans[i].kind.value), i), default=None)
+
+
+def _best(history: list[Attempt]) -> Attempt:
+    """Most spans matched, then fewest failed gates, then shortest; attempts without audio last."""
+
+    def key(a: Attempt):
+        card = a.scorecard
+        return (
+            a.audio_path is None,
+            -sum(s.correct is True for s in card.spans) if card else 0,
+            sum(c.gate and not c.passed for c in card.checks) if card else 0,
+            a.duration_s or 0.0,
+        )
+
+    return min(history, key=key)
+
+
+def next_plan(
+    utterance: Utterance,
+    context: ListenerContext,
+    history: list[Attempt],
+    caps: Capabilities,
+    provider: str,
+    model: str,
+    voice: str = "default",
+) -> Plan | None:
+    """The next thing to try, or None when nothing new is left.
+
+    The ladder is level 0, 1, 2, 3, then one span said twice. A plan already tried is never returned, a plan
+    predicted to break the length cap is replaced by a milder one or skipped, and there are at most five.
+    """
+    cfg = config()["planning"]
+    if len(history) >= cfg["max_plans"]:
+        return None
+    asked_again = context.repeat_requests > 0 or context.slow_pace
+    baseline = history[0].duration_s if history and history[0].plan.level is Level.default else None
+
+    def build(level: Level, twice: int | None, speeds: dict[int, float], pauses: set[int]) -> Plan:
+        return _build(
+            utterance, context, level, caps, provider, model, voice, twice, baseline, speeds, pauses
+        )
+
+    if not history:
+        return build(Level.default, None, {}, set())
+    last = history[-1]
+    if last.scorecard and last.scorecard.passed and not (asked_again and len(history) == 1):
+        return None
+
+    speeds, pauses = _diagnose(utterance, context, history)
+    missed: set[int] = set().union(*(_missed(a) for a in history))
+    top = max(a.plan.level for a in history)
+    repeated = any(a.plan.say_twice for a in history)
+    handled = {s.span_index for s in history[0].plan.spans if s.handled}
+    again = _repeat_index(utterance, history, handled)
+
+    rungs: list[tuple[Level, bool]] = []
+    if context.repeat_requests >= 2 and top < Level.native:
+        rungs += [(Level.native, True), (Level.warp, True)]
+    rungs += [(level, False) for level in (Level.text, Level.native, Level.warp) if level > top]
+    if not repeated:
+        best = _best(history).plan.level
+        rungs.append((Level(max(best, Level.text)), True))
+    # At the top with room left: the same rung again, tighter.
+    if last.status is SynthStatus.ok and top > Level.text:
+        rungs.append((top, repeated))
+
+    cap = baseline * context.length_cap * cfg["cap_slack"] if baseline else None
+    for level, twice in rungs:
+        options = [(again if twice else None, speeds, pauses)]
+        if twice:
+            options.append((None, speeds, pauses))
+        if missed:  # milder: work only on what was missed
+            only = ({i: v for i, v in speeds.items() if i in missed}, pauses & missed)
+            options.append((None, *only))
+        for index, sp, pa in options:
+            plan = build(level, index, sp, pa)
+            if cap and plan.predicted_duration_s and plan.predicted_duration_s > cap:
+                continue
+            if any(_same(plan, a.plan) for a in history):
+                continue
+            return plan
+    return None
