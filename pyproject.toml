@@ -56,11 +56,13 @@ addopts = "-q --import-mode=importlib"
 markers = [
   "live: calls a real vendor API; needs keys and KIT_CACHE_MODE=live or record",
   "neural: runs the neural aligner model; needs the neural extra (and a 1.2 GB download)",
+  "ffmpeg: needs the ffmpeg program on PATH; skipped without it",
 ]
 
 [tool.ruff]
 line-length = 110
 src = ["src", "tests"]
+extend-exclude = ["out"]  # run outputs, not source
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

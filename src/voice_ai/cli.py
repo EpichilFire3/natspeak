@@ -20,10 +20,10 @@ from .config import get_settings
 
 app = typer.Typer(
     no_args_is_help=True, pretty_exceptions_show_locals=False,
-    help="Prosody toolkit for Hindi and Marathi text-to-speech.",
+    help="Prosody toolkit for Hindi, Marathi, Gujarati and Indian English text-to-speech.",
 )
 
-LanguageOpt = Annotated[str, typer.Option("--language", "-l", help="hi-IN, mr-IN or en-IN")]
+LanguageOpt = Annotated[str, typer.Option("--language", "-l", help="hi-IN, mr-IN, gu-IN or en-IN")]
 YesOpt = Annotated[bool, typer.Option("--yes", help="Go ahead even if a spend cap would be passed.")]
 
 
@@ -93,6 +93,16 @@ def _importable(name: str) -> str | None:
     return None
 
 
+def _neural_status() -> tuple[str, str, str, str]:
+    from .timing.neural import LICENCE, extra_installed, weights_path
+
+    have = extra_installed()
+    cached = "weights downloaded" if weights_path().is_file() else "weights (1.2 GB) download on first use"
+    detail = f"{cached}; {LICENCE}, never bundled"
+    fix = "" if have else "uv sync --extra neural --inexact (only the mms aligner needs it)"
+    return "ok" if have else "missing", "neural aligner (optional)", detail, fix
+
+
 @app.command()
 def doctor() -> None:
     """Check the setup. Exits 1 only for problems that stop the toolkit working offline."""
@@ -113,6 +123,7 @@ def doctor() -> None:
     for name, fix in _OPTIONAL_IMPORTS.items():
         why = _importable(name)
         line("missing" if why else "ok", f"import {name} (optional)", "", fix if why else "")
+    line(*_neural_status())
     for name, fix in _BINARIES.items():
         found = shutil.which(name)
         line("ok" if found else "missing", f"{name} (optional)", found or "", "" if found else fix)
@@ -122,7 +133,8 @@ def doctor() -> None:
     except ValueError as e:
         line("FAIL", "settings", str(e), "correct the value in .env; see .env.example")
         raise typer.Exit(1) from None
-    for name, value in (("SARVAM_API_KEY", s.sarvam_api_key), ("ELEVENLABS_API_KEY", s.elevenlabs_api_key)):
+    for name, value in (("SARVAM_API_KEY", s.sarvam_api_key), ("ELEVENLABS_API_KEY", s.elevenlabs_api_key),
+                        ("GROQ_API_KEY", s.groq_api_key), ("GEMINI_API_KEY", s.gemini_api_key)):
         line("ok" if value else "missing", name, "present" if value else "absent",
              "" if value else f"add {name} to .env (only live calls need it)")
     creds = s.google_application_credentials
@@ -290,29 +302,12 @@ def probe(
 
 # ---------------------------------------------------------------- align
 
-def _charge_stt(audio: Path) -> None:
-    """Saaras is a paid call with no cache: refuse it in replay mode, check the caps, and log the cost."""
-    from .audio import read_wav
-    from .cost.guard import CostGuard, load_prices
-
-    settings = get_settings()
-    if settings.kit_cache_mode == "replay":
-        raise RuntimeError("saaras is a paid call; set KIT_CACHE_MODE=live, or try --aligner segmenter")
-    if settings.sarvam_api_key is None:
-        raise RuntimeError("the saaras aligner needs SARVAM_API_KEY in .env")
-    data, sr = read_wav(audio)
-    price = load_prices()["speech_to_text"]["sarvam_stt"]
-    cost = len(data) / sr / 3600 * price["price"] / price["per_hours"]
-    guard = CostGuard.from_settings()
-    guard.reserve("sarvam_stt", "saaras:v4", 0, cost)  # never settled: the call may be billed either way
-
-
 @app.command()
 def align(
     audio: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
     text: Annotated[str, typer.Option("--text", "-t", help="The spoken text, or a text file.")],
     language: LanguageOpt = "hi-IN",
-    aligner: Annotated[str, typer.Option(help="segmenter (offline), or saaras (a paid call)")] = "segmenter",
+    aligner: Annotated[str, typer.Option(help="segmenter or mms (offline), or saaras (paid)")] = "segmenter",
     out: Annotated[Path | None, typer.Option("--out", "-o", help="Default: <audio>.aligned.json")] = None,
     textgrid: Annotated[Path | None, typer.Option(help="Also write a Praat TextGrid here.")] = None,
     score: Annotated[Path | None, typer.Option(help="Corrected TextGrid to score against.")] = None,
@@ -326,9 +321,12 @@ def align(
         spoken = _text_arg(text)
         if not spoken:
             raise ValueError("--text is empty")
-        if aligner == "saaras":
-            _charge_stt(audio)
-        timing = get_aligner(aligner).align(audio, spoken, language)
+        from .cache.store import CacheMiss
+
+        try:
+            timing = get_aligner(aligner).align(audio, spoken, language)
+        except CacheMiss as e:  # only saaras is cached
+            raise RuntimeError(f"saaras is a paid call and this clip is not cached: {e}") from None
         out = out or audio.with_suffix(".aligned.json")
         _write_json(out, timing.model_dump_json(indent=2))
         typer.echo(f"wrote {out} ({len(timing.words)} words, {len(timing.syllables)} syllables)")
