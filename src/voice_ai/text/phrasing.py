@@ -27,6 +27,7 @@ def suggest_phrases(text: str, language: str, config: Path = CONFIG) -> str:
     """
     cfg = _config(Path(config))
     clause_words = set(cfg["languages"].get(language, []))
+    only_after = cfg.get("only_after", {}).get(language, {})
     words = tokenize_words(text)
     cuts = []
     since = 0  # words since the last break
@@ -37,7 +38,8 @@ def suggest_phrases(text: str, language: str, config: Path = CONFIG) -> str:
         left = 1
         while i + left < len(words) and not text[words[i + left - 1][2] : words[i + left][1]].strip(" -\t"):
             left += 1
-        if word in clause_words and since >= cfg["min_words_before"] and left > cfg["min_words_after"]:
+        opens = word in clause_words and (word not in only_after or i and words[i - 1][0] in only_after[word])
+        if opens and since >= cfg["min_words_before"] and left > cfg["min_words_after"]:
             cuts.append(start)
             since = 0
         since += 1

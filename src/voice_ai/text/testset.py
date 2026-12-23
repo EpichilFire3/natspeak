@@ -1,14 +1,19 @@
-"""The sentence test set: original Hindi, Marathi and Hinglish lines (data/testset/*.jsonl)."""
+"""The sentence test set (data/testset/*.jsonl): original lines in Hindi (some of them Hinglish), Marathi,
+Gujarati and Indian English."""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from pathlib import Path
+from typing import get_args
 
-from voice_ai.contracts import TestItem
+from voice_ai.contracts import Language, TestItem
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TESTSET_DIR = REPO_ROOT / "data" / "testset"
+ALL_LANGUAGES: tuple[str, ...] = get_args(Language)
+DEFAULT_LANGUAGES = ("hi-IN", "mr-IN")
 
 
 def strip_punctuation(text: str) -> str:
@@ -33,9 +38,15 @@ def make_item(
     )
 
 
-def load_testset(root: str | Path = "data/testset") -> list[TestItem]:
-    """Load every item, sorted by file name. A relative root is tried from the current folder, then
-    from the repo root, so this works wherever it is called from."""
+def load_testset(
+    root: str | Path = "data/testset", languages: Collection[str] = DEFAULT_LANGUAGES
+) -> list[TestItem]:
+    """Load the items in these languages, sorted by file name.
+
+    Gujarati and English must be asked for (languages=ALL_LANGUAGES): the probe sends every item it gets
+    to paid providers, so new sentences must not widen its plan by themselves. A relative root is tried
+    from the current folder, then from the repo root, so this works wherever it is called from.
+    """
     path = Path(root)
     if not path.is_absolute() and not path.is_dir():
         path = REPO_ROOT / path
@@ -50,7 +61,7 @@ def load_testset(root: str | Path = "data/testset") -> list[TestItem]:
     ]
     if len({i.id for i in items}) != len(items):
         raise ValueError("duplicate test item ids")
-    return items
+    return [i for i in items if i.language in languages]
 
 
 def char_counts(items: list[TestItem]) -> dict[str, int]:

@@ -5,4 +5,13 @@ min_words_after: 2      # no break this close to the end of the sentence
 languages:
   hi-IN: [और, लेकिन, मगर, परंतु, कि, क्योंकि, तो, इसलिए, ताकि, जबकि, या]
   mr-IN: [आणि, पण, परंतु, म्हणून, की, कारण, तर, किंवा]
-  en-IN: [and, but, because, so, that]
+  gu-IN: [અને, પણ, પરંતુ, કે, કારણ, કારણકે, કેમકે, તો, એટલે, જેથી, અથવા, છતાં]
+  en-IN: [and, but, because, so, that, or, if, when, while, although, though, unless, until, whereas]
+# Words that open a clause only after one of these. Elsewhere they stress the word before them and must
+# stay with it: હું પણ (I too), હું તો (as for me), નહીં તો (otherwise).
+only_after:
+  gu-IN:
+    પણ: &verb_forms [છે, છું, છો, છીએ, નથી, હતો, હતી, હતું, હતા, હતાં, નહોતો, નહોતી, નહોતું, ગયો, ગઈ, ગયું, ગયા,
+      ગયાં, આવ્યો, આવી, આવ્યું, આવ્યા, થયો, થઈ, થયું, થયા, કર્યો, કરી, કર્યું, કર્યા, હશે, જશે, થશે, આવશે, કરશે,
+      રહેશે, શકે, શકો, હોય, જોઈએ]
+    તો: *verb_forms

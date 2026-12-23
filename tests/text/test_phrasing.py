@@ -1,7 +1,7 @@
 import pytest
 
 from voice_ai.text.phrasing import suggest_phrases
-from voice_ai.text.testset import load_testset
+from voice_ai.text.testset import ALL_LANGUAGES, load_testset
 
 
 @pytest.mark.parametrize(
@@ -26,3 +26,11 @@ def test_text_is_kept_and_second_pass_changes_nothing():
         assert suggest_phrases(out, item.language) == out
         changed += out != item.unpunctuated
     assert changed >= 20
+
+
+@pytest.mark.parametrize("language", ALL_LANGUAGES)
+def test_every_language_gets_breaks_and_keeps_its_text(language):
+    items = load_testset(languages=[language])
+    outs = [suggest_phrases(i.unpunctuated, language) for i in items]
+    assert [o.replace("// ", "") for o in outs] == [i.unpunctuated for i in items]
+    assert sum("// " in o for o in outs) >= len(items) / 2

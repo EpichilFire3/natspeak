@@ -3,6 +3,7 @@
 medial_deletion:
   hi-IN: true
   mr-IN: false   # The brief asks for word-final deletion only. true gives लागला -> लाग-ला.
+  gu-IN: true
   en-IN: true
 exceptions:
   hi-IN:
@@ -15,3 +16,60 @@ exceptions:
     खटखटा: [खट, ख, टा]
     खटखटाना: [खट, ख, टा, ना]
   mr-IN: {}
+  gu-IN:   # case endings (માં, થી, નો, ...) and place names in -નગર are split by the code: list the bare noun
+    ઓગણત્રીસ: [ઓ, ગણ, ત્રીસ]      # 29
+    એકત્રીસ: [એક, ત્રીસ]          # 31
+    સાડત્રીસ: [સાડ, ત્રીસ]        # 37
+    આડત્રીસ: [આડ, ત્રીસ]          # 38
+    ઓગણપચાસ: [ઓ, ગણ, પ, ચાસ]     # 49
+    નગરપાલિકા: [ન, ગર, પા, લિ, કા]
+    મહાનગરપાલિકા: [મ, હા, ન, ગર, પા, લિ, કા]
+    ગણપતિ: [ગણ, પ, તિ]
+    સાબરમતી: [સા, બર, મ, તી]
+    મનપસંદ: [મન, પ, સંદ]
+    અસફળ: [અ, સ, ફળ]
+    અસફળતા: [અ, સ, ફળ, તા]
+    પ્રગતિ: [પ્ર, ગ, તિ]
+    સંમતિ: [સં, મ, તિ]
+    અનુમતિ: [અ, નુ, મ, તિ]
+  en-IN:   # lower case; used for Latin words in every language. A plural s or 's is added by the code.
+    area: [a, re, a]
+    idea: [i, de, a]
+    people: [peo, ple]
+    business: [busi, ness]
+    businesses: [busi, nes, ses]
+    evening: [eve, ning]
+    theatre: [the, a, tre]
+    wednesday: [wednes, day]
+    every: [eve, ry]
+    everyone: [eve, ry, one]
+    everything: [eve, ry, thing]
+    everybody: [eve, ry, bo, dy]
+    everywhere: [eve, ry, where]
+    everyday: [eve, ry, day]
+    someone: [some, one]
+    anyone: [a, ny, one]
+    lawyer: [law, yer]
+    diabetes: [di, a, be, tes]
+    therefore: [there, fore]
+    whereas: [where, as]
+    maybe: [may, be]
+    recipe: [re, ci, pe]
+    cafe: [ca, fe]
+    vegetable: [vege, ta, ble]
+    science: [sci, ence]
+    scientist: [sci, en, tist]
+    element: [e, le, ment]
+    argue: [ar, gue]
+    lion: [li, "on"]  # quoted: a bare on is a YAML boolean
+    cashier: [ca, shier]
+    priest: [priest]
+    fuel: [fu, el]
+    cruel: [cru, el]
+    fluid: [flu, id]
+    genuine: [ge, nu, ine]
+    paise: [pai, se]
+    pune: [pu, ne]
+    thane: [tha, ne]
+# Capital-letter words that are read as a word, not letter by letter.
+acronym_words: [PIN, SIM, PAN, NEFT, GIF, RAM, ROM]

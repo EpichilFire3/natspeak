@@ -1,12 +1,18 @@
-"""Word tokenisation for Devanagari and Latin text. Offsets index the original string."""
+"""Word tokenisation for Devanagari, Gujarati and Latin text. Offsets index the original string."""
 
 from __future__ import annotations
 
 import re
+from typing import Literal
 
-DIGIT = "0-9\u0966-\u096f"
+Script = Literal["devanagari", "gujarati", "latin", "number", "other"]
+
+DIGIT = "0-9\u0966-\u096f\u0ae6-\u0aef"
 # Devanagari letters and signs, without the dandas (U+0964-5) and digits (U+0966-F).
 DEVA = "\u0900-\u0963\u0970-\u097f"
+# Gujarati letters and signs, without the digits (U+0AE6-F), abbreviation sign and rupee sign (U+0AF0-1).
+GUJR = "\u0a81-\u0ae3\u0af9-\u0aff"
+LATIN = "A-Za-z\u00c0-\u024f"
 JOINERS = "\u200c\u200d"
 
 _D = f"[{DIGIT}]"
@@ -15,7 +21,8 @@ TOKEN_RE = re.compile(
     rf"|(?P<time>{_D}{{1,2}}:{_D}{{2}}(?!{_D}))"
     rf"|(?P<number>(?:[₹$]\s?)?{_D}+(?:,{_D}+)*(?:\.{_D}+)?%?)"
     rf"|(?P<deva>[{DEVA}][{DEVA}{JOINERS}]*)"
-    rf"|(?P<latin>[A-Za-z\u00c0-\u024f]+(?:['\u2019][A-Za-z]+)*)"
+    rf"|(?P<gujr>[{GUJR}][{GUJR}{JOINERS}]*)"
+    rf"|(?P<latin>[{LATIN}]+(?:['\u2019][A-Za-z]+)*)"
 )
 
 
@@ -32,8 +39,17 @@ def tokenize_words(text: str) -> list[tuple[str, int, int]]:
 
 
 def is_number(word: str) -> bool:
+    """True when the token has a digit: 0-9, Devanagari or Gujarati."""
     return any(c.isdigit() for c in word)
 
 
 def is_latin(word: str) -> bool:
-    return bool(re.match(r"[A-Za-z\u00c0-\u024f]", word))
+    return bool(re.match(f"[{LATIN}]", word))
+
+
+def script_of(word: str) -> Script:
+    """The script of one token, from its first letter. Any digit makes it a number (₹500, १५/०८)."""
+    if is_number(word):
+        return "number"
+    m = re.search(f"(?P<devanagari>[{DEVA}])|(?P<gujarati>[{GUJR}])|(?P<latin>[{LATIN}])", word)
+    return m.lastgroup if m else "other"  # type: ignore[return-value]
