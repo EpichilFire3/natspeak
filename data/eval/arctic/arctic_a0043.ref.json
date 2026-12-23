@@ -1,0 +1,218 @@
+{
+ "words": [
+  {
+   "text": "It",
+   "char_start": 0,
+   "char_end": 2,
+   "start": 0.08,
+   "end": 0.25
+  },
+  {
+   "text": "seemed",
+   "char_start": 3,
+   "char_end": 9,
+   "start": 0.25,
+   "end": 0.65
+  },
+  {
+   "text": "nearer",
+   "char_start": 10,
+   "char_end": 16,
+   "start": 0.65,
+   "end": 1.08
+  },
+  {
+   "text": "to",
+   "char_start": 17,
+   "char_end": 19,
+   "start": 1.08,
+   "end": 1.255
+  },
+  {
+   "text": "him",
+   "char_start": 20,
+   "char_end": 23,
+   "start": 1.255,
+   "end": 1.61
+  },
+  {
+   "text": "since",
+   "char_start": 24,
+   "char_end": 29,
+   "start": 1.645,
+   "end": 1.97
+  },
+  {
+   "text": "he",
+   "char_start": 30,
+   "char_end": 32,
+   "start": 1.97,
+   "end": 2.035
+  },
+  {
+   "text": "had",
+   "char_start": 33,
+   "char_end": 36,
+   "start": 2.035,
+   "end": 2.205
+  },
+  {
+   "text": "seen",
+   "char_start": 37,
+   "char_end": 41,
+   "start": 2.205,
+   "end": 2.5
+  },
+  {
+   "text": "and",
+   "char_start": 42,
+   "char_end": 45,
+   "start": 2.51,
+   "end": 2.67
+  },
+  {
+   "text": "talked",
+   "char_start": 46,
+   "char_end": 52,
+   "start": 2.67,
+   "end": 2.965
+  },
+  {
+   "text": "with",
+   "char_start": 53,
+   "char_end": 57,
+   "start": 2.965,
+   "end": 3.17
+  },
+  {
+   "text": "Gregson",
+   "char_start": 58,
+   "char_end": 65,
+   "start": 3.19,
+   "end": 3.76
+  }
+ ],
+ "syllables": [
+  {
+   "akshara": "It",
+   "word_index": 0,
+   "start": 0.08,
+   "end": 0.25,
+   "nucleus_start": 0.08,
+   "nucleus_end": 0.195
+  },
+  {
+   "akshara": "seemed",
+   "word_index": 1,
+   "start": 0.25,
+   "end": 0.65,
+   "nucleus_start": 0.39,
+   "nucleus_end": 0.505
+  },
+  {
+   "akshara": "nearer",
+   "word_index": 2,
+   "start": 0.65,
+   "end": 0.915,
+   "nucleus_start": 0.72,
+   "nucleus_end": 0.865
+  },
+  {
+   "akshara": "nearer",
+   "word_index": 2,
+   "start": 0.915,
+   "end": 1.08,
+   "nucleus_start": 0.915,
+   "nucleus_end": 1.08
+  },
+  {
+   "akshara": "to",
+   "word_index": 3,
+   "start": 1.08,
+   "end": 1.255,
+   "nucleus_start": 1.175,
+   "nucleus_end": 1.255
+  },
+  {
+   "akshara": "him",
+   "word_index": 4,
+   "start": 1.255,
+   "end": 1.61,
+   "nucleus_start": 1.34,
+   "nucleus_end": 1.435
+  },
+  {
+   "akshara": "since",
+   "word_index": 5,
+   "start": 1.645,
+   "end": 1.97,
+   "nucleus_start": 1.75,
+   "nucleus_end": 1.8
+  },
+  {
+   "akshara": "he",
+   "word_index": 6,
+   "start": 1.97,
+   "end": 2.035,
+   "nucleus_start": 2.005,
+   "nucleus_end": 2.035
+  },
+  {
+   "akshara": "had",
+   "word_index": 7,
+   "start": 2.035,
+   "end": 2.205,
+   "nucleus_start": 2.05,
+   "nucleus_end": 2.15
+  },
+  {
+   "akshara": "seen",
+   "word_index": 8,
+   "start": 2.205,
+   "end": 2.5,
+   "nucleus_start": 2.35,
+   "nucleus_end": 2.475
+  },
+  {
+   "akshara": "and",
+   "word_index": 9,
+   "start": 2.51,
+   "end": 2.67,
+   "nucleus_start": 2.51,
+   "nucleus_end": 2.55
+  },
+  {
+   "akshara": "talked",
+   "word_index": 10,
+   "start": 2.67,
+   "end": 2.965,
+   "nucleus_start": 2.735,
+   "nucleus_end": 2.87
+  },
+  {
+   "akshara": "with",
+   "word_index": 11,
+   "start": 2.965,
+   "end": 3.17,
+   "nucleus_start": 3.055,
+   "nucleus_end": 3.095
+  },
+  {
+   "akshara": "Gregson",
+   "word_index": 12,
+   "start": 3.19,
+   "end": 3.585,
+   "nucleus_start": 3.27,
+   "nucleus_end": 3.4
+  },
+  {
+   "akshara": "Gregson",
+   "word_index": 12,
+   "start": 3.585,
+   "end": 3.76,
+   "nucleus_start": 3.585,
+   "nucleus_end": 3.605
+  }
+ ],
+ "source": "cmu-arctic-ehmm"
+}

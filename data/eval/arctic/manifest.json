@@ -1,0 +1,23 @@
+[
+  {
+    "file": "arctic_a0001.wav",
+    "language": "en-IN",
+    "text": "Author of the danger trail, Philip Steels, etc.",
+    "source": "CMU ARCTIC KSP arctic_a0001",
+    "reference": "arctic_a0001.ref.json"
+  },
+  {
+    "file": "arctic_a0006.wav",
+    "language": "en-IN",
+    "text": "God bless 'em, I hope I'll go on seeing them forever.",
+    "source": "CMU ARCTIC KSP arctic_a0006",
+    "reference": "arctic_a0006.ref.json"
+  },
+  {
+    "file": "arctic_a0043.wav",
+    "language": "en-IN",
+    "text": "It seemed nearer to him since he had seen and talked with Gregson.",
+    "source": "CMU ARCTIC KSP arctic_a0043",
+    "reference": "arctic_a0043.ref.json"
+  }
+]

@@ -382,7 +382,8 @@ def usable(heard: list[tuple[str, float, float]], duration: float) -> tuple[list
 class SaarasSttAligner:
     """Word times from speech-to-text, mapped to the reference text.
 
-    `stt` is any object with transcribe(audio_path, language) returning items with text, start, end.
+    `stt` is any object with transcribe(audio_path, language) returning a Transcript, or a list of items
+    with text, start, end.
     """
 
     name = "saaras"
@@ -392,10 +393,12 @@ class SaarasSttAligner:
 
     def align(self, audio_path: Path, text: str, language: str) -> Timing:
         if self._stt is None:
-            from voice_ai.providers.sarvam_stt import SarvamSTT
+            from voice_ai.stt import get_transcriber
 
-            self._stt = SarvamSTT()
-        heard = [(w.text, float(w.start), float(w.end)) for w in self._stt.transcribe(audio_path, language)]
+            self._stt = get_transcriber("sarvam")  # cached, capped and on the ledger
+        answer = self._stt.transcribe(audio_path, language)
+        answer = getattr(answer, "words", answer)
+        heard = [(w.text, float(w.start), float(w.end)) for w in answer]
         audio, sr = read_wav(audio_path)
         units = word_units(text, language)
         heard, warnings = usable(heard, len(audio) / sr)
@@ -451,7 +454,18 @@ class ElevenLabsCharAligner:
         )
 
 
-_ALIGNERS = {"segmenter": SegmenterAligner, "saaras": SaarasSttAligner, "elevenlabs": ElevenLabsCharAligner}
+def _mms(**kwargs: Any) -> Aligner:
+    from .neural import MmsAligner  # imported late: neural builds on this module
+
+    return MmsAligner(**kwargs)
+
+
+_ALIGNERS = {
+    "segmenter": SegmenterAligner,
+    "saaras": SaarasSttAligner,
+    "elevenlabs": ElevenLabsCharAligner,
+    "mms": _mms,
+}
 
 
 def get_aligner(name: str, **kwargs: Any) -> Aligner:
