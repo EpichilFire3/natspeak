@@ -412,10 +412,269 @@ def check(
 
 
 @app.command()
-def sing() -> None:
-    """Not built yet: lyrics plus MIDI to stylised singing."""
-    typer.echo("error: singing is not built yet; it is planned for Phase 4", err=True)
-    raise typer.Exit(2)
+def sing(
+    notes: Annotated[str, typer.Argument(help="Sargam, one beat per token: 'SR G P - | PM G R .'")],
+    lyrics: Annotated[str, typer.Argument(help="One syllable per note; ~ carries one over the next note.")],
+    language: LanguageOpt = "hi-IN",
+    tempo: Annotated[float, typer.Option(help="Beats per minute.")] = 90.0,
+    provider: Annotated[str, typer.Option("--provider", "-p")] = "synthetic",
+    voice: str = "default",
+    preset: Annotated[str, typer.Option(help="robot (hard notes) or smooth (glides and vibrato)")] = "robot",
+    backing: Annotated[bool, typer.Option(help="Add drums and bass.")] = True,
+    out: Annotated[Path, typer.Option("--out", "-o")] = Path("out/sing.wav"),
+    yes: YesOpt = False,
+) -> None:
+    """Sing lyrics to a line of sargam (a demo). Two ready-made songs: scripts/demo_sing.py."""
+    with _friendly(), _waiver(yes):
+        from .audio import write_wav
+        from .sing.track import make_track
+
+        track = make_track(notes, lyrics, language, tempo, provider, voice=voice, preset=preset,
+                           with_backing=backing)
+        write_wav(out, track.sung.audio if track.mixed is None else track.mixed, track.sung.sr)
+        typer.echo(f"wrote {out}")
+        for name, value in track.checks.items():
+            typer.echo(f"{name}: " + ("not measured" if value != value else f"{value:.1f}"))
+
+
+# ---------------------------------------------------------------- say
+
+@app.command()
+def say(
+    text: Annotated[str, typer.Argument(help="Text to say, a text file, or a bench utterance id (hi-b01).")],
+    language: LanguageOpt = "hi-IN",
+    provider: Annotated[str, typer.Option("--provider", "-p")] = "synthetic",
+    model: Annotated[str | None, typer.Option(help="Default: the provider's first model.")] = None,
+    voice: str = "default",
+    channel: Annotated[str, typer.Option(help="wideband, phone or phone_noisy")] = "phone",
+    repeats: Annotated[int, typer.Option(help="Times the listener has asked again.")] = 0,
+    slow_pace: Annotated[bool, typer.Option("--slow-pace")] = False,
+    recogniser: Annotated[str, typer.Option(help="mock (SIMULATED, free) or sarvam[:model] (paid)")] = "mock",
+    out: Annotated[Path, typer.Option("--out", "-o")] = Path("out/say"),
+    yes: YesOpt = False,
+) -> None:
+    """Say critical information so that it survives the line: audio, scorecard and trace."""
+    with _friendly(), _waiver(yes):
+        import hashlib
+
+        from .adapt.capabilities import load_capabilities
+        from .adapt.loop import adapt
+        from .adapt.models import ListenerContext
+        from .bench.data import LANGUAGES, load
+        from .contracts import CriticalSpan, Utterance
+        from .providers.registry import get_provider
+        from .text.entities import find_entities
+
+        if recogniser.partition(":")[0] == "groq":
+            raise ValueError("groq allows about 100 calls a day, too few for the loop; use sarvam or mock")
+        given = _text_arg(text)
+        utterance = next((u for lang in LANGUAGES for u in load(lang) if u.id == given), None)
+        if utterance is None:
+            if not given:
+                raise ValueError("there is nothing to say")
+            spans = [
+                CriticalSpan(kind=e.kind, value=e.value, char_start=e.char_start, char_end=e.char_end)
+                for e in find_entities(given, language)
+            ]
+            uid = f"say-{hashlib.sha256(given.encode()).hexdigest()[:8]}"
+            utterance = Utterance(id=uid, language=language, text=given, spans=spans)
+            if not spans:
+                typer.echo("warning: no amount, date, time, number or code found; only the signal is checked")
+        speaker = get_provider(provider)
+        result = adapt(
+            utterance, ListenerContext(channel=channel, repeat_requests=repeats, slow_pace=slow_pace),
+            provider=speaker.name, model=model or speaker.models[0], voice=voice, caps=load_capabilities(),
+            recogniser=_recogniser(recogniser), out_dir=out,
+        )
+        folder = out / utterance.id
+        _write_json(folder / "trace.json", result.trace.model_dump_json(indent=2))
+        if result.audio_path is None:
+            errors = "; ".join(a.error for a in result.trace.attempts if a.error)
+            raise RuntimeError(f"no audio: {errors or 'every attempt failed'} (see {folder / 'trace.json'})")
+        _write_json(folder / "scorecard.json", result.scorecard.model_dump_json(indent=2))
+
+        card, trace = result.scorecard, result.trace
+        chosen = trace.attempts[trace.chosen]
+        simulated = " (SIMULATED recogniser: says nothing about intelligibility)" if card.simulated else ""
+        typer.echo(f"attempts: {len(trace.attempts)}; chose {trace.chosen} (level {int(chosen.plan.level)}); "
+                   f"stopped: {trace.stop_reason}; passed: {card.passed}{simulated}")
+        for score in card.spans:
+            value = utterance.spans[score.span_index].value
+            heard = {True: "heard", False: "missed", None: "not checked"}[score.correct]
+            typer.echo(f"  {score.kind} {value}: {heard}")
+        cost = sum(a.total_cost_inr for a in trace.attempts)
+        typer.echo(f"cost: INR {cost:.3f} at list price")
+        for path in (result.audio_path, folder / "scorecard.json", folder / "trace.json"):
+            typer.echo(f"wrote {path}")
+
+
+# ---------------------------------------------------------------- bench
+
+bench = typer.Typer(no_args_is_help=True, help="The adaptive-delivery benchmark: run, export, score, report.")
+app.add_typer(bench, name="bench")
+
+RunDirArg = Annotated[Path, typer.Argument(help="The run folder.")]
+
+
+def _recogniser(spec: str, judge: bool = False) -> Any:
+    """`mock`, or vendor[:model] over voice_ai.stt."""
+    if spec == "mock":
+        from .adapt.sim import MockRecogniser
+
+        mock = MockRecogniser("mock-judge" if judge else "mock", seed=1 if judge else 0)
+        if judge:
+            mock.model = "simulated-judge"
+        return mock
+    from .adapt.recognisers import stt_recogniser
+
+    vendor, _, model = spec.partition(":")
+    return stt_recogniser(vendor, model or None)
+
+
+@bench.command("run")
+def bench_run(
+    out: Annotated[Path, typer.Option("--out", "-o")] = Path("out/bench"),
+    vendor: Annotated[list[str] | None, typer.Option(help="provider[:model[:voice]]; repeat.")] = None,
+    language: Annotated[list[str] | None, typer.Option("--language", "-l", help="Repeatable.")] = None,
+    n: Annotated[int | None, typer.Option(help="Utterances per language; default 30.")] = None,
+    dev: Annotated[bool, typer.Option("--dev", help="Generated dev sentences, not the test set.")] = False,
+    condition: Annotated[list[str] | None, typer.Option(help="Repeat; default all six.")] = None,
+    channel: Annotated[list[str] | None, typer.Option(help="Repeat; default all three.")] = None,
+    loop_recogniser: Annotated[str, typer.Option(help="mock or vendor[:model]")] = "mock",
+    scorer: Annotated[str, typer.Option(help="none (score later), mock or vendor[:model]")] = "none",
+    max_attempts: Annotated[int, typer.Option()] = 5,
+    max_cost: Annotated[
+        float, typer.Option(help="INR per utterance for adaptive and redraw, at list price.")
+    ] = 2.0,
+    redraw_level: Annotated[int, typer.Option(help="Best open-loop level on the dev set.")] = 1,
+    synth_channel: Annotated[
+        str | None, typer.Option(help="Channel the audio is made for; default phone_noisy if run.")
+    ] = None,
+    retry_errors: Annotated[bool, typer.Option(help="Redo conditions that gave no audio.")] = False,
+    keep_failures: Annotated[bool, typer.Option(help="Record cache misses, caps, STT errors.")] = False,
+    yes: YesOpt = False,
+) -> None:
+    """Make the audio for every condition and channel. Rerun to continue where it stopped."""
+    with _friendly(), _waiver(yes):
+        from .adapt.bench_run import run_bench, vendor_ref
+        from .adapt.models import Budget, Channel, Condition, Level
+        from .bench.data import LANGUAGES, generate, load
+
+        items = []
+        for name in language or LANGUAGES:
+            found = generate(name, n or 6, seed=1000) if dev else load(name)
+            items += found[:n] if n else found
+        run_bench(
+            items, [vendor_ref(v) for v in vendor or ["synthetic"]],
+            [Channel(c) for c in channel] if channel else list(Channel),
+            [Condition(c) for c in condition] if condition else list(Condition),
+            _recogniser(loop_recogniser), None if scorer == "none" else _recogniser(scorer, judge=True), out,
+            "dev" if dev else "test", budget=Budget(max_attempts=max_attempts, max_cost_inr=max_cost),
+            redraw_level=Level(redraw_level), retry_errors=retry_errors, keep_failures=keep_failures,
+            synth_channel=Channel(synth_channel) if synth_channel else None,
+            progress=typer.echo,
+        )
+        typer.echo(f"wrote {out / 'rows.jsonl'}")
+
+
+@bench.command("ceiling")
+def bench_ceiling(
+    vendor: Annotated[str, typer.Option(help="provider[:model[:voice]]")],
+    n: Annotated[int | None, typer.Option(help="Utterances per language; default 30.")] = None,
+    dev: Annotated[bool, typer.Option("--dev")] = False,
+    condition: Annotated[list[str] | None, typer.Option(help="Repeat; default all six.")] = None,
+    max_attempts: Annotated[int, typer.Option()] = 5,
+    redraw_level: Annotated[int, typer.Option()] = 1,
+    synth_channel: Annotated[str, typer.Option()] = "phone_noisy",
+    loop_recogniser: Annotated[str, typer.Option(help="vendor[:model] priced for the loop")] = "sarvam",
+) -> None:
+    """The most a `bench run` with these options can bill, at list price. Makes no call."""
+    with _friendly():
+        from .adapt.bench_run import ceiling, vendor_ref
+        from .adapt.models import Channel, Condition, Level
+        from .bench.data import LANGUAGES, generate, load
+        from .cost.guard import estimate_inr
+        from .stt.registry import get_transcriber
+
+        items = []
+        for name in LANGUAGES:
+            found = generate(name, n or 6, seed=1000) if dev else load(name)
+            items += found[:n] if n else found
+        ref = vendor_ref(vendor)
+        conditions = [Condition(c) for c in condition] if condition else list(Condition)
+        top = ceiling(
+            items, ref, conditions, max_attempts=max_attempts, redraw_level=Level(redraw_level),
+            synth_channel=Channel(synth_channel),
+        )
+        speech = estimate_inr(ref.provider, ref.model, int(top["chars"]))
+        listen = 0.0
+        if top["stt_calls"]:
+            judge = get_transcriber(loop_recogniser.partition(":")[0])
+            listen = judge.estimate_cost(top["stt_seconds"])
+        typer.echo(f"utterances: {len(items)}")
+        typer.echo(f"speech: {int(top['chars'])} characters, INR {speech:.2f}")
+        typer.echo(f"loop speech-to-text: {int(top['stt_calls'])} clips, "
+                   f"{top['stt_seconds'] / 60:.0f} audio minutes, INR {listen:.2f}")
+        typer.echo(f"ceiling: INR {speech + listen:.2f}")
+
+
+@bench.command("export")
+def bench_export(
+    run_dir: RunDirArg,
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Default: <run>/judge")] = None,
+) -> None:
+    """Write the channel-simulated WAVs and a manifest for the Kaggle judge."""
+    with _friendly():
+        from .adapt.bench_run import export_for_judge
+
+        out = out or run_dir / "judge"
+        manifest = export_for_judge(run_dir, out)
+        typer.echo(f"wrote {manifest}")
+        typer.echo(f"next: python3 scripts/kaggle_run.py judge --audio-dir {out} --manifest {manifest} "
+                   f"--out {run_dir / 'transcripts.jsonl'}")
+
+
+@bench.command("score")
+def bench_score(
+    run_dir: RunDirArg,
+    transcripts: Annotated[Path | None, typer.Option(help="The judge's {id, model, text} lines.")] = None,
+    scorer_name: Annotated[str, typer.Option(help="Name recorded for --transcripts.")] = "kaggle-judge",
+    model: Annotated[
+        str | None, typer.Option(help="With --transcripts: which engine's lines, e.g. whisper or indic.")
+    ] = None,
+    recogniser: Annotated[str | None, typer.Option(help="Or score live: mock or vendor[:model].")] = None,
+    yes: YesOpt = False,
+) -> None:
+    """Score the rows, from a judge's transcripts or with a recogniser."""
+    with _friendly(), _waiver(yes):
+        from .adapt.bench_run import score_from_transcripts, score_live
+
+        if (transcripts is None) == (recogniser is None):
+            raise ValueError("give exactly one of --transcripts and --recogniser")
+        if transcripts is not None:
+            filled, left = score_from_transcripts(run_dir, transcripts, scorer_name, model)
+        else:
+            filled, left = score_live(run_dir, _recogniser(recogniser, judge=True), progress=typer.echo)
+        typer.echo(f"scored {filled} rows; {left} still unscored")
+
+
+@bench.command("report")
+def bench_report(
+    run_dir: RunDirArg,
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Default: <run>/report")] = None,
+    probe_dir: Annotated[Path | None, typer.Option(help="A probe run, for the friction verdicts.")] = None,
+    allow_unscored: Annotated[bool, typer.Option(help="Count unscored rows as wrong.")] = False,
+    language: Annotated[
+        list[str] | None, typer.Option("--language", "-l", help="Report only these; repeatable.")
+    ] = None,
+) -> None:
+    """Write report.md, its CSVs and friction.md."""
+    with _friendly():
+        from .adapt.report import write_friction, write_report
+
+        out = out or run_dir / "report"
+        typer.echo(f"wrote {write_report(run_dir, out, allow_unscored, language)}")
+        typer.echo(f"wrote {write_friction(run_dir, out / 'friction.md', probe_dir=probe_dir)}")
 
 
 if __name__ == "__main__":

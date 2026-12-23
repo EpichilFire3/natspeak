@@ -1,0 +1,816 @@
+"""The benchmark runner: make the audio, pass it through the channels, and score it now or later.
+
+A run folder holds
+- run.json      what was asked for, including the loop recogniser, so a later judge can be refused
+- traces.jsonl  one line per vendor x condition x utterance: the attempts and the finished audio
+- clips.jsonl   one line per channel-simulated clip: its WAV and what it should carry
+- rows.jsonl    one BenchRow per span x condition x channel x vendor
+- audio/        finished (loudness-normalised) and channel-simulated WAVs
+- work/         what the realiser and the loop write
+
+Scoring is separable from running: `export_for_judge` hands the simulated clips to an outside judge and
+`score_from_transcripts` reads its answers back. Until then a row carries `error=UNSCORED`, because a
+BenchRow without a score must say why. Rerunning adds only what is missing. Design: docs/adapt-design.md,
+section 7.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+import uuid
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+
+from voice_ai.adapt.models import (
+    Attempt,
+    BenchRow,
+    Budget,
+    Channel,
+    Condition,
+    Level,
+    ListenerContext,
+    Plan,
+    Recogniser,
+    SpanScore,
+    StopReason,
+    Trace,
+    VendorRef,
+    span_rate,
+)
+from voice_ai.analysis.spans import measure_span
+from voice_ai.audio import read_wav, write_wav
+from voice_ai.cache.store import OFFLINE_PROVIDERS, CacheDamaged, CacheStore
+from voice_ai.channel.sim import PRESETS, ChannelSpec, simulate
+from voice_ai.contracts.models import Timing, Utterance
+from voice_ai.cost.guard import LedgerError, OverBudget
+from voice_ai.providers._http import MissingKey
+from voice_ai.quality.loudness import normalise_loudness
+from voice_ai.text.entities import match
+
+UNSCORED = "not scored yet"
+CONDITION_ORDER = list(Condition)
+_OPEN_LOOP = {Condition.level1: Level.text, Condition.level2: Level.native, Condition.level3: Level.warp}
+# The judge's line is not the loop's: other noise, and a seed per utterance (design, section 7).
+SCORING_NOISE = "street"
+CLEAN_SNR_DB = 40.0  # what a mock is told for a channel without noise
+# Failures of our setup, not of the vendor. They stop the run; recording them would count them as wrong.
+_STOP = (OverBudget, LedgerError, MissingKey, CacheDamaged)
+_UNSENT = ("not sent", "over budget")  # how the realiser words a cache miss, a missing key or a spend cap
+_DEAF = ("recogniser", "recogniser_budget")  # the loop's checks when its speech-to-text call failed
+_ACCOUNT = ("401:", "402:", "403:", "429:")  # bad key, no credit, rate limit: not a finding about the audio
+
+
+class NotRun(RuntimeError):
+    """A condition could not be run as designed. Nothing is recorded for it, so a rerun tries again."""
+
+
+def _setup_failure(trace: Trace) -> str | None:
+    for a in trace.attempts:
+        if a.error and a.error.startswith(_UNSENT + _ACCOUNT):
+            return a.error
+        for c in a.scorecard.checks if a.scorecard else []:
+            if c.name in _DEAF and not c.passed:
+                return f"the loop's recogniser failed: {c.detail}"
+    return None
+
+
+@dataclass
+class Scored:
+    heard_text: str
+    model: str | None = None
+
+
+# ---------------------------------------------------------------- files
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """Every whole line. The file is mended after a killed run, so that the next append starts a new line:
+    a half-written last line is dropped, a whole one that lacks its newline gets it."""
+    if not path.exists():
+        return []
+    data = path.read_bytes()
+    lines = data.split(b"\n")  # bytes: a cut can fall inside a character
+    out, kept = [], []
+    mend = bool(data) and not data.endswith(b"\n")
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line.decode("utf-8")))
+        except ValueError:
+            if any(x.strip() for x in lines[i + 1 :]):
+                raise ValueError(f"{path}: line {i + 1} is damaged") from None
+            mend = True
+            continue
+        kept.append(line.decode("utf-8") + "\n")
+    if mend:
+        _write_text(path, "".join(kept))
+    return out
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
+def _dumps(records: Iterable[dict[str, Any]]) -> str:
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+
+
+def _append(path: Path, records: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(_dumps(records))
+
+
+def load_rows(run_dir: Path) -> list[BenchRow]:
+    return [BenchRow.model_validate(r) for r in read_jsonl(Path(run_dir) / "rows.jsonl")]
+
+
+def save_rows(run_dir: Path, rows: list[BenchRow]) -> None:
+    _write_text(Path(run_dir) / "rows.jsonl", _dumps(r.model_dump(mode="json") for r in rows))
+
+
+def load_meta(run_dir: Path) -> dict[str, Any]:
+    path = Path(run_dir) / "run.json"
+    if not path.exists():
+        raise ValueError(f"{run_dir} is not a benchmark run: it has no run.json")
+    return json.loads(path.read_text("utf-8"))
+
+
+def clip_id(utterance_id: str, provider: str, model: str, voice: str, condition: str, channel: str) -> str:
+    return "|".join((utterance_id, provider, model, voice, condition, channel))
+
+
+def row_clip_id(row: BenchRow) -> str:
+    return clip_id(row.utterance_id, row.provider, row.model, row.voice, row.condition, row.channel)
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:20]
+
+
+# ---------------------------------------------------------------- recognisers
+
+
+def _plain_model(name: str | None) -> str:
+    return (name or "").casefold().rsplit("/", 1)[-1]
+
+
+def _identity(recogniser: Any) -> dict[str, Any]:
+    return {
+        "name": recogniser.name,
+        "model": getattr(recogniser, "model", None),
+        "simulated": bool(recogniser.simulated),
+    }
+
+
+def refuse_same(scorer_name: str, scorer_models: Iterable[str | None], loops: list[dict[str, Any]]) -> None:
+    """The judge must not be the recogniser the loop optimised for, by name or by model."""
+    models = {_plain_model(m) for m in scorer_models if m}
+    for loop in loops:
+        if scorer_name.casefold() == loop["name"].casefold():
+            raise ValueError(f"the scorer {scorer_name!r} is the loop's recogniser; use another one")
+        mine = _plain_model(loop.get("model"))
+        if mine and mine in models:
+            raise ValueError(f"the scorer runs {mine}, the model of the loop's recogniser {loop['name']!r}")
+
+
+def scoring_spec(channel: Channel, utterance_id: str) -> ChannelSpec:
+    """The channel a clip is judged through. Its seed follows the utterance alone: conditions stay paired."""
+    spec = PRESETS[channel.value]
+    seed = 1 + int(_digest(utterance_id)[:7], 16)
+    if spec.noise != "none":
+        return replace(spec, noise=SCORING_NOISE, seed=seed)
+    return replace(spec, seed=seed)
+
+
+def _transcribe(scorer: Recogniser, path: Path, clip: dict[str, Any], plan: Plan, first: bool) -> Scored:
+    expect = getattr(scorer, "expect", None)
+    if expect is not None:  # a mock: tell it the truth and the measured delivery
+        spec = PRESETS[clip["channel"]]
+        spans = [SpanScore.model_validate(s) for s in clip["spans"]]
+        if first and plan.say_twice:  # the cut clip holds nothing of the second reading
+            end = next(s.char_start for s in plan.spans if s.occurrence)
+            once = [s for s in plan.spans if not s.occurrence]
+            plan = plan.model_copy(update={"text": plan.text[:end], "spans": once, "say_twice": False})
+        utterance = Utterance.model_validate(clip["utterance"])
+        snr = CLEAN_SNR_DB if spec.snr_db is None else spec.snr_db
+        expect(path, plan, spans, snr, utterance=utterance)
+    t = scorer.transcribe(path, clip["language"])
+    return Scored(t.text, t.model)
+
+
+def _from_simulation(provider: str, condition: str, loops: Iterable[dict[str, Any]]) -> bool:
+    """Whether the audio itself is simulated, whoever judges it: an offline voice, or a mock in the loop."""
+    closed = condition in (Condition.adaptive, Condition.redraw)
+    return provider in OFFLINE_PROVIDERS or (closed and any(x["simulated"] for x in loops))
+
+
+def _score(row: BenchRow, value: str, first: Scored, full: Scored, name: str, simulated: bool) -> BenchRow:
+    """`simulated` is worked out afresh on every scoring. An unhandled span is wrong even if heard."""
+    found = match(row.kind, value, first.heard_text, row.language)
+    return BenchRow.model_validate(
+        row.model_dump()
+        | {
+            "correct": row.handled and found.found,
+            "correct_full": row.handled and match(row.kind, value, full.heard_text, row.language).found,
+            "transcript": first.heard_text,
+            "heard": found.heard,
+            "match_score": found.score,
+            "recogniser": name,
+            "simulated": simulated,
+            "error": None,
+        }
+    )
+
+
+def _score_clips(
+    rows: list[BenchRow], clips: dict[str, dict], name: str, simulated: bool, loops: list[dict[str, Any]],
+    heard: Callable[[dict[str, Any], bool], Scored | None],
+) -> tuple[list[BenchRow], int]:
+    """Fill every row whose clip has an answer. `heard(clip, first_reading)` gives None where it has none."""
+    cache: dict[str, tuple[Scored | None, Scored | None]] = {}
+    out, filled = [], 0
+    for row in rows:
+        clip = clips.get(row_clip_id(row))
+        if clip is None:  # no audio: the row keeps its own error
+            out.append(row)
+            continue
+        if clip["id"] not in cache:
+            full = heard(clip, False)
+            first = heard(clip, True) if clip.get("first_path") else full
+            cache[clip["id"]] = (first, full)
+        first, full = cache[clip["id"]]
+        if first is None or full is None:
+            out.append(row)
+            continue
+        value = clip["utterance"]["spans"][row.span_index]["value"]
+        source = clip.get("simulated")
+        if source is None:  # a clip written before this was recorded
+            source = _from_simulation(row.provider, row.condition, loops)
+        out.append(_score(row, value, first, full, name, source or simulated))
+        filled += 1
+    return out, filled
+
+
+def load_clips(run_dir: Path) -> dict[str, dict[str, Any]]:
+    return {c["id"]: c for c in read_jsonl(Path(run_dir) / "clips.jsonl")}
+
+
+# ---------------------------------------------------------------- the other adapt modules
+
+
+def _engine() -> SimpleNamespace:
+    """The policy, realiser and loop, imported late: scoring and reporting do not need them."""
+    from voice_ai.adapt.capabilities import load_capabilities
+    from voice_ai.adapt.loop import adapt
+    from voice_ai.adapt.policy import make_plan
+    from voice_ai.adapt.realise import realise
+
+    return SimpleNamespace(
+        load_capabilities=load_capabilities, adapt=adapt, make_plan=make_plan, realise=realise
+    )
+
+
+def _level_of(condition: Condition, redraw_level: Level) -> Level:
+    return redraw_level if condition is Condition.redraw else _OPEN_LOOP.get(condition, Level.default)
+
+
+def _measure(attempt: Attempt, timing: Timing | None) -> list[SpanScore]:
+    """Rate and pauses of each first reading, for attempts the loop did not evaluate (open loop)."""
+    if attempt.scorecard and attempt.scorecard.spans:
+        return attempt.scorecard.spans
+    if timing is None or attempt.audio_path is None:
+        return []
+    audio, sr = read_wav(attempt.audio_path)
+    out = []
+    for s in attempt.plan.spans:
+        if s.occurrence:
+            continue
+        score: dict[str, Any] = {"span_index": s.span_index, "kind": s.target.kind}
+        try:
+            m = measure_span(audio, sr, timing, s.char_start, s.char_end)
+            for side, pause in (("before", m.pause_before_s), ("after", m.pause_after_s)):
+                score[f"pause_{side}_ms"] = None if pause is None else pause * 1000  # None: noise hid it
+            score |= {
+                "rate": span_rate(s.units, m.start_s, m.end_s, m.inner_pauses_s),
+                "rate_unit": s.target.rate_unit,
+            }
+        except ValueError:  # no timed word there, or no units: the rate stays unknown
+            pass
+        out.append(SpanScore(**score))
+    return out
+
+
+@dataclass
+class _Job:
+    """Everything one run shares."""
+
+    engine: SimpleNamespace
+    run_dir: Path
+    context: ListenerContext
+    budget: Budget
+    redraw_level: Level
+    loop_recogniser: Recogniser
+    caps: Any
+    store: Any
+    guard: Any
+    keep_failures: bool
+
+    def open_loop(
+        self, utterance: Utterance, vendor: VendorRef, condition: Condition, baseline_s: float | None,
+        out_dir: Path,
+    ) -> tuple[Trace, Timing | None]:
+        """One level applied once, with no checks. Level 3 warps the level 1 reading."""
+        who = {"provider": vendor.provider, "model": vendor.model, "voice": vendor.voice}
+        attempts: list[Attempt] = []
+        friction = []
+        previous = None
+        levels = [_level_of(condition, self.redraw_level)]
+        if levels == [Level.warp]:
+            levels = [Level.text, Level.warp]
+        for level in levels:
+            plan = self.engine.make_plan(
+                utterance, self.context, level, self.caps, **who,
+                baseline_s=None if level is Level.default else baseline_s,
+            )
+            attempt, timing, events = self.engine.realise(
+                plan, utterance, **who, caps=self.caps, attempt_index=len(attempts), out_dir=out_dir,
+                store=self.store, guard=self.guard, previous=previous,
+            )
+            attempts.append(attempt)
+            friction += events
+            previous = (attempt, timing)
+            if attempt.audio_path is None:
+                break
+        ok = attempts[-1].audio_path is not None
+        trace = Trace(
+            utterance_id=utterance.id, context=self.context, attempts=attempts, friction=friction, **who,
+            chosen=len(attempts) - 1 if ok else None,
+            stop_reason=StopReason.no_more_levers if ok else StopReason.failed,
+        )
+        return trace, previous[1]
+
+    def closed_loop(
+        self, utterance: Utterance, vendor: VendorRef, condition: Condition, baseline_s: float | None,
+        out_dir: Path,
+    ) -> Trace:
+        who = {"provider": vendor.provider, "model": vendor.model, "voice": vendor.voice}
+        only = None
+        if condition is Condition.redraw:
+            only = self.engine.make_plan(
+                utterance, self.context, self.redraw_level, self.caps, **who, baseline_s=baseline_s
+            )
+        return self.engine.adapt(
+            utterance, self.context, **who, caps=self.caps, recogniser=self.loop_recogniser,
+            budget=self.budget, out_dir=out_dir, store=self.store, guard=self.guard, only_plan=only,
+        ).trace
+
+    def unit(
+        self, utterance: Utterance, vendor: VendorRef, condition: Condition, baseline_s: float | None
+    ) -> dict[str, Any]:
+        """Make one utterance's audio for one condition and return its traces.jsonl record."""
+        name = _digest("|".join((utterance.id, vendor.provider, vendor.model, vendor.voice, condition)))
+        record: dict[str, Any] = {
+            "utterance_id": utterance.id, "provider": vendor.provider, "model": vendor.model,
+            "voice": vendor.voice, "condition": condition.value, "language": utterance.language,
+            "trace": None, "finished": None, "error": None, "spans": [], "handled": {},
+            "repeat_start_s": None, "duration_s": None, "say_twice": False,
+            "simulated": _from_simulation(vendor.provider, condition, [_identity(self.loop_recogniser)]),
+        }
+        out_dir = self.run_dir / "work" / name
+        try:
+            if condition in (Condition.adaptive, Condition.redraw):
+                trace = self.closed_loop(utterance, vendor, condition, baseline_s, out_dir)
+                timing = None
+            else:
+                trace, timing = self.open_loop(utterance, vendor, condition, baseline_s, out_dir)
+        except _STOP:
+            raise
+        except (ValueError, RuntimeError, OSError) as e:
+            record["error"] = f"{type(e).__name__}: {e}"
+            return record
+        why = _setup_failure(trace)
+        if why and not self.keep_failures:
+            raise NotRun(f"{utterance.id}, {vendor.provider}, {condition.value}: {why}")
+        record["trace"] = trace.model_dump(mode="json")
+        chosen = None if trace.chosen is None else trace.attempts[trace.chosen]
+        if chosen is None:
+            last = trace.attempts[-1] if trace.attempts else None
+            said = f"{last.status.value}: {last.error or 'no audio'}" if last else "no attempt was made"
+            record["error"] = said
+            return record
+        audio, sr = read_wav(chosen.audio_path)
+        finished = Path("audio") / "finished" / f"{name}.wav"
+        write_wav(self.run_dir / finished, normalise_loudness(audio, sr), sr)
+        record |= {
+            "finished": str(finished),
+            "duration_s": len(audio) / sr,
+            "say_twice": chosen.plan.say_twice,
+            "repeat_start_s": chosen.repeat_start_s,
+            "spans": [s.model_dump(mode="json") for s in _measure(chosen, timing)],
+            "handled": {str(s.span_index): s.handled for s in chosen.plan.spans if not s.occurrence},
+        }
+        return record
+
+
+def _totals(record: dict[str, Any]) -> dict[str, Any]:
+    """What the whole utterance took under this condition."""
+    if not record["trace"]:
+        return {"cost_inr": 0.0, "latency_ms": 0.0, "attempts": 0, "draws": 0}
+    trace = Trace.model_validate(record["trace"])
+    tries = trace.attempts
+    cost = sum(x.total_cost_inr for x in tries)
+    latency = sum(x.latency_ms + (x.scorecard.stt_latency_ms if x.scorecard else 0) for x in tries)
+    if record["condition"] in ("adaptive", "redraw"):
+        count, draws = len(tries), sum(x.audio_path is not None for x in tries)
+    else:
+        count, draws = 1, int(trace.chosen is not None)
+        if len(tries) > 1:  # level 3: the earlier request was needed, and is billed once
+            last = tries[-1]
+            reused = last.cost_inr == 0
+            cost = tries[0].total_cost_inr if reused else last.total_cost_inr
+            latency = last.latency_ms + (tries[0].latency_ms if reused else 0)
+    return {"cost_inr": cost, "latency_ms": latency, "attempts": count, "draws": draws}
+
+
+def _make_clip(
+    run_dir: Path, record: dict[str, Any], utterance: Utterance, channel: Channel
+) -> dict[str, Any]:
+    cid = clip_id(utterance.id, record["provider"], record["model"], record["voice"], record["condition"],
+                  channel.value)
+    audio, sr = read_wav(run_dir / record["finished"])
+    heard, rate = simulate(audio, sr, scoring_spec(channel, utterance.id))
+    path = Path("audio") / channel.value / f"{_digest(cid)}.wav"
+    write_wav(run_dir / path, heard, rate)
+    first = None
+    if record["say_twice"]:  # the simulator removes its own delay, so the same time cuts its output
+        first = path.with_name(f"{path.stem}_first.wav")
+        write_wav(run_dir / first, heard[: round(record["repeat_start_s"] * rate)], rate)
+    return {
+        "id": cid, "path": str(path), "first_path": str(first) if first else None,
+        "utterance_id": utterance.id, "language": utterance.language, "channel": channel.value,
+        "condition": record["condition"], "provider": record["provider"],
+        "simulated": record.get("simulated"),
+        "spans": record["spans"], "utterance": utterance.model_dump(mode="json", exclude={"tags"}),
+    }
+
+
+# ---------------------------------------------------------------- the run
+
+
+def run_bench(
+    items: list[Utterance],
+    vendors: list[VendorRef],
+    channels: list[Channel],
+    conditions: list[Condition],
+    loop_recogniser: Recogniser,
+    scorer: Recogniser | None,
+    out_dir: Path,
+    split: str = "test",
+    *,
+    caps: Any = None,
+    store: CacheStore | None = None,
+    guard: Any = None,
+    budget: Budget | None = None,
+    synth_channel: Channel | None = None,
+    redraw_level: Level = Level.text,
+    retry_errors: bool = False,
+    keep_failures: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> Path:
+    """Run what is missing from `out_dir` and return it. With `scorer=None` rows are left unscored.
+
+    A cache miss, a missing key, a spend cap, an account refusal (401, 402, 403, 429) or a failed loop
+    recogniser raises `NotRun`, unless
+    `keep_failures` records the condition as it came out. `retry_errors` redoes conditions that gave no audio.
+
+    Audio is made once per vendor, condition and utterance, with the targets of `synth_channel`
+    (`phone_noisy` when it is one of the channels), then judged through every channel.
+    """
+    if split not in ("dev", "test"):
+        raise ValueError(f"split must be dev or test, not {split!r}")
+    if len({u.id for u in items}) != len(items):
+        raise ValueError("utterance ids must be unique")
+    loop = _identity(loop_recogniser)
+    if scorer is not None:
+        refuse_same(scorer.name, [getattr(scorer, "model", None)], [loop])
+    channels = [Channel(c) for c in channels]
+    conditions = sorted({Condition(c) for c in conditions}, key=CONDITION_ORDER.index)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    synth_channel = synth_channel or (
+        Channel.phone_noisy if Channel.phone_noisy in channels else channels[0]
+    )
+    budget = budget or Budget()
+
+    meta_path = out_dir / "run.json"
+    meta = load_meta(out_dir) if meta_path.exists() else {
+        "run_id": uuid.uuid4().hex[:10], "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
+        "budget": budget.model_dump(), "loop_recognisers": [],
+    }
+    fixed = {"split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
+             "budget": budget.model_dump()}
+    for key, value in fixed.items():
+        if meta[key] != value:
+            raise ValueError(f"{out_dir} was run with {key}={meta[key]!r}, not {value!r}; use another folder")
+    if loop not in meta["loop_recognisers"]:
+        meta["loop_recognisers"].append(loop)
+    if scorer is not None:  # and against every loop recogniser this folder has seen
+        refuse_same(scorer.name, [getattr(scorer, "model", None)], meta["loop_recognisers"])
+    _write_text(meta_path, json.dumps(meta, indent=2) + "\n")
+
+    rows = load_rows(out_dir)
+    records = {_unit_key(r): r for r in read_jsonl(out_dir / "traces.jsonl")}
+    if retry_errors:
+        bad = {k for k, r in records.items() if r["error"]}
+        if bad:
+            records = {k: r for k, r in records.items() if k not in bad}
+            rows = [r for r in rows if (r.utterance_id, r.provider, r.model, r.voice, r.condition) not in bad]
+            _write_text(out_dir / "traces.jsonl", _dumps(records.values()))
+            save_rows(out_dir, rows)
+    have = {(row_clip_id(r), r.span_index) for r in rows}
+    clips = load_clips(out_dir)
+
+    engine = _engine()
+    job = _Job(
+        engine, out_dir, ListenerContext(channel=synth_channel), budget, redraw_level, loop_recogniser,
+        engine.load_capabilities() if caps is None else caps, store, guard, keep_failures,
+    )
+
+    mixed = [v.provider for v in vendors if v.provider not in OFFLINE_PROVIDERS]
+    if progress and mixed and loop["simulated"] and {Condition.adaptive, Condition.redraw} & set(conditions):
+        progress(
+            f"warning: {', '.join(mixed)} with a simulated loop recogniser: adaptive and redraw rows will be "
+            "marked simulated and reported apart from the real rows, so they cannot be compared with level0"
+        )
+
+    for vendor in vendors:
+        who = (vendor.provider, vendor.model, vendor.voice)
+        for utterance in items:
+            missing = {
+                c: [ch for ch in channels
+                    if any((clip_id(utterance.id, *who, c, ch), i) not in have
+                           for i in range(len(utterance.spans)))]
+                for c in conditions
+            }
+            if not any(missing.values()):
+                continue
+
+            def record_of(condition: Condition, baseline_s: float | None) -> dict[str, Any]:
+                key = (utterance.id, *who, condition.value)  # noqa: B023
+                if key not in records:
+                    records[key] = job.unit(utterance, vendor, condition, baseline_s)  # noqa: B023
+                    _append(out_dir / "traces.jsonl", [records[key]])
+                return records[key]
+
+            # Level 0 comes first: it is the length reference for every other condition.
+            base = record_of(Condition.level0, None)
+            baseline_s = base["duration_s"]
+
+            for condition, wanted in missing.items():
+                if not wanted:
+                    continue
+                record = record_of(condition, baseline_s)
+                totals = _totals(record)
+                new: list[BenchRow] = []
+                for channel in wanted:
+                    cid = clip_id(utterance.id, *who, condition, channel)
+                    clip = clips.get(cid)
+                    if record["finished"] and clip is None:
+                        clip = clips[cid] = _make_clip(out_dir, record, utterance, channel)
+                        _append(out_dir / "clips.jsonl", [clip])
+                    simulated = record.get("simulated")
+                    if simulated is None:
+                        simulated = _from_simulation(vendor.provider, condition, [loop])
+                    batch = [
+                        BenchRow(
+                            run_id=meta["run_id"], utterance_id=utterance.id, language=utterance.language,
+                            scenario=utterance.scenario, **vendor.model_dump(), channel=channel,
+                            condition=condition, span_index=i, kind=span.kind,
+                            handled=record["handled"].get(str(i), True), correct=None, split=split,
+                            simulated=simulated, duration_s=record["duration_s"],
+                            baseline_duration_s=baseline_s, say_twice=record["say_twice"],
+                            error=record["error"] if clip is None else UNSCORED, **totals,
+                        )
+                        for i, span in enumerate(utterance.spans)
+                        if (cid, i) not in have
+                    ]
+                    if clip is not None and scorer is not None:
+                        batch = _score_live(out_dir, batch, {cid: clip}, scorer, records, progress)[0]
+                    new += batch
+                _append(out_dir / "rows.jsonl", [r.model_dump(mode="json") for r in new])
+                have |= {(row_clip_id(r), r.span_index) for r in new}
+            if progress:
+                progress(f"{vendor.provider} {utterance.id} done")
+    _fill_baselines(out_dir, records)
+    return out_dir
+
+
+def _fill_baselines(run_dir: Path, records: dict[tuple, dict]) -> None:
+    """Rows made while level0 had no audio get their length reference once a retry has made it."""
+    rows = load_rows(run_dir)
+    changed = False
+    for i, r in enumerate(rows):
+        base = records.get((r.utterance_id, r.provider, r.model, r.voice, Condition.level0.value))
+        if r.baseline_duration_s is None and base and base["duration_s"] is not None:
+            rows[i] = r.model_copy(update={"baseline_duration_s": base["duration_s"]})
+            changed = True
+    if changed:
+        save_rows(run_dir, rows)
+
+
+def _unit_key(record: dict[str, Any]) -> tuple[str, str, str, str, str]:
+    return tuple(record[k] for k in ("utterance_id", "provider", "model", "voice", "condition"))
+
+
+def _score_live(
+    run_dir: Path, rows: list[BenchRow], clips: dict[str, dict], scorer: Recogniser,
+    records: dict[tuple, dict], progress: Callable[[str], None] | None,
+) -> tuple[list[BenchRow], int]:
+    def heard(clip: dict[str, Any], first: bool) -> Scored | None:
+        key = tuple(clip["id"].split("|")[:5])
+        trace = records[key]["trace"]
+        plan = Plan.model_validate(trace["attempts"][trace["chosen"]]["plan"])
+        path = run_dir / (clip["first_path"] if first and clip["first_path"] else clip["path"])
+        try:
+            answer = _transcribe(scorer, path, clip, plan, first)
+        except (ValueError, RuntimeError, OSError, LookupError) as e:  # rate limits, caps, a cache miss
+            if progress:
+                progress(f"not scored, {clip['id']}: {type(e).__name__}: {e}")
+            return None
+        refuse_same(scorer.name, [answer.model], load_meta(run_dir)["loop_recognisers"])
+        return answer
+
+    loops = load_meta(run_dir)["loop_recognisers"]
+    return _score_clips(rows, clips, scorer.name, bool(scorer.simulated), loops, heard)
+
+
+def score_live(
+    run_dir: Path, scorer: Recogniser, progress: Callable[[str], None] | None = None
+) -> tuple[int, int]:
+    """Score the rows still unscored with a recogniser. Returns (rows filled, rows still unscored)."""
+    run_dir = Path(run_dir)
+    refuse_same(scorer.name, [getattr(scorer, "model", None)], load_meta(run_dir)["loop_recognisers"])
+    rows = load_rows(run_dir)
+    todo = [i for i, r in enumerate(rows) if r.error == UNSCORED]
+    records = {_unit_key(r): r for r in read_jsonl(run_dir / "traces.jsonl")}
+    clips = load_clips(run_dir)
+    filled = 0
+    # One clip at a time, saved as we go: a rate limit half way keeps what was paid for.
+    by_clip: dict[str, list[int]] = {}
+    for i in todo:
+        by_clip.setdefault(row_clip_id(rows[i]), []).append(i)
+    for indexes in by_clip.values():
+        done, n = _score_live(run_dir, [rows[i] for i in indexes], clips, scorer, records, progress)
+        for i, row in zip(indexes, done, strict=True):
+            rows[i] = row
+        if n:
+            filled += n
+            save_rows(run_dir, rows)
+    return filled, sum(r.error == UNSCORED for r in rows)
+
+
+# ---------------------------------------------------------------- the outside judge
+
+
+def export_for_judge(run_dir: Path, out_dir: Path) -> Path:
+    """Write every simulated clip as a 16-bit mono WAV and a manifest.jsonl of id, path and language.
+
+    Audio of a `say_twice` attempt has a second entry, id ending in "|first": the first reading alone.
+    Only those three fields are written, so no reference value leaves with the audio.
+    """
+    run_dir, out_dir = Path(run_dir), Path(out_dir)
+    entries = []
+    for clip in load_clips(run_dir).values():
+        pairs = [(clip["id"], clip["path"])]
+        if clip["first_path"]:
+            pairs.append((f"{clip['id']}|first", clip["first_path"]))
+        for cid, source in pairs:
+            name = f"audio/{_digest(cid)}.wav"
+            audio, sr = read_wav(run_dir / source)
+            peak = float(np.abs(audio).max(initial=0.0))
+            if peak > 0.999:  # noise on top of speech can pass full scale: scale, never clip
+                audio = audio * (0.999 / peak)
+            (out_dir / "audio").mkdir(parents=True, exist_ok=True)
+            sf.write(out_dir / name, audio, sr, subtype="PCM_16")
+            entries.append({"id": cid, "path": name, "language": clip["language"]})
+    if not entries:
+        raise ValueError(f"{run_dir} has no clips to export")
+    manifest = out_dir / "manifest.jsonl"
+    _write_text(manifest, _dumps(entries))
+    return manifest
+
+
+def score_from_transcripts(
+    run_dir: Path, transcripts_jsonl: Path, scorer_name: str, model: str | None = None
+) -> tuple[int, int]:
+    """Score rows from a judge's {id, model, text} lines. Returns (rows filled, rows still unscored).
+
+    Rows the file does not cover keep what they had. A second call with another judge rescores.
+    A file with several models' transcripts of one clip (the Kaggle judge writes one per engine) needs
+    `model`, part of the name of the one to score; it is then recorded as "<scorer_name>:<model>".
+    """
+    run_dir = Path(run_dir)
+    loops = load_meta(run_dir)["loop_recognisers"]
+    lines = read_jsonl(Path(transcripts_jsonl))
+    if model is not None:
+        lines = [t for t in lines if model.casefold() in str(t.get("model", "")).casefold()]
+        scorer_name = f"{scorer_name}:{model}"
+    answers = {t["id"]: t for t in lines}
+    if len(answers) < len({(t["id"], t.get("model")) for t in lines}):
+        names = ", ".join(sorted({str(t.get("model")) for t in lines}))
+        raise ValueError(f"the transcripts hold several models per clip ({names}); name one with --model")
+    refuse_same(scorer_name, {t.get("model") for t in answers.values()}, loops)
+
+    def heard(clip: dict[str, Any], first: bool) -> Scored | None:
+        cid = f"{clip['id']}|first" if first and clip["first_path"] else clip["id"]
+        t = answers.get(cid)
+        return None if t is None else Scored(t["text"], t.get("model"))
+
+    rows, filled = _score_clips(load_rows(run_dir), load_clips(run_dir), scorer_name, False, loops, heard)
+    if not filled:
+        raise ValueError(f"no transcript in {transcripts_jsonl} matches a clip of {run_dir}")
+    save_rows(run_dir, rows)
+    return filled, sum(r.error == UNSCORED for r in rows)
+
+
+# ---------------------------------------------------------------- the ceiling, before paying
+
+
+def ceiling(
+    items: list[Utterance], vendor: VendorRef, conditions: list[Condition], *, max_attempts: int = 5,
+    redraw_level: Level = Level.text, synth_channel: Channel = Channel.phone_noisy, caps: Any = None,
+) -> dict[str, float]:
+    """The most a run into an empty cache can bill, from the plans the policy makes. No vendor is called.
+
+    Speech: each open-loop plan once (level 3 reuses level 1's audio), then for `adaptive` and `redraw` up
+    to `max_attempts - 1` further requests of the longest plan. Loop speech-to-text: `max_attempts` clips
+    for each of the two, at 10 characters a second (an assumption, set to err upwards).
+    """
+    engine = _engine()
+    caps = engine.load_capabilities() if caps is None else caps
+    context = ListenerContext(channel=synth_channel)
+    who = {"provider": vendor.provider, "model": vendor.model, "voice": vendor.voice}
+    chars, seconds, clips = 0, 0.0, 0
+    for u in items:
+        def plan(level: Level, say_twice: int | None = None, u: Utterance = u) -> str:
+            return engine.make_plan(u, context, level, caps, **who, say_twice=say_twice).text
+
+        texts = {level: plan(level) for level in Level}
+        longest = max(
+            [*texts.values(), *(plan(Level.text, i) for i in range(len(u.spans)))], key=len
+        )
+        billed = {Level.default}  # level 0 is always made: it is the length reference
+        for c in conditions:
+            if c in _OPEN_LOOP:
+                billed.add(Level.text if c is Condition.level3 else _OPEN_LOOP[c])
+        chars += sum(len(texts[level]) for level in billed)
+        closed = [c for c in conditions if c in (Condition.adaptive, Condition.redraw)]
+        for c in closed:
+            if c is Condition.adaptive:
+                chars += (max_attempts - 1) * len(longest)
+            else:  # its first draw is the open-loop condition's audio, if that condition is run
+                draws = max_attempts - (redraw_level in billed)
+                chars += draws * len(texts[redraw_level])
+            seconds += max_attempts * len(longest) / 10
+            clips += max_attempts
+    return {"chars": chars, "stt_calls": clips, "stt_seconds": seconds}
+
+
+def vendor_ref(text: str) -> VendorRef:
+    """`provider[:model[:voice]]`; the model defaults to the provider's first.
+
+    A model's name may hold a colon ("sarvam:bulbul:v3"), so the provider's own list decides where it ends.
+    """
+    from voice_ai.providers.registry import get_provider
+
+    provider, _, rest = text.partition(":")
+    if not provider:
+        raise ValueError(f"a vendor is provider[:model[:voice]], not {text!r}")
+    models = get_provider(provider).models
+    if not rest or rest.startswith(":"):
+        model, voice = models[0], rest[1:]
+    else:
+        model = next(
+            (m for m in sorted(models, key=len, reverse=True) if rest == m or rest.startswith(f"{m}:")), None
+        )
+        if model is None:
+            raise ValueError(f"{provider} has no model {rest!r}; it has {', '.join(models)}")
+        voice = rest[len(model) + 1 :]
+    return VendorRef(provider=provider, model=model, voice=voice or "default")

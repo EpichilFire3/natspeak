@@ -1,0 +1,474 @@
+"""Turn a benchmark run folder into the report (design, section 7) and the friction document (section 6).
+
+Every percentage is printed with its counts. Real and simulated rows, and dev and test rows, are never
+added together: each pair gets its own part of the report.
+"""
+
+from __future__ import annotations
+
+import csv
+import random
+import statistics
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
+from math import comb, sqrt
+from pathlib import Path
+from typing import Any
+
+from voice_ai.adapt.bench_run import (
+    UNSCORED,
+    load_clips,
+    load_meta,
+    load_rows,
+    read_jsonl,
+    row_clip_id,
+)
+from voice_ai.adapt.models import BenchRow, Channel, Condition, FrictionEvent, Need, SpanKind, Trace
+from voice_ai.bench.data import LANGUAGES
+
+Z95 = 1.959963984540054
+SOFT_KINDS = (SpanKind.name, SpanKind.address)  # matched by similarity, so also shown apart
+COMPARISONS = (("A", Condition.adaptive, Condition.redraw), ("B", Condition.adaptive, Condition.level0))
+# The clean phone line is primary, babble secondary (chosen on 24 December 2026, after the pilot).
+COMPARISON_CHANNELS = (Channel.phone, Channel.phone_noisy)
+COVERAGE_PASS = 0.9
+COVERAGE_MIN_SPANS = 5
+HAND_CHECK_PER_LANGUAGE = 30
+_EXHAUSTED = ("max_attempts", "max_cost", "max_latency")
+_ORDER = {c.value: i for i, c in enumerate(Condition)} | {c.value: i for i, c in enumerate(Channel)}
+
+
+# ---------------------------------------------------------------- statistics
+
+
+def wilson(k: int, n: int, z: float = Z95) -> tuple[float, float]:
+    """95% Wilson score interval for k successes in n."""
+    if n <= 0:
+        return 0.0, 1.0
+    p = k / n
+    centre = p + z * z / (2 * n)
+    half = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    scale = 1 + z * z / n
+    return max(0.0, (centre - half) / scale), min(1.0, (centre + half) / scale)
+
+
+def mcnemar_exact(only_first: int, only_second: int) -> float:
+    """Two-sided exact McNemar p from the two discordant counts."""
+    n = only_first + only_second
+    if n == 0:
+        return 1.0
+    tail = sum(comb(n, i) for i in range(min(only_first, only_second) + 1))
+    return min(1.0, 2 * tail / 2**n)
+
+
+def bootstrap_difference(
+    pairs: dict[str, list[tuple[bool, bool]]], n_boot: int = 4000, seed: int = 0
+) -> tuple[float, float]:
+    """95% percentile interval of (first - second) share, resampling utterances, not spans."""
+    per = [(sum(a - b for a, b in spans), len(spans)) for _, spans in sorted(pairs.items()) if spans]
+    if not per:
+        return 0.0, 0.0
+    rng = random.Random(seed)
+    diffs = []
+    for _ in range(n_boot):
+        draw = rng.choices(per, k=len(per))
+        diffs.append(sum(d for d, _ in draw) / sum(n for _, n in draw))
+    diffs.sort()
+    return diffs[int(0.025 * n_boot)], diffs[min(n_boot - 1, int(0.975 * n_boot))]
+
+
+def _pct(k: int, n: int) -> str:
+    return f"{100 * k / n:.1f}% ({k}/{n})" if n else "- (0/0)"
+
+
+def _with_ci(k: int, n: int) -> str:
+    if not n:
+        return "- (0/0)"
+    lo, hi = wilson(k, n)
+    return f"{_pct(k, n)} [{100 * lo:.1f}, {100 * hi:.1f}]"
+
+
+def _cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def _table(head: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
+    body = ["| " + " | ".join(_cell(v) for v in r) + " |" for r in rows]
+    if not body:
+        return ["None.", ""]
+    return ["| " + " | ".join(head) + " |", "|" + " --- |" * len(head), *body, ""]
+
+
+def _csv(path: Path, head: Sequence[str], rows: Iterable[Sequence[Any]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(head)
+        writer.writerows(rows)
+
+
+def _vendor(r: BenchRow | dict | FrictionEvent) -> str:
+    get = r.get if isinstance(r, dict) else lambda k: getattr(r, k)
+    voice = get("voice")
+    return f"{get('provider')} {get('model')}" + ("" if voice == "default" else f" ({voice})")
+
+
+def _group(rows: Iterable[BenchRow], key) -> dict[Any, list[BenchRow]]:
+    out: dict[Any, list[BenchRow]] = defaultdict(list)
+    for r in rows:
+        out[key(r)].append(r)
+    return out
+
+
+def _sorted_keys(keys: Iterable[tuple]) -> list[tuple]:
+    return sorted(keys, key=lambda t: tuple((_ORDER.get(str(x), 99), str(x)) for x in t))
+
+
+def _hits(rows: Sequence[BenchRow]) -> int:
+    return sum(r.counted_correct for r in rows)
+
+
+# ---------------------------------------------------------------- the tables
+
+
+def _matched(rows: list[BenchRow]) -> list[str]:
+    head = ["Vendor", "Channel", "Condition", "Spans matched [95% Wilson]", "Without names, addresses",
+            "Names and addresses", "Errors", "Unhandled", "With say_twice"]
+    out = []
+    groups = _group(rows, lambda r: (_vendor(r), r.channel.value, r.condition.value))
+    for key in _sorted_keys(groups):
+        g = groups[key]
+        exact = [r for r in g if r.kind not in SOFT_KINDS]
+        soft = [r for r in g if r.kind in SOFT_KINDS]
+        out.append([
+            *key, _with_ci(_hits(g), len(g)), _pct(_hits(exact), len(exact)), _pct(_hits(soft), len(soft)),
+            sum(r.error is not None for r in g), sum(not r.handled for r in g), sum(r.say_twice for r in g),
+        ])
+    lines = ["### Spans matched, by condition and channel", "",
+             "The denominator is every span: errors and unhandled spans count as wrong. `say_twice` rows are "
+             "scored on the first reading.", "", *_table(head, out)]
+    twice = _group((r for r in rows if r.say_twice and r.correct_full is not None),
+                   lambda r: (_vendor(r), r.channel.value, r.condition.value))
+    if twice:
+        lines += ["#### `say_twice` rows: first reading against the whole audio", "", *_table(
+            ["Vendor", "Channel", "Condition", "First reading", "Whole audio"],
+            [[*k, _pct(_hits(twice[k]), len(twice[k])),
+              _pct(sum(r.correct_full is True for r in twice[k]), len(twice[k]))]
+             for k in _sorted_keys(twice)],
+        )]
+    return lines
+
+
+def _paired(
+    rows: list[BenchRow], first: Condition, second: Condition, channel: Channel
+) -> dict[str, list[tuple]]:
+    """Per utterance, the (first row, second row) of each span on `channel` that both conditions have."""
+    at = {(r.utterance_id, r.span_index, r.condition): r for r in rows if r.channel is channel}
+    pairs: dict[str, list[tuple]] = defaultdict(list)
+    for (utterance, span, condition), r in at.items():
+        other = at.get((utterance, span, second))
+        if condition is first and other is not None:
+            pairs[utterance].append((r, other))
+    return pairs
+
+
+def _comparisons(rows: list[BenchRow]) -> tuple[list[str], list[list[Any]]]:
+    head = ["Vendor", "Channel", "Comparison", "Spans", "Paired set", "First", "Second", "Only first",
+            "Only second", "McNemar p", "Difference, points [95% bootstrap over utterances]"]
+    out = []
+    for vendor, vrows in sorted(_group(rows, _vendor).items()):
+        for channel in COMPARISON_CHANNELS:
+            for name, first, second in COMPARISONS:
+                every = _paired(vrows, first, second, channel)
+                heard = {u: [(a, b) for a, b in p if a.duration_s is not None and b.duration_s is not None]
+                         for u, p in every.items()}
+                for label, pairs in (("all spans", every), ("both sides had audio", heard)):
+                    flat = [p for spans in pairs.values() for p in spans]
+                    n = len(flat)
+                    if not n:
+                        continue
+                    a = sum(x.counted_correct for x, _ in flat)
+                    b = sum(y.counted_correct for _, y in flat)
+                    only_a = sum(x.counted_correct and not y.counted_correct for x, y in flat)
+                    only_b = sum(y.counted_correct and not x.counted_correct for x, y in flat)
+                    lo, hi = bootstrap_difference(
+                        {u: [(x.counted_correct, y.counted_correct) for x, y in s] for u, s in pairs.items()}
+                    )
+                    out.append([
+                        vendor, channel.value, f"{name}: {first.value} against {second.value}", n, label,
+                        _pct(a, n), _pct(b, n), only_a, only_b, f"{mcnemar_exact(only_a, only_b):.4f}",
+                        f"{100 * (a - b) / n:+.1f} [{100 * lo:+.1f}, {100 * hi:+.1f}]",
+                    ])
+    lines = ["### Comparisons A and B", "",
+             "`phone` (the clean phone line) is the primary channel and `phone_noisy` (babble at 10 dB) "
+             "secondary. This was chosen after a pilot that used 40 of the 120 test utterances; the design "
+             "had first fixed `phone_noisy`. The claim that changing the delivery helps needs A; B also "
+             "includes rewriting digits as words. Everything else in this report is exploratory.", "",
+             *_table(head, out)]
+    return lines, out
+
+
+def _coverage(rows: list[BenchRow], simulated: bool) -> tuple[list[str], list[list[Any]]]:
+    adaptive = [r for r in rows if r.condition is Condition.adaptive]
+    channel = next((c for c in COMPARISON_CHANNELS if any(r.channel is c for r in adaptive)), Channel.phone)
+    title = f"### Coverage: (kind, language) cells where `adaptive` matches at least 90% on `{channel.value}`"
+    lines = [title, ""]
+    records = []
+    use = [r for r in adaptive if r.channel is channel]
+    if not use:
+        return [*lines, "No `adaptive` rows on a phone channel.", ""], records
+    for vendor, vrows in sorted(_group(use, _vendor).items()):
+        cells = _group(vrows, lambda r: (r.kind, r.language))
+        passed = small = 0
+        table = []
+        for kind in SpanKind:
+            line = [kind.value]
+            for language in LANGUAGES:
+                g = cells.get((kind, language), [])
+                k, n = _hits(g), len(g)
+                ok = n > 0 and k >= COVERAGE_PASS * n
+                passed += ok
+                small += n < COVERAGE_MIN_SPANS
+                mark = (" pass" if ok else "") + (" *" if n < COVERAGE_MIN_SPANS else "")
+                line.append(_pct(k, n) + mark)
+                records.append([vendor, simulated, kind.value, language, k, n, ok, n < COVERAGE_MIN_SPANS])
+            table.append(line)
+        label = "Simulated, not evidence of coverage" if simulated else "Headline"
+        lines += [f"**{vendor}. {label}: {passed} of 32 cells pass**; {small} cells have fewer than "
+                  f"{COVERAGE_MIN_SPANS} spans (marked *).", "", *_table(["Kind", *LANGUAGES], table)]
+    return lines, records
+
+
+def _effort(rows: list[BenchRow], traces: list[dict]) -> list[str]:
+    head = ["Vendor", "Condition", "Utterances", "Added duration (mean)", "Cost, INR (total)",
+            "Cost per utterance", "Latency, s (median)", "Attempts (mean)", "Draws (mean)",
+            "Budget exhausted", "With say_twice"]
+    out = []
+    one = {(_vendor(r), r.condition.value, r.utterance_id): r for r in rows}  # per-utterance figures
+    groups: dict[tuple, list[BenchRow]] = defaultdict(list)
+    for (vendor, condition, _), r in one.items():
+        groups[vendor, condition].append(r)
+    stops = {(_vendor(t), t["condition"], t["utterance_id"]): t["trace"]["stop_reason"]
+             for t in traces if t["trace"]}
+    for key in _sorted_keys(groups):
+        g = groups[key]
+        n = len(g)
+        added = [r.duration_s / r.baseline_duration_s - 1 for r in g
+                 if r.duration_s is not None and r.baseline_duration_s]
+        cost = sum(r.cost_inr for r in g)
+        out.append([
+            *key, n,
+            f"{100 * statistics.fmean(added):+.1f}% ({len(added)}/{n} with audio)" if added else "-",
+            f"{cost:.2f}", f"{cost / n:.3f}",
+            f"{statistics.median(r.latency_ms for r in g) / 1000:.2f}",
+            f"{statistics.fmean(r.attempts for r in g):.2f}",
+            f"{statistics.fmean(r.draws for r in g):.2f}",
+            _pct(sum(stops.get((*key, r.utterance_id)) in _EXHAUSTED for r in g), n),
+            sum(r.say_twice for r in g),
+        ])
+    return ["### Added duration, cost, latency and attempts, per utterance", "",
+            "Cost is at list price and counts synthesis and the loop's speech-to-text, not the judge. Added "
+            "duration is against level 0.", "", *_table(head, out)]
+
+
+def _hand_check(rows: list[BenchRow], clips: dict[str, dict]) -> list[list[Any]]:
+    """Up to 30 scored misses per language, a fixed random sample, so a person can check the matcher."""
+    out = []
+    for language in LANGUAGES:
+        misses = sorted(
+            (r for r in rows
+             if r.language == language and r.handled and r.correct is False and r.transcript is not None),
+            key=lambda r: (row_clip_id(r), r.span_index),
+        )
+        picked = random.Random(language).sample(misses, min(HAND_CHECK_PER_LANGUAGE, len(misses)))
+        for r in sorted(picked, key=lambda r: (row_clip_id(r), r.span_index)):
+            clip = clips.get(row_clip_id(r), {})
+            expected = clip["utterance"]["spans"][r.span_index]["value"] if clip else ""
+            out.append([language, r.utterance_id, _vendor(r), r.condition.value, r.channel.value,
+                        r.kind.value, expected, r.heard or "", r.match_score, r.transcript,
+                        clip.get("path", ""), r.simulated])
+    return out
+
+
+# ---------------------------------------------------------------- the report
+
+
+def write_report(
+    run_dir: Path, out_dir: Path, allow_unscored: bool = False, languages: Sequence[str] | None = None
+) -> Path:
+    """Write report.md and its CSVs into `out_dir`; returns the report's path.
+
+    Rows nobody has scored are refused, or with `allow_unscored` counted as wrong and said so.
+    """
+    run_dir, out_dir = Path(run_dir), Path(out_dir)
+    meta = load_meta(run_dir)
+    rows = [r for r in load_rows(run_dir) if not languages or r.language in languages]
+    if not rows:
+        raise ValueError(f"{run_dir} has no rows to report")
+    unscored = sum(r.error == UNSCORED for r in rows)
+    if unscored and not allow_unscored:
+        raise ValueError(f"{unscored} of {len(rows)} rows are not scored; run `pkit bench score` first")
+    traces = read_jsonl(run_dir / "traces.jsonl")
+    clips = load_clips(run_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    judges = Counter(r.recogniser for r in rows if r.recogniser)
+    loops = ", ".join(
+        f"{x['name']} ({x.get('model') or 'model not given'})" for x in meta["loop_recognisers"]
+    )
+    lines = [
+        "# Adaptive delivery benchmark", "",
+        f"Run {meta['run_id']}, {meta['created']}. {len(rows)} rows (span x condition x channel x vendor). "
+        f"Loop recogniser: {loops}. Scored by: "
+        f"{', '.join(f'{k} ({v} rows)' for k, v in sorted(judges.items())) or 'nobody'}. "
+        f"Audio was made for the `{meta['synth_channel']}` targets.", "",
+    ]
+    if unscored:
+        lines += [f"**{unscored} rows are not scored and are counted as wrong below.**", ""]
+    if len(judges) > 1:
+        lines += ["**More than one scorer: rows from different scorers are added together below.**", ""]
+
+    pools = _group(rows, lambda r: (r.simulated, r.split))
+    split_apart = sorted(
+        {_vendor(r) for (sim, split), pool in pools.items() if sim for r in pool}
+        & {_vendor(r) for (sim, split), pool in pools.items() if not sim for r in pool}
+    )
+    if split_apart:
+        lines += [f"**The rows of {', '.join(split_apart)} are in different parts, real and SIMULATED (a "
+                  "simulated loop or scorer made some of them). Conditions in different parts are not "
+                  "compared, so comparison A or B can be missing from a part.**", ""]
+    comparisons, coverage, hand = [], [], []
+    for simulated, split in sorted(pools):
+        pool = pools[simulated, split]
+        title = "SIMULATED rows" if simulated else "Real rows"
+        lines += [f"## {title}, {split} set", ""]
+        if simulated:
+            lines += ["**Simulation. These numbers test the code and the control logic. They say nothing "
+                      "about intelligibility.**", ""]
+        lines += _matched(pool)
+        part, records = _comparisons(pool)
+        lines += part
+        comparisons += [[simulated, split, *r] for r in records]
+        part, records = _coverage(pool, simulated)
+        lines += part
+        coverage += [[split, *r] for r in records]
+        ids = {(r.utterance_id, _vendor(r), r.condition.value) for r in pool}
+        lines += _effort(pool, [t for t in traces if (t["utterance_id"], _vendor(t), t["condition"]) in ids])
+        hand += _hand_check(pool, clips)
+
+    lines += ["## Hand check: misses", "",
+              f"Up to {HAND_CHECK_PER_LANGUAGE} per language and part, picked at random with a fixed seed. "
+              "Read the transcript against the expected value: was it really wrong?", ""]
+    lines += _table(
+        ["Language", "Utterance", "Condition", "Channel", "Kind", "Expected", "Transcript", "Simulated"],
+        [[h[0], h[1], h[3], h[4], h[5], h[6], h[9], h[11]] for h in hand],
+    )
+
+    _csv(out_dir / "rows.csv", list(BenchRow.model_fields),
+         ([r.model_dump(mode="json")[f] for f in BenchRow.model_fields] for r in rows))
+    by_key = _group(rows, lambda r: (r.simulated, r.split, _vendor(r), r.channel.value, r.condition.value,
+                                     r.language, r.kind.value))
+    _csv(out_dir / "matched.csv",
+         ["simulated", "split", "vendor", "channel", "condition", "language", "kind", "matched", "spans",
+          "wilson_lo", "wilson_hi"],
+         ([*k, _hits(g), len(g), *(f"{x:.4f}" for x in wilson(_hits(g), len(g)))]
+          for k, g in sorted(by_key.items())))
+    _csv(out_dir / "comparisons.csv",
+         ["simulated", "split", "vendor", "channel", "comparison", "spans", "paired_set", "first", "second",
+          "only_first", "only_second", "mcnemar_p", "difference_points"], comparisons)
+    _csv(out_dir / "coverage.csv",
+         ["split", "vendor", "simulated", "kind", "language", "matched", "spans", "passes", "few_spans"],
+         coverage)
+    _csv(out_dir / "hand_check.csv",
+         ["language", "utterance_id", "vendor", "condition", "channel", "kind", "expected", "heard",
+          "match_score", "transcript", "audio", "simulated"], hand)
+    report = out_dir / "report.md"
+    report.write_text("\n".join(lines), "utf-8")
+    return report
+
+
+# ---------------------------------------------------------------- friction
+
+_REASONS = {
+    "missing": "the API has no such control",
+    "ignored": "the API has it and the probe saw no effect",
+    "rejected": "the API has it and the request was refused",
+    "untested": "documented but not shown to work here: our gap, not the vendor's",
+}
+
+
+def write_friction(
+    run_dir: Path, out_path: Path, caps: Any = None, probe_dir: Path | None = None
+) -> Path:
+    """Write the friction document from a run's events and the capability table."""
+    run_dir, out_path = Path(run_dir), Path(out_path)
+    if caps is None:
+        from voice_ai.adapt.capabilities import load_capabilities
+
+        caps = load_capabilities(probe_dir)
+    events: list[FrictionEvent] = []
+    seen_vendors: dict[str, tuple[str, str, str]] = {}
+    for record in read_jsonl(run_dir / "traces.jsonl"):
+        seen_vendors[_vendor(record)] = (record["provider"], record["model"], record["voice"])
+        if record["trace"]:
+            events += Trace.model_validate(record["trace"]).friction
+
+    lines = [
+        "# What the vendor APIs expose for critical information in voice calls", "",
+        f"Generated from run {load_meta(run_dir)['run_id']}: {len(events)} friction events. An event is one "
+        "time the layer wanted a control it could not use. Counts depend on the conditions run; rupees are "
+        "list-price extras caused by the workaround. Nothing here was judged by a person's ear.", "",
+    ]
+    by_vendor = _group(events, _vendor)
+    for vendor in sorted(seen_vendors):
+        provider, model, voice = seen_vendors[vendor]
+        lines += [f"## {vendor}", ""]
+        if provider in ("synthetic", "mock"):
+            lines += ["**Simulated provider: this says nothing about any real vendor.**", ""]
+        needs = _group(by_vendor.get(vendor, []), lambda e: e.need)
+        quiet = []
+        for need in Need:
+            row = _lookup(caps, provider, model, voice, need)
+            if need not in needs:
+                if row is not None:
+                    quiet.append([need.value, row.native or "none", _verdict(row), row.evidence or "-"])
+                continue
+            g = needs[need]
+            lines += [f"### {need.value.replace('_', ' ')}", ""]
+            kinds = ", ".join(sorted({e.span_kind.value for e in g if e.span_kind})) or "whole request"
+            lines += [f"- **What was needed:** `{need.value}`, in {len({e.utterance_id for e in g})} "
+                      f"utterance(s), languages {', '.join(sorted({e.language for e in g}))}, span kinds "
+                      f"{kinds}."]
+            lines += [f"- **What the API offers:** {'; '.join(sorted({e.offered for e in g}))}"]
+            if row is not None:
+                measured = ", ".join(row.languages) or "no language"
+                span = "" if row.lo is None and row.hi is None else f", range {row.lo} to {row.hi}"
+                lines += [f"- **Verdict:** {_verdict(row)} (`{row.native or 'no native control'}`{span}; "
+                          f"measured on {measured}). Evidence: {row.evidence or 'none recorded'}"
+                          + (f" ({row.probed_on})" if row.probed_on else "")]
+            for reason, n in sorted(Counter(e.reason.value for e in g).items()):
+                lines += [f"- **Why unusable:** {_REASONS[reason]} ({n} of {len(g)} events)."]
+            lines += ["", *_table(
+                ["Workaround", "Events", "Extra INR", "Extra latency, s", "CPU s", "Audible risk"],
+                [[w, len(x), f"{sum(e.cost_inr for e in x):.2f}",
+                  f"{sum(e.latency_ms for e in x) / 1000:.1f}",
+                  f"{sum(e.cpu_s for e in x):.1f}",
+                  "; ".join(sorted({e.audible_risk for e in x if e.audible_risk})) or "-"]
+                 for w, x in sorted(_group(g, lambda e: e.workaround).items())],
+            )]
+        if quiet:
+            lines += ["### Other needs: capability rows with no friction event in this run", "",
+                      *_table(["Need", "Native control", "Verdict", "Evidence"], quiet)]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines), "utf-8")
+    return out_path
+
+
+def _lookup(caps: Any, provider: str, model: str, voice: str, need: Need) -> Any:
+    try:
+        return caps.lookup(provider, model, voice, need)
+    except LookupError:
+        return None
+
+
+def _verdict(row: Any) -> str:
+    return "no such control" if row.native is None else row.verdict.value
