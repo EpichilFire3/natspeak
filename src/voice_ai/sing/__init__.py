@@ -1,1 +1,1 @@
-"""Singing (Phase 4): not built yet. It will reuse timing, the warp backends and the quality checks."""
+"""Speech to singing, as a small demo: sargam plus lyrics plus one spoken take gives a track on the beat."""
