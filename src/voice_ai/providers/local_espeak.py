@@ -13,7 +13,7 @@ from voice_ai.contracts import SynthRequest, SynthResult, SynthStatus
 
 from ._common import failed, request_hash, resolve_out_dir, write_wav
 
-_VOICES = {"hi-IN": "hi", "mr-IN": "mr", "en-IN": "en"}
+_VOICES = {"hi-IN": "hi", "mr-IN": "mr", "gu-IN": "gu", "en-IN": "en"}
 _BASE_WPM, _BASE_PITCH, _BASE_AMPLITUDE = 160, 50, 100
 
 

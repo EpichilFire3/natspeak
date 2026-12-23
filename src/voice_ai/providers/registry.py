@@ -14,6 +14,7 @@ _PROVIDERS = {
     "sarvam": ("sarvam", "SarvamProvider"),
     "elevenlabs": ("elevenlabs", "ElevenLabsProvider"),
     "google_chirp": ("google_chirp", "GoogleChirpProvider"),
+    "gemini": ("gemini_tts", "GeminiTtsProvider"),
 }
 _ALIASES = {"local": "local_espeak", "espeak": "local_espeak", "google": "google_chirp"}
 

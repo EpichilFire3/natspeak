@@ -57,7 +57,9 @@ def redact(text: str, secrets: Iterable[str] = (), min_length: int = 1) -> str:
     """
     settings = get_settings()
     known = [*secrets]
-    known += [s.get_secret_value() for s in (settings.sarvam_api_key, settings.elevenlabs_api_key) if s]
+    keys = (settings.sarvam_api_key, settings.elevenlabs_api_key, settings.groq_api_key,
+            settings.gemini_api_key)
+    known += [s.get_secret_value() for s in keys if s]
     plain = {f for k in known for f in (k, k.strip())}
     forms = {f for f in plain | {json.dumps(p)[1:-1] for p in plain} if len(f) >= min_length}
     for form in sorted(forms, key=len, reverse=True):

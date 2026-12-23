@@ -1,4 +1,5 @@
-# Pay-as-you-go list prices. Amounts are per `per_chars` characters (or per hour for speech-to-text).
+# Pay-as-you-go list prices. Amounts are per `per_chars` characters. Speech-to-text has its own units, see below.
+# Free tiers are ignored, so an account on one spends less than the ledger says.
 # `verified: true` means the figure was read on the official page on `fetched`.
 usd_inr:
   rate: 95.0
@@ -7,8 +8,8 @@ usd_inr:
 
 providers:
   sarvam:
-    source_url: https://www.sarvam.ai/api-pricing
-    fetched: 2026-12-18
+    source_url: https://docs.sarvam.ai/api/getting-started/pricing.md
+    fetched: 2026-12-24
     currency: INR
     models:
       "bulbul:v3": {price: 30.0, per_chars: 10000, verified: true}
@@ -16,10 +17,12 @@ providers:
     default: {price: 30.0, per_chars: 10000, verified: false, note: Highest listed TTS rate.}
   elevenlabs:
     source_url: https://elevenlabs.io/pricing/api
-    fetched: 2026-12-18
+    fetched: 2026-12-24
     currency: USD
     models:
       eleven_v3: {price: 0.08, per_chars: 1000, verified: true}
+      eleven_v4: {price: 0.08, per_chars: 1000, verified: true}
+      eleven_v4_turbo: {price: 0.04, per_chars: 1000, verified: true}
     default: {price: 0.08, per_chars: 1000, verified: false, note: Highest listed TTS rate.}
   google_chirp:
     source_url: https://cloud.google.com/text-to-speech/pricing
@@ -30,12 +33,50 @@ providers:
       chirp3-hd: {price: 30.0, per_chars: 1000000, verified: true}
     default: {price: 30.0, per_chars: 1000000, verified: true}
 
+  gemini:
+    source_url: https://ai.google.dev/gemini-api/docs/pricing
+    fetched: 2026-12-24
+    currency: USD
+    note: >-
+      Google bills tokens, not characters: 25 per second of audio. These figures assume 10 characters a second
+      and the prices of 2027-01-01 (USD 18 and 12 per million audio tokens, 1 for text), which are double those
+      of December 2026. The adapter counts a digit as six characters, because "7" is spoken as a word.
+    models:
+      gemini-3.8-flash-tts: {price: 0.046, per_chars: 1000, verified: false}
+      gemini-3.8-flash-lite-tts: {price: 0.031, per_chars: 1000, verified: false}
+    default: {price: 0.046, per_chars: 1000, verified: false, note: Highest listed TTS rate.}
+
+# Priced by time (`price` per `per_hours`, with at least `min_billed_s` a request) or by token (USD per million).
 speech_to_text:
   sarvam_stt:
-    source_url: https://www.sarvam.ai/api-pricing
-    fetched: 2026-12-18
+    source_url: https://docs.sarvam.ai/api/getting-started/pricing.md
+    fetched: 2026-12-24
     currency: INR
     price: 29.4
     per_hours: 1
-    verified: false
-    note: General speech-to-text rate; the page does not name Saaras v4.
+    verified: true
+    note: INR 0.49 a minute, billed per second, before GST.
+  groq_stt:
+    source_url: https://console.groq.com/docs/speech-to-text
+    fetched: 2026-12-24
+    currency: USD
+    min_billed_s: 10
+    per_hours: 1
+    models:
+      whisper-large-v3: {price: 0.111, verified: true}
+      whisper-large-v3-turbo: {price: 0.04, verified: true}
+    default: {price: 0.111, verified: false, note: Highest listed rate.}
+  gemini_stt:
+    source_url: https://ai.google.dev/gemini-api/docs/pricing
+    fetched: 2026-12-24
+    currency: USD
+    note: >-
+      `output_tokens_per_s` is for the estimate before a call, set high: we measured 2 to 5 on one Hindi clip, and
+      Google assumes 3 for English. After a call, the cost comes from the token counts in the answer.
+    models:
+      gemini-transcribe-1: {input_per_mtok: 1.25, output_per_mtok: 7.5, audio_tokens_per_s: 25,
+                            output_tokens_per_s: 10, verified: true}
+      gemini-3.5-flash-lite: {input_per_mtok: 0.3, output_per_mtok: 2.5, audio_tokens_per_s: 32,
+                              output_tokens_per_s: 10, verified: true}
+    default: {input_per_mtok: 1.25, output_per_mtok: 7.5, audio_tokens_per_s: 32, output_tokens_per_s: 10,
+              verified: false, note: The dearer of the two models.}

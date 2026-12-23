@@ -109,7 +109,7 @@ class ElevenLabsProvider(HttpProvider):
     """`params` named in the voice settings (such as `speed`) go there; all others go into the body."""
 
     name = "elevenlabs"
-    models = ["eleven_v3"]
+    models = ["eleven_v3", "eleven_v4", "eleven_v4_turbo"]
     adapter_version = "1"
 
     def _call(self, req: SynthRequest) -> str:

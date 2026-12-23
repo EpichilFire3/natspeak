@@ -19,6 +19,7 @@ import numpy as np
 from scipy.signal import butter, lfilter, sosfilt
 
 from voice_ai.contracts import SyllableSpan, SynthRequest, SynthResult, SynthStatus, Timing, WordSpan
+from voice_ai.text.akshara import to_devanagari
 
 from ._common import failed, request_hash, resolve_out_dir, sha256_file, words_in, write_wav
 
@@ -95,7 +96,9 @@ def _syllables(word: str, language: str) -> list[str]:
 
 
 def _parse(syl: str) -> tuple[str, str, bool, str]:
-    """Split a syllable into (onset, vowel class, is long, coda)."""
+    """Split a syllable into (onset, vowel class, is long, coda). The letter tables above cover
+    Devanagari and Latin; Gujarati is read through its Devanagari twins."""
+    syl = to_devanagari(syl)
     for i, ch in enumerate(syl):
         if ch in _VOWELS:
             j = i + 1
