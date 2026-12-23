@@ -1,4 +1,4 @@
-"""Data contracts, v1. Log every change in CONTRACT_CHANGES.md.
+"""Data contracts, v1.1. Log every change in CONTRACT_CHANGES.md.
 
 Conventions
 - Times are seconds from the start of the audio. Character offsets are Python str indices
@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 Language = Literal["hi-IN", "mr-IN", "en-IN"]
 
@@ -127,6 +127,58 @@ class MarkupDoc(_Model):
     tags: list[Tag] = Field(default_factory=list)
 
 
+class Note(_Model):
+    """One note or rest of a melody, on the beat grid.
+
+    A note with `syllable` set starts that syllable, or carries it on when the note before has the same
+    index (one syllable sung over several notes). A rest has neither `midi` nor `syllable`.
+    """
+
+    start_beat: float = Field(ge=0)
+    beats: float = Field(gt=0)
+    midi: float | None = None  # MIDI note number, 69 = A4 = 440 Hz; fractions are allowed
+    syllable: int | None = Field(default=None, ge=0)  # index into the lyric's spoken syllables
+    velocity: float = Field(default=1.0, ge=0, le=1.5)  # linear gain on the note
+
+    @model_validator(mode="after")
+    def _rest_has_no_syllable(self):
+        if self.midi is None and self.syllable is not None:
+            raise ValueError("a rest cannot carry a syllable")
+        return self
+
+    @property
+    def end_beat(self) -> float:
+        return self.start_beat + self.beats
+
+
+class Melody(_Model):
+    """Notes in order, without overlaps. Beat 0 is the first downbeat."""
+
+    tempo_bpm: float = Field(gt=20, lt=400)
+    beats_per_bar: int = Field(default=4, ge=1)
+    tonic_midi: int | None = None  # the note sung as Sa, when the melody came from sargam
+    swing: float = Field(default=0.5, ge=0.5, le=0.75)  # where the off-beat half of a beat falls
+    notes: list[Note] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _in_order(self):
+        for i, (a, b) in enumerate(zip(self.notes, self.notes[1:], strict=False)):
+            if b.start_beat < a.end_beat - 1e-9:
+                raise ValueError(f"notes {i} and {i + 1} overlap")
+        return self
+
+    @property
+    def total_beats(self) -> float:
+        return self.notes[-1].end_beat if self.notes else 0.0
+
+    def seconds(self, beat: float) -> float:
+        """Time of a beat position. With swing, the second half of each beat starts late."""
+        whole, frac = divmod(beat, 1.0)
+        s = self.swing
+        bent = frac * 2 * s if frac < 0.5 else s + (frac - 0.5) * 2 * (1 - s)
+        return (whole + bent) * 60.0 / self.tempo_bpm
+
+
 class TestItem(_Model):
     __test__ = False  # not a pytest class
 
@@ -196,5 +248,5 @@ class QualityReport(_Model):
 
 
 EXPORTED = [
-    SynthRequest, SynthResult, Timing, MarkupDoc, TestItem, ProbeRow, Capability, QualityReport,
+    SynthRequest, SynthResult, Timing, MarkupDoc, TestItem, ProbeRow, Capability, QualityReport, Melody,
 ]

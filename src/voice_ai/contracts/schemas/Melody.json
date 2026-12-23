@@ -1,0 +1,105 @@
+{
+  "$defs": {
+    "Note": {
+      "additionalProperties": false,
+      "description": "One note or rest of a melody, on the beat grid.\n\nA note with `syllable` set starts that syllable, or carries it on when the note before has the same\nindex (one syllable sung over several notes). A rest has neither `midi` nor `syllable`.",
+      "properties": {
+        "beats": {
+          "exclusiveMinimum": 0,
+          "title": "Beats",
+          "type": "number"
+        },
+        "midi": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Midi"
+        },
+        "start_beat": {
+          "minimum": 0,
+          "title": "Start Beat",
+          "type": "number"
+        },
+        "syllable": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Syllable"
+        },
+        "velocity": {
+          "default": 1.0,
+          "maximum": 1.5,
+          "minimum": 0,
+          "title": "Velocity",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start_beat",
+        "beats"
+      ],
+      "title": "Note",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Notes in order, without overlaps. Beat 0 is the first downbeat.",
+  "properties": {
+    "beats_per_bar": {
+      "default": 4,
+      "minimum": 1,
+      "title": "Beats Per Bar",
+      "type": "integer"
+    },
+    "notes": {
+      "items": {
+        "$ref": "#/$defs/Note"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "swing": {
+      "default": 0.5,
+      "maximum": 0.75,
+      "minimum": 0.5,
+      "title": "Swing",
+      "type": "number"
+    },
+    "tempo_bpm": {
+      "exclusiveMaximum": 400,
+      "exclusiveMinimum": 20,
+      "title": "Tempo Bpm",
+      "type": "number"
+    },
+    "tonic_midi": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tonic Midi"
+    }
+  },
+  "required": [
+    "tempo_bpm"
+  ],
+  "title": "Melody",
+  "type": "object"
+}
