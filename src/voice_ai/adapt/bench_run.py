@@ -3,10 +3,13 @@
 A run folder holds
 - run.json      what was asked for, including the loop recogniser, so a later judge can be refused
 - traces.jsonl  one line per vendor x condition x utterance: the attempts and the finished audio
-- clips.jsonl   one line per channel-simulated clip: its WAV and what it should carry
+- clips.jsonl   one line per channel-simulated clip: the finished audio it is made from and what it carries
 - rows.jsonl    one BenchRow per span x condition x channel x vendor
-- audio/        finished (loudness-normalised) and channel-simulated WAVs
-- work/         what the realiser and the loop write
+- audio/finished/  one loudness-normalised 16-bit FLAC per utterance and condition: the chosen attempt
+- work/         what the realiser and the loop write; each utterance's folder is removed once it is recorded
+
+Nothing else holds audio, because disk is short. A channel clip is simulated from its finished file when it is
+wanted (`clip_audio`, always the same samples), and a vendor's own answers stay in the cache.
 
 Scoring is separable from running: `export_for_judge` hands the simulated clips to an outside judge and
 `score_from_transcripts` reads its answers back. Until then a row carries `error=UNSCORED`, because a
@@ -19,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable
@@ -252,7 +256,7 @@ def _score_clips(
             continue
         if clip["id"] not in cache:
             full = heard(clip, False)
-            first = heard(clip, True) if clip.get("first_path") else full
+            first = heard(clip, True) if clip.get("first_s") is not None else full
             cache[clip["id"]] = (first, full)
         first, full = cache[clip["id"]]
         if first is None or full is None:
@@ -330,6 +334,7 @@ class _Job:
     store: Any
     guard: Any
     keep_failures: bool
+    on_miss: str
 
     def open_loop(
         self, utterance: Utterance, vendor: VendorRef, condition: Condition, baseline_s: float | None,
@@ -378,6 +383,7 @@ class _Job:
         return self.engine.adapt(
             utterance, self.context, **who, caps=self.caps, recogniser=self.loop_recogniser,
             budget=self.budget, out_dir=out_dir, store=self.store, guard=self.guard, only_plan=only,
+            on_readback_miss=self.on_miss,
         ).trace
 
     def unit(
@@ -393,6 +399,15 @@ class _Job:
             "simulated": _from_simulation(vendor.provider, condition, [_identity(self.loop_recogniser)]),
         }
         out_dir = self.run_dir / "work" / name
+        try:
+            return self._record(record, utterance, vendor, condition, baseline_s, out_dir, name)
+        finally:  # every attempt's audio: only the chosen one is kept, under audio/finished
+            shutil.rmtree(out_dir, ignore_errors=True)
+
+    def _record(
+        self, record: dict[str, Any], utterance: Utterance, vendor: VendorRef, condition: Condition,
+        baseline_s: float | None, out_dir: Path, name: str,
+    ) -> dict[str, Any]:
         try:
             if condition in (Condition.adaptive, Condition.redraw):
                 trace = self.closed_loop(utterance, vendor, condition, baseline_s, out_dir)
@@ -415,8 +430,8 @@ class _Job:
             record["error"] = said
             return record
         audio, sr = read_wav(chosen.audio_path)
-        finished = Path("audio") / "finished" / f"{name}.wav"
-        write_wav(self.run_dir / finished, normalise_loudness(audio, sr), sr)
+        finished = Path("audio") / "finished" / f"{name}.flac"
+        _write_flac(self.run_dir / finished, normalise_loudness(audio, sr), sr)
         record |= {
             "finished": str(finished),
             "duration_s": len(audio) / sr,
@@ -448,21 +463,20 @@ def _totals(record: dict[str, Any]) -> dict[str, Any]:
     return {"cost_inr": cost, "latency_ms": latency, "attempts": count, "draws": draws}
 
 
-def _make_clip(
-    run_dir: Path, record: dict[str, Any], utterance: Utterance, channel: Channel
-) -> dict[str, Any]:
+def _write_flac(path: Path, audio: np.ndarray, sr: int) -> None:
+    """16-bit FLAC, through a temporary file so that no reader sees half of one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    sf.write(tmp, np.clip(audio, -1.0, 32767 / 32768), sr, format="FLAC", subtype="PCM_16")
+    os.replace(tmp, path)
+
+
+def _make_clip(record: dict[str, Any], utterance: Utterance, channel: Channel) -> dict[str, Any]:
     cid = clip_id(utterance.id, record["provider"], record["model"], record["voice"], record["condition"],
                   channel.value)
-    audio, sr = read_wav(run_dir / record["finished"])
-    heard, rate = simulate(audio, sr, scoring_spec(channel, utterance.id))
-    path = Path("audio") / channel.value / f"{_digest(cid)}.wav"
-    write_wav(run_dir / path, heard, rate)
-    first = None
-    if record["say_twice"]:  # the simulator removes its own delay, so the same time cuts its output
-        first = path.with_name(f"{path.stem}_first.wav")
-        write_wav(run_dir / first, heard[: round(record["repeat_start_s"] * rate)], rate)
     return {
-        "id": cid, "path": str(path), "first_path": str(first) if first else None,
+        "id": cid, "source": record["finished"],
+        "first_s": record["repeat_start_s"] if record["say_twice"] else None,
         "utterance_id": utterance.id, "language": utterance.language, "channel": channel.value,
         "condition": record["condition"], "provider": record["provider"],
         "simulated": record.get("simulated"),
@@ -470,7 +484,26 @@ def _make_clip(
     }
 
 
+def clip_audio(run_dir: Path, clip: dict[str, Any], first: bool = False) -> tuple[np.ndarray, int]:
+    """A clip as the judge hears it: the finished audio through its channel. `first`: the first reading alone,
+    where there is a second."""
+    audio, sr = read_wav(Path(run_dir) / clip["source"])
+    heard, rate = simulate(audio, sr, scoring_spec(Channel(clip["channel"]), clip["utterance_id"]))
+    if first and clip["first_s"] is not None:  # the simulator removes its own delay: the same time cuts
+        heard = heard[: round(clip["first_s"] * rate)]
+    return heard, rate
+
+
 # ---------------------------------------------------------------- the run
+
+
+def _possible(conditions: list[Condition], vendor: VendorRef, redraw_level: Level) -> list[Condition]:
+    """The conditions a vendor can be run in: warp needs word times it may not return."""
+    from voice_ai.adapt.policy import can_warp
+
+    if can_warp(vendor.provider):
+        return conditions
+    return [c for c in conditions if _level_of(c, redraw_level) is not Level.warp]
 
 
 def run_bench(
@@ -517,15 +550,19 @@ def run_bench(
         Channel.phone_noisy if Channel.phone_noisy in channels else channels[0]
     )
     budget = budget or Budget()
+    from voice_ai.adapt.policy import readback_setting
+
+    on_miss = readback_setting()  # config/adapt_targets.yaml; one run uses one
 
     meta_path = out_dir / "run.json"
     meta = load_meta(out_dir) if meta_path.exists() else {
         "run_id": uuid.uuid4().hex[:10], "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
-        "budget": budget.model_dump(), "loop_recognisers": [],
+        "budget": budget.model_dump(), "loop_recognisers": [], "on_readback_miss": on_miss,
     }
     fixed = {"split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
-             "budget": budget.model_dump()}
+             "budget": budget.model_dump(), "on_readback_miss": on_miss}
+    meta.setdefault("on_readback_miss", "slow")  # a folder from before the setting existed slowed on a miss
     for key, value in fixed.items():
         if meta[key] != value:
             raise ValueError(f"{out_dir} was run with {key}={meta[key]!r}, not {value!r}; use another folder")
@@ -551,6 +588,7 @@ def run_bench(
     job = _Job(
         engine, out_dir, ListenerContext(channel=synth_channel), budget, redraw_level, loop_recogniser,
         engine.load_capabilities() if caps is None else caps, store, guard, keep_failures,
+        on_miss,
     )
 
     mixed = [v.provider for v in vendors if v.provider not in OFFLINE_PROVIDERS]
@@ -562,12 +600,16 @@ def run_bench(
 
     for vendor in vendors:
         who = (vendor.provider, vendor.model, vendor.voice)
+        run_here = _possible(conditions, vendor, redraw_level)
+        if progress and run_here != conditions:
+            left = ", ".join(c.value for c in conditions if c not in run_here)
+            progress(f"{vendor.provider}: {left} left out: no word times to warp with, forced_aligner off")
         for utterance in items:
             missing = {
                 c: [ch for ch in channels
                     if any((clip_id(utterance.id, *who, c, ch), i) not in have
                            for i in range(len(utterance.spans)))]
-                for c in conditions
+                for c in run_here
             }
             if not any(missing.values()):
                 continue
@@ -593,7 +635,7 @@ def run_bench(
                     cid = clip_id(utterance.id, *who, condition, channel)
                     clip = clips.get(cid)
                     if record["finished"] and clip is None:
-                        clip = clips[cid] = _make_clip(out_dir, record, utterance, channel)
+                        clip = clips[cid] = _make_clip(record, utterance, channel)
                         _append(out_dir / "clips.jsonl", [clip])
                     simulated = record.get("simulated")
                     if simulated is None:
@@ -647,8 +689,10 @@ def _score_live(
         key = tuple(clip["id"].split("|")[:5])
         trace = records[key]["trace"]
         plan = Plan.model_validate(trace["attempts"][trace["chosen"]]["plan"])
-        path = run_dir / (clip["first_path"] if first and clip["first_path"] else clip["path"])
+        cut = first and clip["first_s"] is not None
+        path = Path(scratch) / f"{_digest(clip['id'])}{'_first' if cut else ''}.wav"
         try:
+            write_wav(path, *clip_audio(run_dir, clip, cut))
             answer = _transcribe(scorer, path, clip, plan, first)
         except (ValueError, RuntimeError, OSError, LookupError) as e:  # rate limits, caps, a cache miss
             if progress:
@@ -658,7 +702,8 @@ def _score_live(
         return answer
 
     loops = load_meta(run_dir)["loop_recognisers"]
-    return _score_clips(rows, clips, scorer.name, bool(scorer.simulated), loops, heard)
+    with tempfile.TemporaryDirectory(dir=run_dir, prefix=".scoring-") as scratch:  # gone once scored
+        return _score_clips(rows, clips, scorer.name, bool(scorer.simulated), loops, heard)
 
 
 def score_live(
@@ -690,7 +735,8 @@ def score_live(
 
 
 def export_for_judge(run_dir: Path, out_dir: Path) -> Path:
-    """Write every simulated clip as a 16-bit mono WAV and a manifest.jsonl of id, path and language.
+    """Make every simulated clip, as a 16-bit mono WAV, and a manifest.jsonl of id, path and language. This is
+    the one place the channel copies are written to disk: delete the folder once the judge has answered.
 
     Audio of a `say_twice` attempt has a second entry, id ending in "|first": the first reading alone.
     Only those three fields are written, so no reference value leaves with the audio.
@@ -698,12 +744,12 @@ def export_for_judge(run_dir: Path, out_dir: Path) -> Path:
     run_dir, out_dir = Path(run_dir), Path(out_dir)
     entries = []
     for clip in load_clips(run_dir).values():
-        pairs = [(clip["id"], clip["path"])]
-        if clip["first_path"]:
-            pairs.append((f"{clip['id']}|first", clip["first_path"]))
-        for cid, source in pairs:
+        pairs = [(clip["id"], False)]
+        if clip["first_s"] is not None:
+            pairs.append((f"{clip['id']}|first", True))
+        for cid, first in pairs:
             name = f"audio/{_digest(cid)}.wav"
-            audio, sr = read_wav(run_dir / source)
+            audio, sr = clip_audio(run_dir, clip, first)
             peak = float(np.abs(audio).max(initial=0.0))
             if peak > 0.999:  # noise on top of speech can pass full scale: scale, never clip
                 audio = audio * (0.999 / peak)
@@ -739,7 +785,7 @@ def score_from_transcripts(
     refuse_same(scorer_name, {t.get("model") for t in answers.values()}, loops)
 
     def heard(clip: dict[str, Any], first: bool) -> Scored | None:
-        cid = f"{clip['id']}|first" if first and clip["first_path"] else clip["id"]
+        cid = f"{clip['id']}|first" if first and clip["first_s"] is not None else clip["id"]
         t = answers.get(cid)
         return None if t is None else Scored(t["text"], t.get("model"))
 
@@ -764,17 +810,25 @@ def ceiling(
     for each of the two, at 10 characters a second (an assumption, set to err upwards).
     """
     engine = _engine()
+    conditions = _possible(conditions, vendor, redraw_level)
     caps = engine.load_capabilities() if caps is None else caps
     context = ListenerContext(channel=synth_channel)
     who = {"provider": vendor.provider, "model": vendor.model, "voice": vendor.voice}
     chars, seconds, clips = 0, 0.0, 0
     for u in items:
-        def plan(level: Level, say_twice: int | None = None, u: Utterance = u) -> str:
-            return engine.make_plan(u, context, level, caps, **who, say_twice=say_twice).text
+        def plan(level: Level, say_twice: int | None = None, form: int = 0, u: Utterance = u) -> str:
+            forms = dict.fromkeys(range(len(u.spans)), form)
+            return engine.make_plan(u, context, level, caps, **who, say_twice=say_twice, forms=forms).text
 
         texts = {level: plan(level) for level in Level}
+        # A retry may say any span another way (a span with fewer forms keeps its last one) or say one twice.
         longest = max(
-            [*texts.values(), *(plan(Level.text, i) for i in range(len(u.spans)))], key=len
+            [
+                *texts.values(),
+                *(plan(level, form=f) for level in (Level.text, Level.native) for f in range(1, 3)),
+                *(plan(Level.text, i, f) for i in range(len(u.spans)) for f in range(3)),
+            ],
+            key=len,
         )
         billed = {Level.default}  # level 0 is always made: it is the length reference
         for c in conditions:

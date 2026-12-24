@@ -69,9 +69,11 @@ def _attempt(history, plan, utterance, correct=False, duration=None, rate=None):
     )
 
 
-def _climb(utterance, context, caps, provider, model, **kw):
+def _climb(utterance, context, caps, provider, model, on_miss="slow", **kw):
     history = []
-    while (plan := next_plan(utterance, context, history, caps, provider, model)) is not None:
+    while (
+        plan := next_plan(utterance, context, history, caps, provider, model, on_readback_miss=on_miss)
+    ) is not None:
         history.append(_attempt(history, plan, utterance, **kw))
         assert len(history) <= 5
     return [a.plan for a in history]
@@ -227,17 +229,18 @@ def test_next_plan_never_repeats_and_ends_within_five(language, caps):
 
 def test_next_plan_stops_after_a_pass_and_tightens_after_a_miss(caps):
     context = ListenerContext()
-    first = next_plan(CODE, context, [], caps, "synthetic", "synthetic-v1")
+    SLOW = (caps, "synthetic", "synthetic-v1", "default", "slow")
+    first = next_plan(CODE, context, [], *SLOW)
     passed = [_attempt([], first, CODE, correct=True, duration=4.0)]
-    assert next_plan(CODE, context, passed, caps, "synthetic", "synthetic-v1") is None
+    assert next_plan(CODE, context, passed, *SLOW) is None
     asked = ListenerContext(repeat_requests=1)
-    assert next_plan(CODE, asked, passed, caps, "synthetic", "synthetic-v1").level is Level.text
+    assert next_plan(CODE, asked, passed, *SLOW).level is Level.text
 
     long = _utterance("hi-IN", "नमस्ते, आपके खाते की पूरी जानकारी इस संदेश में दी जा रही है। आपका कोड ", "4279",
                       " है, इसे किसी को न बताएँ और संभालकर रखें।", "code", "4279")  # fmt: skip
     history = []
     for _ in range(3):
-        plan = next_plan(long, context, history, caps, "synthetic", "synthetic-v1")
+        plan = next_plan(long, context, history, *SLOW)
         history.append(_attempt(history, plan, long, duration=10.0, rate=2.6))
     assert [a.plan.level for a in history] == [0, 1, 2]
     stitched = next(x for x in history[-1].plan.levers if x.lever is Lever.stitch_span)
@@ -287,7 +290,7 @@ def test_words_are_not_glued_to_what_is_written_against_a_value(caps):
                 ("phone", "9876543210", "9876543210"))  # fmt: skip
     assert "rupees nine eight seven" in _shaped_text(u, caps)
     u = _marked("en-IN", "Rs500 due", ("amount", "500", "500"))
-    assert _shaped_text(u, caps).startswith("Rs five hundred rupees")
+    assert _shaped_text(u, caps).startswith("five hundred rupees")
     u = _marked("mr-IN", "तो 5ला येईल.", ("quantity", "5", "5"))
     assert "पाचला" in _shaped_text(u, caps)
 

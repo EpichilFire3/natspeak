@@ -17,13 +17,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from voice_ai.adapt.checks import evaluate
+from voice_ai.adapt.friction import append as append_friction
 from voice_ai.adapt.models import (
     AdaptResult,
     Attempt,
     Budget,
     CheckTier,
     FrictionEvent,
+    FrictionReason,
+    Level,
     ListenerContext,
+    Need,
+    OnMiss,
     Plan,
     Recogniser,
     StopReason,
@@ -56,6 +61,35 @@ def _next_plan(*args: Any, **kwargs: Any) -> Plan | None:
     return next_plan(*args, **kwargs)
 
 
+def _readback_setting(on_miss: OnMiss | None) -> OnMiss:
+    from voice_ai.adapt.policy import readback_setting
+
+    return readback_setting(on_miss)
+
+
+def _out_of_alternatives(attempts: list[Attempt], on_miss: OnMiss) -> bool:
+    from voice_ai.adapt.policy import out_of_alternatives
+
+    return out_of_alternatives(attempts, on_miss)
+
+
+def _no_warp_events(
+    attempts: list[Attempt], utterance: Utterance, vendor: dict[str, str]
+) -> list[FrictionEvent]:
+    """One event where the ladder reached the stitch rung and could not go on to warp."""
+    from voice_ai.adapt.policy import can_warp
+
+    at = next((a.index for a in attempts if a.plan.level >= Level.native), None)
+    if at is None or can_warp(vendor["provider"]):
+        return []
+    return [FrictionEvent(
+        **vendor, need=Need.word_timings, reason=FrictionReason.missing,
+        offered="no word times in the answer",
+        workaround="none: warp needs word times the vendor does not return, so the ladder stops at stitching",
+        utterance_id=utterance.id, attempt_index=at, language=utterance.language,
+    )]  # fmt: skip
+
+
 def _realise(*args: Any, **kwargs: Any) -> tuple[Attempt, Timing | None, list[FrictionEvent]]:
     from voice_ai.adapt.realise import realise
 
@@ -76,13 +110,16 @@ def adapt(
     store: CacheStore | None = None,
     guard: CostGuard | None = None,
     only_plan: Plan | None = None,
+    on_readback_miss: OnMiss | None = None,
 ) -> AdaptResult:
     """Say one utterance, doing as little as the checks allow.
 
     With `only_plan` (the redraw control) that plan alone is drawn again and again (`draw` 0, 1, 2, ...)
     under the same checks, stopping rules, budget and selector. The plain reading is still made once, outside
-    the attempts, as the length reference.
+    the attempts, as the length reference. `on_readback_miss` overrides the config's setting (see
+    `adapt.policy`); the one used is written in the trace.
     """
+    on_miss = _readback_setting(on_readback_miss)
     budget = budget or Budget()
     out = Path(out_dir) / _safe(utterance.id)
     vendor = {"provider": provider, "model": model, "voice": voice}
@@ -118,10 +155,14 @@ def adapt(
 
     stop = StopReason.no_more_levers
     while True:
-        plan = _plan_for(utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline)
+        plan = _plan_for(
+            utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss
+        )
         if plan is None:
             if len(attempts) >= budget.max_attempts:  # both limits are spent; say the budget's
                 stop = StopReason.max_attempts
+            elif only_plan is None and _out_of_alternatives(attempts, on_miss):
+                stop = StopReason.no_more_alternatives
             break
         if attempts:
             if only_plan is None and _too_long(plan, context, baseline):
@@ -157,19 +198,25 @@ def adapt(
             stop = StopReason.max_cost if broken == "recogniser_budget" else StopReason.no_more_levers
             break
 
+    if only_plan is None and (events := _no_warp_events(attempts, utterance, vendor)):
+        friction = [f for f in friction if f.need is not Need.word_timings] + events
+        append_friction(events, out)
+
     if stop is StopReason.passed:
         chosen = len(attempts) - 1
     else:
         _score_the_rest(attempts, context, budget, recogniser, check)
         chosen = _best(attempts, context)
-    return _result(utterance, context, vendor, attempts, chosen, stop, friction, out)
+    return _result(utterance, context, vendor, attempts, chosen, stop, friction, out, on_miss)
 
 
 def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", name).lstrip(".") or "utterance"
 
 
-def _plan_for(utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline) -> Plan | None:
+def _plan_for(
+    utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss
+) -> Plan | None:
     if only_plan is not None:
         return only_plan
     if not attempts:
@@ -178,7 +225,7 @@ def _plan_for(utterance, context, attempts, caps, vendor, only_plan, start_rung,
         plan = _make_plan(utterance, context, start_rung, caps, baseline_s=baseline, **vendor)
         if not _too_long(plan, context, baseline):
             return plan
-    plan = _next_plan(utterance, context, list(attempts), caps, **vendor)
+    plan = _next_plan(utterance, context, list(attempts), caps, on_readback_miss=on_miss, **vendor)
     # The same plan again would only return the same cached audio.
     return None if plan is not None and any(plan == a.plan for a in attempts) else plan
 
@@ -295,10 +342,11 @@ def _score_the_rest(
             return
 
 
-def _result(utterance, context, vendor, attempts, chosen, stop, friction, out: Path) -> AdaptResult:
+def _result(utterance, context, vendor, attempts, chosen, stop, friction, out: Path, on_miss) -> AdaptResult:
     trace = Trace(
         utterance_id=utterance.id, context=context, attempts=attempts, chosen=chosen,
-        stop_reason=StopReason.failed if chosen is None else stop, friction=friction, **vendor,
+        stop_reason=StopReason.failed if chosen is None else stop, friction=friction,
+        on_readback_miss=on_miss, **vendor,
     )
     if chosen is None:
         return AdaptResult(audio_path=None, scorecard=None, trace=trace)

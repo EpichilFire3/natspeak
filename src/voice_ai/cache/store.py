@@ -11,6 +11,7 @@ else (network, 5xx, a bad key, no credit, a rate limit) is returned but not stor
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -152,6 +153,21 @@ class CacheStore:
         return found
 
 
+def _in_store(provider: Provider, store: CacheStore) -> Provider:
+    """A provider that keeps unreadable answers (Gemini speech) made to keep them in this store, by its mode.
+
+    Left alone it follows the global settings, so a redraw store would be given the first draw's unreadable
+    answer back as if it were its own.
+    """
+    if not hasattr(provider, "_reads_kept"):
+        return provider
+    version = adapter_version(provider)
+    bound = copy.copy(provider)
+    bound._kept = lambda req: store.root / provider.name / f"{request_hash(req, version)}.unreadable.json"
+    bound._reads_kept = lambda kept: store.mode != "live" and kept.exists()
+    return bound
+
+
 def cached_synth(
     provider: Provider, req: SynthRequest, store: CacheStore, guard: CostGuard | None = None
 ) -> SynthResult:
@@ -172,6 +188,7 @@ def cached_synth(
     from ..cost.guard import CostGuard, billed_chars
     from ..providers._http import MissingKey
 
+    provider = _in_store(provider, store)
     if guard is None:
         guard = CostGuard.from_settings(store.root / "ledger.jsonl")
     n_chars = billed_chars(provider, req)

@@ -201,7 +201,7 @@ def test_only_plan_is_redrawn_unchanged(tmp_path, realiser):
 def test_each_limit_stops_with_its_reason(tmp_path, realiser, budget, fields, reason):
     realiser(**fields)
     context = ListenerContext(channel="wideband", max_length_ratio=9.0)
-    result = run(tmp_path, context, Deaf(), budget=budget)
+    result = run(tmp_path, context, Deaf(), budget=budget, on_readback_miss="slow")
     assert result.trace.stop_reason is reason
     expected = {StopReason.no_more_levers: 4}.get(reason, 2)
     assert len(result.trace.attempts) == expected
@@ -308,7 +308,7 @@ def test_with_the_real_policy_and_realiser(tmp_path):
     from voice_ai.adapt.capabilities import load_capabilities
 
     result = loop.adapt(UTTERANCE, NOISY, caps=load_capabilities(), recogniser=MockRecogniser(seed=2),
-                        out_dir=tmp_path, **VENDOR)
+                        out_dir=tmp_path, on_readback_miss="slow", **VENDOR)
     trace = result.trace
     assert trace.stop_reason is not StopReason.failed and result.audio_path.exists()
     levels = [int(a.plan.level) for a in trace.attempts]

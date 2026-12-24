@@ -61,7 +61,7 @@ _NUMBER_VARIANTS = {
     3: "थ्री થ્રી",
     4: "फोर फ़ोर ફોર",
     5: "फाइव फ़ाइव ફાઇવ ફાઈવ पांच पाँच પાંચ",
-    6: "सिक्स સિક્સ छः छे",
+    6: "सिक्स સિક્સ छ छः छे",
     7: "सेवन सेवेन સેવન",
     8: "एट ऐट એઇટ એટ",
     9: "नाइन નાઇન નાઈન",
@@ -964,6 +964,11 @@ def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
                 hour, minute, last, cue = int(it.val), whole(k + 2, 0, 59), k + 2, True
             elif cat(k + 1) == "oclock":
                 hour, minute, last, cue = int(it.val), 0, k + 1, True
+                # "बारह बजे पचपन मिनट": the minutes after the clock word, unless they count from that hour
+                m = whole(k + 2, 0, 59)
+                if m is not None and cat(k + 3) == "minute" and not gap(k + 2) and not gap(k + 3):
+                    if k + 4 >= n or _fold(items[k + 4].text) not in _AFTER_LINK:
+                        minute, last = m, k + 3
             else:
                 m = whole(k + 1, 0, 59)
                 if m is not None and m < 10:
@@ -1369,7 +1374,38 @@ def _closest(want: str, options: list[tuple[str, str]], how: str) -> Match:
     return Match(False, heard, round(min(score, 0.99), 3), how)
 
 
+def _hundred_closed(text: str) -> str:
+    """`text` with a comma after "eighteen hundred" where single digits follow it, so that a number read in
+    groups ("eighteen hundred one zero six") is not read as 1801, 0, 6."""
+    toks = _tokens(text)
+
+    def digit(k: int) -> bool:
+        t = toks[k]
+        return t.type == "word" and t.cat == "unit" and t.val < 10
+
+    cuts = []
+    for k in range(len(toks) - 2):
+        fused = toks[k].cat == "fused" and toks[k].val >= 1100
+        before = toks[k - 1] if k else None
+        after = toks[k].cat == "hundred" and before is not None and before.cat == "unit"
+        after = after and 11 <= float(before.val) <= 99
+        if (fused or after) and digit(k + 1) and digit(k + 2):
+            cuts.append(toks[k].end)
+    for at in reversed(cuts):
+        text = f"{text[:at]},{text[at:]}"
+    return text
+
+
 def _match_chars(want: str, heard: str, phone: bool) -> Match:
+    found = _match_sequence(want, heard, phone)
+    if not found.found and (split := _hundred_closed(heard)) != heard:
+        again = _match_sequence(want, split, phone)
+        if again.found:
+            return again
+    return found
+
+
+def _match_sequence(want: str, heard: str, phone: bool) -> Match:
     items = _items(heard, spelled_out=any(c.isalpha() for c in want))
     if phone:
         want = _as_phone(want) or want

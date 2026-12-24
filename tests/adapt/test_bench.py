@@ -12,11 +12,13 @@ import pytest
 import soundfile as sf
 from typer.testing import CliRunner
 
-from voice_ai.adapt import bench_run
+from voice_ai.adapt import bench_run, policy
 from voice_ai.adapt.bench_run import (
     UNSCORED,
     NotRun,
+    clip_audio,
     export_for_judge,
+    load_clips,
     load_rows,
     run_bench,
     score_from_transcripts,
@@ -147,6 +149,7 @@ class Engine:
 def engine(monkeypatch):
     fake = Engine()
     monkeypatch.setattr(bench_run, "_engine", lambda: fake)
+    monkeypatch.setattr(policy, "can_warp", lambda provider: True)  # the stand-in vendor has word times
     return fake
 
 
@@ -244,8 +247,30 @@ def test_say_twice_is_scored_on_the_first_reading(tmp_path, engine):
     rows = load_rows(tmp_path)
     assert rows and all(r.say_twice and r.correct is False and r.correct_full is True for r in rows)
     assert all(r.transcript == WRONG for r in rows)
-    first = next((tmp_path / "audio" / "phone").glob("*_first.wav"))
-    assert sf.info(first).duration == pytest.approx(1.0, abs=0.01)
+    clip = next(c for c in load_clips(tmp_path).values() if c["channel"] == "phone")
+    heard, sr = clip_audio(tmp_path, clip, first=True)
+    assert len(heard) / sr == pytest.approx(1.0, abs=0.01)
+
+
+def test_only_the_finished_audio_stays_on_disk(tmp_path, engine):
+    run(tmp_path, Scripted(), conditions=[Condition.level0, Condition.adaptive], items=1)
+    audio = sorted(str(p.relative_to(tmp_path).parent) for p in tmp_path.rglob("*") if p.suffix != ""
+                   and p.suffix in (".wav", ".flac"))  # fmt: skip
+    assert audio == ["audio/finished"] * 2
+    assert not list((tmp_path / "work").iterdir()) and not list(tmp_path.glob(".scoring-*"))
+    (info, *_) = [sf.info(p) for p in (tmp_path / "audio" / "finished").iterdir()]
+    assert (info.format, info.subtype) == ("FLAC", "PCM_16")
+    clip = next(iter(load_clips(tmp_path).values()))
+    assert np.array_equal(clip_audio(tmp_path, clip)[0], clip_audio(tmp_path, clip)[0])
+
+
+def test_a_vendor_without_word_times_is_not_run_at_level3(tmp_path, engine, monkeypatch):
+    monkeypatch.setattr(policy, "can_warp", lambda provider: False)
+    said: list[str] = []
+    run(tmp_path, conditions=[Condition.level1, Condition.level3], items=1, progress=said.append)
+    assert {r.condition for r in load_rows(tmp_path)} == {Condition.level1}
+    assert any("level3 left out" in line for line in said)
+    assert not any(m[2] == int(Level.warp) for m in engine.made)
 
 
 def test_export_then_score_from_transcripts(tmp_path, engine):

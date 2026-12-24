@@ -34,6 +34,10 @@ COMPARISON_CHANNELS = (Channel.phone, Channel.phone_noisy)
 COVERAGE_PASS = 0.9
 COVERAGE_MIN_SPANS = 5
 HAND_CHECK_PER_LANGUAGE = 30
+_ON_MISS = {
+    "rephrase": "the missed value said another way, delivery unchanged",
+    "slow": "the missed span slowed and moved up a rung",
+}
 _EXHAUSTED = ("max_attempts", "max_cost", "max_latency")
 _ORDER = {c.value: i for i, c in enumerate(Condition)} | {c.value: i for i, c in enumerate(Channel)}
 
@@ -285,7 +289,7 @@ def _hand_check(rows: list[BenchRow], clips: dict[str, dict]) -> list[list[Any]]
             expected = clip["utterance"]["spans"][r.span_index]["value"] if clip else ""
             out.append([language, r.utterance_id, _vendor(r), r.condition.value, r.channel.value,
                         r.kind.value, expected, r.heard or "", r.match_score, r.transcript,
-                        clip.get("path", ""), r.simulated])
+                        clip.get("source", ""), r.simulated])
     return out
 
 
@@ -315,12 +319,15 @@ def write_report(
     loops = ", ".join(
         f"{x['name']} ({x.get('model') or 'model not given'})" for x in meta["loop_recognisers"]
     )
+    on_miss = meta.get("on_readback_miss", "slow")
     lines = [
         "# Adaptive delivery benchmark", "",
         f"Run {meta['run_id']}, {meta['created']}. {len(rows)} rows (span x condition x channel x vendor). "
         f"Loop recogniser: {loops}. Scored by: "
         f"{', '.join(f'{k} ({v} rows)' for k, v in sorted(judges.items())) or 'nobody'}. "
-        f"Audio was made for the `{meta['synth_channel']}` targets.", "",
+        f"Audio was made for the `{meta['synth_channel']}` targets. After a read-back miss the loop used "
+        f"`on_readback_miss: {on_miss}` ({_ON_MISS[on_miss]}).",
+        "",
     ]
     if unscored:
         lines += [f"**{unscored} rows are not scored and are counted as wrong below.**", ""]

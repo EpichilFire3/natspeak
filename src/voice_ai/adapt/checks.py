@@ -189,7 +189,8 @@ def _timing_checks(
     """Rate and pauses of each first reading. Fills `scores` with what was measured."""
     plan = attempt.plan
     source = ""
-    if timing is None:
+    estimated = timing is None
+    if estimated:
         try:
             from voice_ai.timing.aligners import get_aligner
 
@@ -208,6 +209,8 @@ def _timing_checks(
         except ValueError as e:
             checks.append(Check(name="timing", passed=False, gate=False, tier=CheckTier.timing,
                                 span_index=span.span_index, detail=str(e)))
+    if estimated:  # good enough to report, not to fail an attempt on
+        checks = [c.model_copy(update={"gate": False}) for c in checks]
     return checks
 
 
@@ -226,33 +229,45 @@ def _one_span(
     checks: list[Check] = []
 
     def add(name: str, passed: bool, value: float, wanted: str, unit: str) -> None:
+        gate = target.gates and (name == "rate" or target.pause_gates)
         checks.append(Check(name=name, passed=passed, value=value, target=wanted, unit=unit, detail=source,
-                            tier=CheckTier.timing, span_index=span.span_index, gate=target.gates))
+                            tier=CheckTier.timing, span_index=span.span_index, gate=gate))
 
     score.rate_unit = target.rate_unit
     score.rate = span_rate(span.units, m.start_s, m.end_s, m.inner_pauses_s)
     add("rate", score.rate <= target.max_rate + 1e-9, score.rate, f"<= {target.max_rate:g}", target.rate_unit)
 
-    def pause(name: str, value_ms: float, wanted_ms: int) -> None:
-        if wanted_ms:
+    def pause(name: str, value_ms: float | None, wanted_ms: int) -> None:
+        if not wanted_ms:
+            return
+        if value_ms is None:  # nothing was measured, so nothing can fail
+            checks.append(Check(name=name, passed=False, gate=False, target=f">= {wanted_ms}", unit="ms",
+                                detail="not measurable: noise hides any pause", tier=CheckTier.timing,
+                                span_index=span.span_index))
+        else:
             add(name, value_ms >= wanted_ms - PAUSE_TOLERANCE_MS, value_ms, f">= {wanted_ms}", "ms")
+
+    def measured(left: float, right: float, unknown: bool) -> float | None:
+        length = 1000 * _pause_between(pauses, left, right)
+        return None if unknown and not length else length
 
     # A span that opens or closes the text has no pause on that side: only the clip's own padding.
     if any(c.isalnum() for c in plan.text[: span.char_start]):
-        score.pause_before_ms = 1000 * _pause_between(pauses, m.start_s, m.start_s)
+        score.pause_before_ms = measured(m.start_s, m.start_s, m.pause_before_s is None)
         pause("pause_before", score.pause_before_ms, target.pause_before_ms)
     if any(c.isalnum() for c in plan.text[span.char_end :]):
-        score.pause_after_ms = 1000 * _pause_between(pauses, m.end_s, m.end_s)
+        score.pause_after_ms = measured(m.end_s, m.end_s, m.pause_after_s is None)
         pause("pause_after", score.pause_after_ms, target.pause_after_ms)
 
-    gaps = []
+    gaps: list[float | None] = []
+    noisy = any(n.startswith("noise is too close") for n in m.notes)
     for (a0, a1), (b0, b1) in zip(span.groups, span.groups[1:], strict=False):
         end = max((w.end for w in timing.words if w.char_start < a1 and w.char_end > a0), default=None)
         start = min((w.start for w in timing.words if w.char_start < b1 and w.char_end > b0), default=None)
         if end is not None and start is not None:
-            gaps.append(1000 * _pause_between(pauses, end, start))
+            gaps.append(measured(end, start, noisy))
     if gaps:
-        score.min_group_pause_ms = min(gaps)
+        score.min_group_pause_ms = None if None in gaps else min(gaps)
         pause("group_pause", score.min_group_pause_ms, target.group_pause_ms)
     return checks
 

@@ -208,28 +208,52 @@ def number(value: str | int | Decimal, language: str) -> str:
     return out
 
 
-def digits(text: str, language: str, groups: list[int] | None = None) -> str:
+def _doubled(said: list[str]) -> str:
+    """"eight eight" as "double eight", three alike as "triple eight", as Indian English reads numbers."""
+    out, i = [], 0
+    while i < len(said):
+        n = 1
+        while n < 3 and i + n < len(said) and said[i + n] == said[i]:
+            n += 1
+        out.append(said[i] if n == 1 else f"{'double' if n == 2 else 'triple'} {said[i]}")
+        i += n
+    return " ".join(out)
+
+
+def digits(
+    text: str,
+    language: str,
+    groups: list[int] | None = None,
+    english: bool = False,
+    doubles: bool = False,
+) -> str:
     """Read digit by digit; letters are spelled in upper case. Separators in `text` are dropped.
 
     `groups` gives the group sizes, e.g. [5, 5] for a phone number; groups are separated by commas,
-    which voices read as a short break. Characters left over form one more group.
+    which voices read as a short break. Characters left over form one more group. `english` says the digits
+    in English words whatever the sentence's language; `doubles` says "double eight" within a group.
     """
-    table = TABLES[lang_code(language)]
+    table = EN if english else TABLES[lang_code(language)]
     said = [table[int(c)] if c.isdigit() else c.upper() for c in text if c.isalnum()]
     out, pos = [], 0
+    join = _doubled if doubles else " ".join
     for size in groups or []:
         if size <= 0:
             raise ValueError("group sizes must be positive")
         if pos < len(said):
-            out.append(" ".join(said[pos : pos + size]))
+            out.append(join(said[pos : pos + size]))
             pos += size
     if pos < len(said):
-        out.append(" ".join(said[pos:]))
+        out.append(join(said[pos:]))
     return ", ".join(out)
 
 
 def amount(value: str | int | Decimal, language: str, style: str = "words") -> str:
-    """Rupees and paise. style="digits" reads the rupees digit by digit, for a confirmation."""
+    """Rupees and paise.
+
+    style="digits" reads the rupees digit by digit, for a confirmation; "separated" puts a break after each
+    scale word and before the paise; "english" says the whole amount in English words.
+    """
     lang = lang_code(language)
     w = WORDS[lang]
     exact = Decimal(str(value).replace(",", ""))
@@ -237,14 +261,20 @@ def amount(value: str | int | Decimal, language: str, style: str = "words") -> s
     paise = int((exact - rupees) * 100)
     if (exact - rupees) * 100 != paise:
         raise ValueError(f"amount {value} has more than two decimal places")
-    if style not in ("words", "digits"):
+    if style not in ("words", "digits", "separated", "english"):
         raise ValueError(f"unknown amount style {style!r}")
+    if style == "english":
+        return amount(exact, "en-IN")
     parts = []
     if rupees or not paise:
         said = digits(str(rupees), language) if style == "digits" else cardinal(rupees, language)
         parts.append(f"{said} {w['rupee'] if rupees == 1 else w['₹']}")
     if paise:
         parts.append(f"{cardinal(paise, language)} {w['paisa'] if paise == 1 else w['paise']}")
+    if style == "separated":
+        scales = "|".join(w[k] for k in ("crore", "lakh", "thousand"))
+        parts = [re.sub(rf"(?<!\S)({scales}) (?!{w['₹']}|{w['rupee']})", r"\1, ", p) for p in parts]
+        return (", and " if lang == "en" else ", ").join(parts)
     return (" and " if lang == "en" else " ").join(parts)
 
 
@@ -257,17 +287,30 @@ def _date_parts(d: str | _dt.date) -> tuple[int, int, int]:
     return int(m[1]), int(m[2]), int(m[3])
 
 
-def date(d: str | _dt.date, language: str, with_year: bool = True) -> str:
-    """Day, month name, year. "00" for the day or "0000" for the year leaves that part out."""
+def date(
+    d: str | _dt.date, language: str, with_year: bool = True, style: str = "words", grouped: bool = False
+) -> str:
+    """Day, month name, year. "00" for the day or "0000" for the year leaves that part out.
+
+    style="words" says every part; "figures" keeps the month's name and writes day and year as numbers
+    ("9 January 2027"); "long" is "ninth of January, two thousand and twenty seven" (English only, others
+    read as "words"). `grouped` puts commas between day, month and year.
+    """
+    if style not in ("words", "figures", "long"):
+        raise ValueError(f"unknown date style {style!r}")
     lang = lang_code(language)
     year, month, day = _date_parts(d)
-    parts = []
-    if day:
-        parts.append(EN_ORDINALS[day - 1] if lang == "en" else TABLES[lang][day])
-    parts.append(MONTHS[lang][month - 1])
-    if with_year and year:
-        parts.append(cardinal(year, language, year=True))
-    return " ".join(parts)
+    name = MONTHS[lang][month - 1]
+    year = year if with_year else 0
+    if style == "figures":
+        return " ".join(str(x) for x in (day, name, year) if x)
+    long = style == "long" and lang == "en"
+    said = EN_ORDINALS[day - 1] if day and lang == "en" else TABLES[lang][day] if day else ""
+    said_year = cardinal(year, language, year=not long) if year else ""
+    if long:
+        head = f"{said} of {name}" if said else name
+        return f"{head}, {said_year}" if said_year else head
+    return (", " if grouped else " ").join(x for x in (said, name, said_year) if x)
 
 
 def _time_parts(t: str | _dt.time) -> tuple[int, int]:
@@ -311,9 +354,10 @@ def clock(t: str | _dt.time, language: str, style: str = "plain") -> str:
     """24h in; 12h phrasing out with the part of day.
 
     style="plain" says hours and minutes. style="colloquial" uses the quarter and half words
-    (साढ़े पाँच, "half past five") where they apply.
+    (साढ़े पाँच, "half past five") where they apply. style="short" says hour then minutes with no word
+    between (पाँच तीस बजे, "five thirty PM").
     """
-    if style not in ("plain", "colloquial"):
+    if style not in ("plain", "colloquial", "short"):
         raise ValueError(f"unknown clock style {style!r}")
     lang = lang_code(language)
     hour, minute = _time_parts(t)
@@ -322,7 +366,14 @@ def clock(t: str | _dt.time, language: str, style: str = "plain") -> str:
     table = TABLES[lang]
     nxt = h12 % 12 + 1
     core = None
-    if style == "colloquial" and minute in (15, 30, 45):
+    if style == "short":
+        oh = "oh " if lang == "en" and 0 < minute < 10 else ""
+        said = f" {oh}{table[minute]}" if minute else ""
+        if lang == "en":
+            return f"{table[h12]}{said} {'AM' if hour < 12 else 'PM'}"
+        if minute >= 10:  # "पाँच पाँच बजे" would be heard as a stumble: below ten, the plain reading
+            core = f"{table[h12]}{said} {_CLOCK[lang][5]}"
+    elif style == "colloquial" and minute in (15, 30, 45):
         if lang == "en":
             core = (
                 f"quarter past {table[h12]}"
@@ -375,3 +426,51 @@ def say(kind: str, value: str, language: str, **style) -> str:
             return normalize(value, language).text
         return value
     raise ValueError(f"unknown kind {kind!r}")
+
+
+# ---------------------------------------------------------------- other ways to say the same value
+
+
+def regrouped(value: str, groups: list[int] | None) -> list[int]:
+    """Another grouping of a phone number or code: 5-5 for ten digits, else pairs, else one at a time."""
+    n = sum(c.isalnum() for c in value)
+    if n == 10:
+        return [3, 3, 4] if groups == [5, 5] else [5, 5]
+    pairs = [2] * (n // 2) + [1] * (n % 2)
+    return [1] * n if groups == pairs else pairs
+
+
+def variants(
+    kind: str, value: str, language: str, groups: list[int] | None = None
+) -> list[tuple[str, list[int] | None]]:
+    """(text, digit grouping) for every natural way to say a value, the first choice first, none twice.
+
+    `voice_ai.adapt` tries them in this order when a listener's recogniser misses the value. Each says the
+    same value. `groups` is the grouping of the first form of a phone number or code. Needs native review.
+    """
+    kind, lang = str(kind), lang_code(language)
+    out: list[tuple[str, list[int] | None]] = []
+    if kind in ("phone", "code"):
+        other = regrouped(value, groups)
+        last = {"doubles": True} if lang == "en" else {"english": True}
+        out = [
+            (say(kind, value, language, groups=groups), groups),
+            (say(kind, value, language, groups=other), other),
+            (say(kind, value, language, groups=groups, **last), groups),
+        ]
+    elif kind == "date":
+        styles = ["words", "long", "figures"] if lang == "en" else ["words", "figures"]
+        out = [(date(value, language, style=s, grouped=True), None) for s in styles]
+    elif kind == "time":
+        out = [(clock(value, language, style=s), None) for s in ("plain", "colloquial", "short")]
+    elif kind == "amount":
+        styles = ["words", "separated"] + ([] if lang == "en" else ["english"])
+        out = [(amount(value, language, style=s), None) for s in styles]
+    elif kind == "quantity":
+        out = [(number(value, language), None)]
+        if lang != "en":
+            out.append((number(value, "en-IN"), None))
+    else:
+        out = [(say(kind, value, language), None)]
+    seen: set[str] = set()
+    return [(t, g) for t, g in out if not (t in seen or seen.add(t))]

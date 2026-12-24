@@ -30,6 +30,10 @@ norms:
   rate_percentile: p75      # an upper bound: faster than three readers in four fails
   pause_percentile: p25     # of comma pauses that happened; a lower bound for the span's pauses
   min_n: 30
+  # Whether a missed pause may fail an attempt. The norm gives how long a pause is when one is made, not that
+  # one belongs at a value's edge (readers mostly make none there). While true, delivery gates can use up a
+  # small attempt budget before any recogniser miss is heard.
+  pause_gates: true
 
 planning:
   default_rate: {digits_s: 3.0, syllables_s: 5.0}  # the vendor's own reading, until it has been measured
@@ -40,6 +44,14 @@ planning:
   most_critical_share: 0.5  # above this share of characters, slow the whole request
   free_text_params: [style]  # vendor parameters that take words; a numeric speed is never written there
   max_plans: 5
+  # Whether a vendor that returns no word times gets them from the forced (neural) aligner. Off: its weights
+  # are not on this machine and it needs 3 GB. While off, warp runs only on vendors that return times
+  # (elevenlabs, synthetic), the others' ladder stops at stitching, and their rate and pause checks, made on
+  # estimated times, gate nothing.
+  forced_aligner: false
+  # What a recogniser miss leads to: `rephrase` tries another spoken form of the missed value; `slow` is the
+  # earlier behaviour (tighten its rate and climb a rung). Recorded in every trace.
+  on_readback_miss: rephrase
 
 repeat_priority: [amount, code, phone, date, time, address, name, quantity]
 

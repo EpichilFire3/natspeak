@@ -11,13 +11,18 @@ lever values carry the request):
 - `warp_rate`: stretch the span to speed `value` of the default-pace reading (never below 0.72).
 - `warp_pause`, `warp_emphasis`: pauses and emphasis as in the span's target.
 
+Levers answer what failed. A failed signal gate (the span's rate, a pause) is answered by the delivery: a
+rung up, pace, stitching or warp. A recogniser miss with the gates passed is answered by the words: the next
+way of saying the missed value (`text.spoken.variants`, `ShapedSpan.form`), with nothing else changed. The
+setting `on_readback_miss: slow` brings back the earlier reflex of slowing the missed span.
+
 A speed below 1 is slower. A second reading (`say_twice`) is appended after the whole text, so everything
 before `repeat_start(plan)` is the first reading.
 """
 
 from __future__ import annotations
 
-import datetime as _dt
+import re
 import unicodedata
 from dataclasses import dataclass
 
@@ -29,12 +34,15 @@ from voice_ai.text.tokens import tokenize_words
 from .capabilities import Capabilities
 from .models import (
     TEXT_LEVERS,
+    VENDOR_TIMINGS,
     Attempt,
+    CheckTier,
     Level,
     Lever,
     LeverUse,
     ListenerContext,
     Need,
+    OnMiss,
     Plan,
     ShapedSpan,
     SpanTarget,
@@ -43,6 +51,15 @@ from .models import (
 from .targets import config, target_for, units_in
 
 _PUNCT = ",.;:!?।॥—–…(-"
+# What an application may write beside a span that the spoken form already says.
+_AMPM_AFTER = re.compile(r"\s*[AaPp]\.?\s?[Mm](?![A-Za-z])(?:\.(?=\s+[a-z]))?")
+_RUPEE_BEFORE = re.compile(
+    r"(?:₹|(?<![A-Za-z])(?:Rs\.?|INR)|(?<![\u0900-\u097f])रु\.|(?<![\u0a80-\u0aff])રૂ\.)\s*$"
+)
+# What may stand between a part of the day and its time: "शाम को 5:30", "in the evening at 5:30".
+_PART_LINKS = {
+    "hi": ("को", "के", "की"), "mr": ("च्या",), "gu": ("ના", "ની", "એ"), "en": ("at",),
+}  # fmt: skip
 
 
 @dataclass
@@ -54,6 +71,7 @@ class _Said:
     units: int
     target: SpanTarget
     handled: bool = True
+    form: int = 0
 
 
 def _split_at_commas(text: str) -> list[tuple[int, int]]:
@@ -67,15 +85,6 @@ def _split_at_commas(text: str) -> list[tuple[int, int]]:
     return out
 
 
-def _date_with_commas(value: str, language: str) -> str:
-    """Day, month and year as three groups."""
-    said = spoken.say("date", value, language)
-    month = spoken.MONTHS[spoken.lang_code(language)][_dt.date(2000, int(value[5:7]), 1).month - 1]
-    words = said.split(" ")
-    i = words.index(month)
-    return ", ".join(" ".join(p) for p in (words[:i], words[i : i + 1], words[i + 1 :]) if p)
-
-
 def _word_char(c: str) -> bool:
     """A letter, digit or vowel sign: two of these side by side are read as one word."""
     return bool(c) and unicodedata.category(c)[0] in "LMN"
@@ -87,22 +96,25 @@ def _attached(rest: str, language: str, key: str) -> bool:
     return bool(words) and words[0][1] == 0 and words[0][0] in config()[key][language]
 
 
+def _variants(kind: SpanKind, value: str, language: str, grouping: list[int]):
+    return spoken.variants(kind, value, language, grouping or None)
+
+
 def _say(
-    span: CriticalSpan, source: str, language: str, context: ListenerContext, after: str = ""
+    span: CriticalSpan, source: str, language: str, context: ListenerContext, after: str = "", form: int = 0
 ) -> _Said:
     target = target_for(span.kind, span.value, language, context, source)
     try:
         # "2nd", "5वीं": the cardinal plus the ending is not a word, so the source is left as written.
         if _attached(after, language, "ordinal_endings"):
             raise ValueError("an ordinal")
+        forms = _variants(span.kind, span.value, language, target.grouping)
+        form = min(form, len(forms) - 1)
+        text, grouping = forms[form]
         if span.kind in (SpanKind.phone, SpanKind.code):
-            text = spoken.say(span.kind, span.value, language, groups=target.grouping)
             units = units_in(span.value)
+            target = target.model_copy(update={"grouping": grouping or target.grouping})
         else:
-            if span.kind is SpanKind.date:
-                text = _date_with_commas(span.value, language)
-            else:
-                text = spoken.say(span.kind, span.value, language)
             units = sum(syllable_count(w, language) for w, _, _ in tokenize_words(text))
         if not units:
             raise ValueError("nothing to say")
@@ -110,7 +122,7 @@ def _say(
         target = target.model_copy(update={"grouping": []})
         return _Said(source, [], 0, target, handled=False)
     grouped = span.kind in (SpanKind.phone, SpanKind.code, SpanKind.date, SpanKind.address)
-    return _Said(text, _split_at_commas(text) if grouped else [], units, target)
+    return _Said(text, _split_at_commas(text) if grouped else [], units, target, form=form)
 
 
 def _comma_fits_after(kind: SpanKind, rest: str, language: str) -> bool:
@@ -123,6 +135,13 @@ def _comma_fits_after(kind: SpanKind, rest: str, language: str) -> bool:
     return not words or words[0][0] not in config()["no_comma_before"][language]
 
 
+def _no_pause_after(kind: SpanKind, rest: str, language: str) -> bool:
+    """True when the value runs on into a word it belongs to (its unit, a particle): no pause is asked there,
+    or it would split "45" from "दिनों"."""
+    ahead = rest.lstrip()
+    return bool(ahead) and ahead[0] not in _PUNCT and not _comma_fits_after(kind, " " + ahead, language)
+
+
 def _repeated_words(utterance: Utterance, index: int, s: _Said) -> tuple[int, int]:
     """(start, end) of the source text around a span once words its spoken form already says are dropped.
 
@@ -133,19 +152,29 @@ def _repeated_words(utterance: Utterance, index: int, s: _Said) -> tuple[int, in
     if not s.handled or span.kind not in (SpanKind.time, SpanKind.amount):
         return start, end
     lang = spoken.lang_code(language)
+    lang_links = _PART_LINKS[lang]
     floor = utterance.spans[index - 1].char_end if index else 0
     ceiling = utterance.spans[index + 1].char_start if index + 1 < len(utterance.spans) else None
     before, after = utterance.text[floor:start], utterance.text[end:ceiling]
+    if span.kind is SpanKind.amount:
+        sign = _RUPEE_BEFORE.search(before)
+        said = [w for w, _, _ in tokenize_words(s.text)]
+        if sign and any(spoken.WORDS[code][k] in said for code in (lang, "en") for k in ("₹", "rupee")):
+            start = floor + sign.start()
     if span.kind is SpanKind.time:
+        if marker := _AMPM_AFTER.match(after):
+            if re.search(r"(?: [AP]M| in the \w+| at night)$", s.text) or lang != "en":
+                end += marker.end()
+                after = after[marker.end() :]
         for part in spoken.DAY_PARTS[lang]:
             head = before.rstrip()
-            if (
-                s.text.startswith(part + " ")
-                and head != before
-                and head.endswith(part)
-                and not _word_char(head[: -len(part)][-1:])
-            ):
-                start = floor + len(head) - len(part)
+            for link in ("", *lang_links):
+                stem = head.removesuffix(link).rstrip() if link and head.endswith(link) else head
+                if (link and stem == head) or head == before:
+                    continue
+                if s.text.startswith(part + " ") and stem.endswith(part):
+                    if not _word_char(stem[: -len(part)][-1:]):
+                        start = floor + len(stem) - len(part)
             tail = after.lstrip()
             if (
                 s.text.endswith(" " + part)
@@ -208,6 +237,7 @@ def _shaped(index: int, start: int, s: _Said, occurrence: int = 0) -> ShapedSpan
         units=s.units,
         target=s.target,
         handled=s.handled,
+        form=s.form,
     )
 
 
@@ -236,13 +266,23 @@ def _build(
     baseline_s: float | None,
     speeds: dict[int, float],
     pauses: set[int],
+    forms: dict[int, int] | None = None,
 ) -> Plan:
-    """`speeds`: wanted speed (<= 1) per span for levels 2 and 3. `pauses`: spans whose pauses matter."""
+    """`speeds`: wanted speed (<= 1) per span for levels 2 and 3. `pauses`: spans whose pauses matter.
+    `forms`: which spoken form each span takes at level 1 and above."""
     language = utterance.language
+    forms = forms or {}
     said = [
-        _say(s, utterance.text[s.char_start : s.char_end], language, context, utterance.text[s.char_end :])
-        for s in utterance.spans
+        _say(
+            s, utterance.text[s.char_start : s.char_end], language, context, utterance.text[s.char_end :],
+            forms.get(i, 0),
+        )  # fmt: skip
+        for i, s in enumerate(utterance.spans)
     ]
+    for i, (c, s) in enumerate(zip(utterance.spans, said, strict=True)):
+        end = c.char_end if level is Level.default else _repeated_words(utterance, i, s)[1]
+        if _no_pause_after(c.kind, utterance.text[end:], language):
+            s.target = s.target.model_copy(update={"pause_after_ms": 0})
 
     if level is Level.default:
         spans = [
@@ -261,6 +301,8 @@ def _build(
         if not s.handled:
             continue
         levers.append(LeverUse(lever=Lever.spoken_forms, span_index=i))
+        if s.form:
+            levers.append(LeverUse(lever=Lever.rephrase, span_index=i, value=float(s.form)))
         if len(s.groups) > 1:
             levers.append(LeverUse(lever=Lever.grouping, span_index=i))
         if i in punctuated or len(s.groups) > 1:
@@ -412,11 +454,12 @@ def make_plan(
     voice: str = "default",
     say_twice: int | None = None,
     baseline_s: float | None = None,
+    forms: dict[int, int] | None = None,
 ) -> Plan:
     """One open-loop plan: the context's targets applied to every span once.
 
     `say_twice` is the index of the span to repeat (level 1 and above). `baseline_s` is the level-0 duration,
-    used to predict this plan's length.
+    used to predict this plan's length. `forms` picks a spoken form per span (level 1 and above).
     """
     level = Level(level)
     if level is Level.default and say_twice is not None:
@@ -427,7 +470,7 @@ def make_plan(
     }
     return _build(
         utterance, context, level, caps, provider, model, voice, say_twice, baseline_s, speeds,
-        set(range(len(utterance.spans))),
+        set(range(len(utterance.spans))), forms,
     )  # fmt: skip
 
 
@@ -445,39 +488,93 @@ def _same(a: Plan, b: Plan) -> bool:
     return realised(a) == realised(b)
 
 
+def _failed_gates(attempt: Attempt) -> list:
+    """The gates the audio itself failed: what delivery answers. The recogniser's are not among them."""
+    checks = attempt.scorecard.checks if attempt.scorecard else []
+    return [c for c in checks if c.gate and not c.passed and c.tier < CheckTier.recogniser]
+
+
+_PAUSE_CHECKS = ("pause_before", "pause_after", "group_pause")
+
+
 def _diagnose(
-    utterance: Utterance, context: ListenerContext, history: list[Attempt]
+    utterance: Utterance, context: ListenerContext, history: list[Attempt], on_miss: OnMiss
 ) -> tuple[dict[int, float], set[int]]:
     """Speeds and pause spans the next plan should work on, from what the attempts so far showed."""
     n = len(utterance.spans)
     targets = [target_for(s.kind, s.value, utterance.language, context) for s in utterance.spans]
-    misses = [sum(i in _missed(a) for a in history) for i in range(n)]
     default_rate: dict[int, float] = {}  # measured on readings at the vendor's own pace
     for a in history:
         if a.scorecard and a.plan.level <= Level.text:
             default_rate |= {s.span_index: s.rate for s in a.scorecard.spans if s.rate}
 
-    last = next((a.scorecard for a in reversed(history) if a.scorecard), None)
-    fast, short = set(), set()
-    for score in last.spans if last else []:
-        if score.span_index >= n:
-            continue
-        t = targets[score.span_index]
-        if score.rate is not None and score.rate > t.max_rate:
-            fast.add(score.span_index)
-        for got, want in (
-            (score.pause_before_ms, t.pause_before_ms),
-            (score.pause_after_ms, t.pause_after_ms),
-            (score.min_group_pause_ms, t.group_pause_ms),
-        ):
-            if got is not None and got < want:
-                short.add(score.span_index)
-    missed = {i for i in range(n) if misses[i]}
-    rate_spans, pause_spans = missed | fast, missed | short
+    if on_miss == "rephrase":  # only failed gates point at a span
+        failed = _failed_gates(history[-1])
+        fast = {c.span_index for c in failed if c.name == "rate" and c.span_index is not None}
+        short = {c.span_index for c in failed if c.name in _PAUSE_CHECKS and c.span_index is not None}
+        rate_spans, pause_spans = fast, short
+        times = [sum(any(c.name == "rate" and c.span_index == i for c in _failed_gates(a)) for a in history)
+                 for i in range(n)]  # fmt: skip
+        tightenings = [max(t - 1, 0) for t in times]
+    else:
+        misses = [sum(i in _missed(a) for a in history) for i in range(n)]
+        last = next((a.scorecard for a in reversed(history) if a.scorecard), None)
+        fast, short = set(), set()
+        for score in last.spans if last else []:
+            if score.span_index >= n:
+                continue
+            t = targets[score.span_index]
+            if score.rate is not None and score.rate > t.max_rate:
+                fast.add(score.span_index)
+            for got, want in (
+                (score.pause_before_ms, t.pause_before_ms),
+                (score.pause_after_ms, t.pause_after_ms),
+                (score.min_group_pause_ms, t.group_pause_ms),
+            ):
+                if got is not None and got < want:
+                    short.add(score.span_index)
+        missed = {i for i in range(n) if misses[i]}
+        rate_spans, pause_spans = missed | fast, missed | short
+        tightenings = misses
     if not rate_spans and not pause_spans:  # nothing points at a span: work on all of them
         rate_spans = pause_spans = set(range(n))
-    speeds = {i: _wanted_speed(targets[i], default_rate.get(i), misses[i]) for i in rate_spans}
+    speeds = {i: _wanted_speed(targets[i], default_rate.get(i), tightenings[i]) for i in rate_spans}
     return speeds, pause_spans
+
+
+def _levers_of(plan: Plan) -> tuple[dict[int, float], set[int], int | None]:
+    """The speeds, pause spans and repeated span that `_build` made this plan from."""
+    used = [u for u in plan.levers if u.lever not in TEXT_LEVERS]
+    speeds = {u.span_index: float(u.value) for u in used
+              if u.span_index is not None and u.value is not None
+              and u.lever in (Lever.pace_request, Lever.stitch_span, Lever.warp_rate)}  # fmt: skip
+    for u in used:
+        if u.lever is Lever.pace_request and u.span_index is None:
+            speeds = {s.span_index: float(u.value) for s in plan.spans if s.handled}
+    pauses = {u.span_index for u in used
+              if u.lever in (Lever.stitch_span, Lever.pause_markup, Lever.warp_pause)}  # fmt: skip
+    twice = next((s.span_index for s in plan.spans if s.occurrence), None)
+    return speeds, pauses, twice
+
+
+def _unrecognised(history: list[Attempt]) -> set[int]:
+    """Spans of the last attempt that call for other words: a miss on shaped text whose audio passed."""
+    if not history or history[-1].plan.level is Level.default or _failed_gates(history[-1]):
+        return set()
+    return _missed(history[-1])
+
+
+def out_of_alternatives(history: list[Attempt], on_miss: OnMiss | None = None) -> bool:
+    """Why `next_plan` had nothing more, when the last thing wanted was another way to say a value."""
+    return readback_setting(on_miss) == "rephrase" and bool(_unrecognised(history))
+
+
+def readback_setting(on_miss: OnMiss | None = None) -> OnMiss:
+    """`on_miss`, or config/adapt_targets.yaml's planning.on_readback_miss."""
+    value = on_miss or config()["planning"]["on_readback_miss"]
+    if value not in ("rephrase", "slow"):
+        raise ValueError(f"on_readback_miss is 'rephrase' or 'slow', not {value!r}")
+    return value
 
 
 def _repeat_index(utterance: Utterance, history: list[Attempt], handled: set[int]) -> int | None:
@@ -502,6 +599,11 @@ def _best(history: list[Attempt]) -> Attempt:
     return min(history, key=key)
 
 
+def can_warp(provider: str) -> bool:
+    """Warp needs word times: the vendor's, or a forced aligner's where the setting allows one."""
+    return provider in VENDOR_TIMINGS or bool(config()["planning"]["forced_aligner"])
+
+
 def next_plan(
     utterance: Utterance,
     context: ListenerContext,
@@ -510,21 +612,28 @@ def next_plan(
     provider: str,
     model: str,
     voice: str = "default",
+    on_readback_miss: OnMiss | None = None,
 ) -> Plan | None:
     """The next thing to try, or None when nothing new is left.
 
-    The ladder is level 0, 1, 2, 3, then one span said twice. A plan already tried is never returned, a plan
-    predicted to break the length cap is replaced by a milder one or skipped, and there are at most five.
+    A recogniser miss on shaped text whose gates passed gives the same plan with the next spoken form of each
+    missed span, or None once they are all used. Anything else climbs the ladder: level 0, 1, 2, 3 (and, with
+    `on_readback_miss="slow"` or two repeat requests, one span said twice). A plan already tried is never
+    returned, a plan predicted to break the length cap is replaced or skipped, and there are at most five.
     """
     cfg = config()["planning"]
+    on_miss = readback_setting(on_readback_miss)
     if len(history) >= cfg["max_plans"]:
         return None
     asked_again = context.repeat_requests > 0 or context.slow_pace
     baseline = history[0].duration_s if history and history[0].plan.level is Level.default else None
+    forms = {s.span_index: s.form for s in history[-1].plan.spans} if history else {}
 
-    def build(level: Level, twice: int | None, speeds: dict[int, float], pauses: set[int]) -> Plan:
+    def build(
+        level: Level, twice: int | None, speeds: dict[int, float], pauses: set[int], said=forms
+    ) -> Plan:
         return _build(
-            utterance, context, level, caps, provider, model, voice, twice, baseline, speeds, pauses
+            utterance, context, level, caps, provider, model, voice, twice, baseline, speeds, pauses, said
         )
 
     if not history:
@@ -532,26 +641,51 @@ def next_plan(
     last = history[-1]
     if last.scorecard and last.scorecard.passed and not (asked_again and len(history) == 1):
         return None
+    cap = baseline * context.length_cap * cfg["cap_slack"] if baseline else None
 
-    speeds, pauses = _diagnose(utterance, context, history)
-    missed: set[int] = set().union(*(_missed(a) for a in history))
+    def fits(plan: Plan) -> bool:
+        too_long = cap and plan.predicted_duration_s and plan.predicted_duration_s > cap
+        return not too_long and not any(_same(plan, a.plan) for a in history)
+
+    missed_now = _unrecognised(history) if on_miss == "rephrase" else set()
+    if missed_now:
+        speeds, pauses, twice = _levers_of(last.plan)
+        said = dict(forms)
+        count = {
+            i: len(_variants(s.kind, s.value, utterance.language, _say(
+                s, utterance.text[s.char_start : s.char_end], utterance.language, context
+            ).target.grouping))
+            for i, s in enumerate(utterance.spans)
+            if i in missed_now and any(p.span_index == i and p.handled for p in last.plan.spans)
+        }  # fmt: skip
+        while bump := [i for i in count if said.get(i, 0) + 1 < count[i]]:
+            said |= {i: said.get(i, 0) + 1 for i in bump}
+            plan = build(last.plan.level, twice, speeds, pauses, said)
+            if fits(plan):
+                return plan
+        return None
+
+    speeds, pauses = _diagnose(utterance, context, history, on_miss)
+    missed: set[int] = set().union(*(_missed(a) for a in history)) if on_miss == "slow" else set()
     top = max(a.plan.level for a in history)
     repeated = any(a.plan.say_twice for a in history)
     handled = {s.span_index for s in history[0].plan.spans if s.handled}
     again = _repeat_index(utterance, history, handled)
+    may_repeat = on_miss == "slow" or context.repeat_requests >= 2
 
     rungs: list[tuple[Level, bool]] = []
     if context.repeat_requests >= 2 and top < Level.native:
         rungs += [(Level.native, True), (Level.warp, True)]
     rungs += [(level, False) for level in (Level.text, Level.native, Level.warp) if level > top]
-    if not repeated:
+    if not can_warp(provider):  # the ladder stops at the stitch rung
+        rungs = [r for r in rungs if r[0] is not Level.warp]
+    if not repeated and may_repeat:
         best = _best(history).plan.level
         rungs.append((Level(max(best, Level.text)), True))
     # At the top with room left: the same rung again, tighter.
     if last.status is SynthStatus.ok and top > Level.text:
         rungs.append((top, repeated))
 
-    cap = baseline * context.length_cap * cfg["cap_slack"] if baseline else None
     for level, twice in rungs:
         options = [(again if twice else None, speeds, pauses)]
         if twice:
@@ -561,9 +695,6 @@ def next_plan(
             options.append((None, *only))
         for index, sp, pa in options:
             plan = build(level, index, sp, pa)
-            if cap and plan.predicted_duration_s and plan.predicted_duration_s > cap:
-                continue
-            if any(_same(plan, a.plan) for a in history):
-                continue
-            return plan
+            if fits(plan):
+                return plan
     return None

@@ -3,7 +3,8 @@
 Written 2026-12-24. Data shapes: `src/voice_ai/adapt/models.py`. Nothing here has been run against a vendor or
 heard by a person. Every target number carries one of three labels:
 
-- **measured**: we measured it in this repo. **No delivery target is measured yet.**
+- **measured**: we measured it in this repo or from its data. Only the rate and pause length of amount, date,
+  time and quantity are (from `data/norms`, section 2).
 - **cited**: a named outside source says it. We read a summary of it, not the full text.
 - **assumed**: our starting guess. The dev set (section 7) or the Kaggle prosody norms should replace it,
   never the benchmark's test set. An assumed or cited target is reported but **cannot fail an attempt**.
@@ -18,7 +19,8 @@ above about 3.4 kHz and may add noise.
 The layer takes an `Utterance` (the application's text with its critical spans marked) and a `ListenerContext`
 (channel `wideband`, `phone` or `phone_noisy`; repeat requests so far; slow-pace preference; a cap on length
 relative to the plain reading). It returns audio, a `Scorecard` and a `Trace` of every attempt. It does the
-least it has to: cheap levers first, a check after each, stop when the checks pass.
+least it has to: cheap levers first, a check after each, stop when the checks pass. What it does next depends on
+what failed: a **wrong value** is answered by other words, a **failed delivery gate** by the delivery (section 5).
 
 ### What goes wrong, by span kind
 
@@ -45,7 +47,31 @@ These are expectations to test, not observations (all **assumed**).
 | 3 | Kit warp on the best earlier audio: rate on the span, exact pauses, emphasis | none | CPU: 0.6 to 0.8 s per audio second with WORLD (**measured**, synthetic audio), plus an aligner | artefacts, wrong timings |
 | 4 (`say_twice`) | Rung 1 text shaping: **one** value said a second time after a short lead-in, on top of the best plan | a few characters | much longer audio | annoying; breaks the length cap |
 
-`say_twice` is a text lever held back to the top of the ladder. It is a flag on a `Plan`, not a fifth `Level`.
+`say_twice` is a text lever held back for two or more repeat requests (under `on_readback_miss: slow`, also the
+top of the ladder). It is a flag on a `Plan`, not a fifth `Level`.
+
+### Other ways to say a value
+
+`text.spoken.variants` gives, per kind and language, the forms tried in turn when a recogniser misses a value.
+The first is the level-1 form. Each is tested to say the same value (500 seeded values per kind and language,
+`entities.match`); how natural they sound needs native review.
+
+| Kind | hi-IN, mr-IN, gu-IN | en-IN |
+| --- | --- | --- |
+| phone, code | own digit words grouped as printed; regrouped (10 digits 5-5, else pairs); English digit words | as printed; regrouped; "double eight", "triple zero" |
+| date | words; month name with day and year in figures | words; "ninth of January, two thousand and twenty seven"; figures |
+| time | hour and minutes; quarter and half words; "पाँच तीस बजे" | "five thirty in the evening"; "half past five"; "five thirty PM" |
+| amount | words; a break after each scale word and before the paise; English words | words; with breaks |
+| quantity | words; English words | words only |
+| name, address | one form | one form |
+
+### Rung 3 needs word times
+
+`planning.forced_aligner` is off by default: no neural aligner is loaded. Warp then runs only where the vendor
+returns times (ElevenLabs, synthetic). Elsewhere (Sarvam) the ladder stops at the stitch rung, one
+`word_timings` friction event says so, the benchmark leaves `level3` out for that vendor, and rate and pause
+checks, made on times estimated from the signal, are reported and gate nothing. So on Sarvam no delivery gate
+can fail: only a recogniser miss (other words) or a repeat request changes anything.
 
 **Where we would push back.** Slowing and pausing are not automatically good. Uchanski et al. (1996) found that
 adding pauses to conversational sentences, or uniform time-stretching, *lowered* scores for hard-of-hearing
@@ -61,10 +87,17 @@ digits/s. Units are digits or characters for phone and code, spoken syllables fo
 `models.span_rate` is the only implementation; inner silences are those of 50 ms or more
 (`SpanMeasure.inner_pauses_s`).
 
-These numbers gate nothing until one is measured (`SpanTarget.gates`; `Attempt` refuses a gating timing
+The table is the fallback. For amount, date, time and quantity, `data/norms/human_norms.json` replaces the rate
+and the pause lengths on the plain `phone` context (**measured**: FLEURS readers of encyclopedic text, not
+call-centre speech; the pause is the 25th percentile of comma pauses *that were made*). Readers mostly make none
+in hi-IN and gu-IN, so that a pause belongs at a value's edge is **assumed**; `norms.pause_gates` says whether a
+missed one may fail an attempt. No pause is asked between a value and its unit or particle. Phone, code, name
+and address targets, and every adjusted context, stay **assumed**.
+
+An assumed number gates nothing (`SpanTarget.gates`; `Attempt` refuses a gating timing
 check on an unmeasured target). On the synthetic voice the reviewer found that base targets failed level 0
-for all 120 utterances, so hard gates would have escalated everything. A miss still steers the choice of
-lever after the recogniser has failed a span.
+for all 120 utterances, so hard gates would have escalated everything. Only a failed gate steers the choice of
+delivery lever (under `on_readback_miss: slow`, assumed misses do too).
 
 | Kind | Max rate | Pause before / between groups / after (ms) | Grouping | Label |
 | --- | --- | --- | --- | --- |
@@ -117,10 +150,9 @@ colloquial clock style and the digit-by-digit amount style are further options f
 en-IN amounts use lakh and crore. Marathi and Gujarati targets are the ones most likely to be wrong: the
 syllable rules in `text/schwa.py` were written for Hindi and Marathi only, and gu-IN counts need checking.
 
-**Not handled.** Speakers of Gujarati (and the others) often say phone numbers in English digits, and Indian
-English says "double eight" and "triple zero". `say` reads every digit singly in the sentence's language, and
-no lever offers either style. `entities.match` already understands "double" and "triple" when heard. Adding
-the styles needs a change in `text/spoken.py` and a native speaker's view.
+**Digits in English.** Speakers of Gujarati (and the others) often say phone numbers in English digits, and
+Indian English says "double eight". Both are offered only after a miss (table in section 2), because the pilot
+counted English digits inside an Indic sentence as a misreading when the vendor chose them unasked.
 
 ## 3. Realisation per vendor
 
@@ -157,8 +189,9 @@ From `docs/vendors/*.md` and the API pages (all vendor behaviour unverified unti
 
 ## 4. Checks
 
-Run in tier order. A failed gate ends the evaluation of that attempt, unless it is the last one the budget
-allows.
+Run in tier order. A failed gate ends the evaluation of that attempt, the last one the budget allows included:
+the loop does not pay a recogniser for audio that already failed. When nothing passes, the finished attempts are
+then put through every tier to choose among them.
 
 | Tier | Check | How | Cost |
 | --- | --- | --- | --- |
@@ -186,14 +219,25 @@ start rung: 0 repeats -> check attempt 0; 1 repeat or slow_pace -> go to rung 1;
 repeat:
     evaluate(attempt)          # tiers in order
     if passed: stop (passed)
-    plan = next_plan(history)  # None -> stop (no_more_levers)
+    plan = next_plan(history)  # None -> stop (no_more_alternatives or no_more_levers)
     if it breaks max_attempts, max_cost_inr or max_latency_s: stop
     realise(plan)
 choose the best attempt
 ```
 
-- **Directed escalation.** A short pause asks for a pause lever, a fast span for a rate lever. A recogniser
-  miss with every signal gate passed tightens that span's rate by 15% and moves up one rung.
+- **A wrong value: other words.** When the recogniser misses a span and the signal gates passed, the next plan
+  is the same plan with the next spoken form of each missed span, and nothing else changed (`ShapedSpan.form`).
+  A miss on level 0 goes to level 1, which is the first re-phrasing. When the forms run out the loop stops with
+  `no_more_alternatives`.
+- **A failed delivery gate: the delivery.** A short pause asks for a pause lever, a fast span for a rate lever
+  (tightened 15% each further time the same rate gate fails). A recogniser miss never moves pace, stitching or
+  warp.
+- **Why.** In the pilot the failure was the vendor saying the wrong thing; rewriting values as words fixed much
+  of it on ElevenLabs, and slowing did not help a recogniser.
+- **The earlier reflex** (a miss tightens the span's rate by 15% and moves up a rung) is
+  `planning.on_readback_miss: slow`. The setting is written in every trace and in the report.
+- **Cost of the order.** Delivery gates are judged first, so where they fail attempt after attempt no miss is
+  ever heard. `norms.pause_gates` (section 2) decides how often that happens.
 - **Length.** The policy sets `Plan.predicted_duration_s` from the level-0 duration: scaled by characters
   against the spoken-form text, divided by pace, plus added pauses and span slowing. A plan predicted over
   `context.length_cap` by more than 10% is not realised; an attempt measured over the cap is never chosen
@@ -210,7 +254,7 @@ The synthetic voice plus `MockRecogniser`. For each span let `x` be measured rat
 seconds: `p_unit = logistic(-3 + 3(x - 1) + 0.25(12 - snr) - 2g)` and `p_span = 1 - (1 - p_unit)^n`. Scaling
 by the target keeps amounts and dates from failing just because syllable rates are larger numbers. The span is
 wrong when a uniform number drawn from (utterance, span, seed) is below `p_span`, so a slower reading can
-never turn a right answer wrong. **This is a simulation. It tests the control logic and nothing about
+never turn a right answer wrong. The words used do not enter it, so the mock cannot reward a re-phrasing. **This is a simulation. It tests the control logic and nothing about
 intelligibility.** Rows carry `simulated=true` and the report refuses to pool them with real rows.
 
 ## 6. Capability table and friction events
@@ -232,6 +276,9 @@ probe's `Capability` results then overwrite verdicts: `pace`/`speed` to `request
 Worth adding to the probe: gu-IN and en-IN items, and pace on digit-heavy sentences. Sweeps for seed and
 pronunciation settings are cut (no lever uses them). Sarvam's `pace` is relative to each voice's own speed
 since 2026-12-23.
+
+A vendor clip, or stitched piece, whose last 10 ms is above -40 dB of its own active level gets a 10 ms
+fade-out and a `clean_ending` event: it ended mid-sound (37 of 113 `eleven_v3` clips did, `data/probe`).
 
 A `FrictionEvent` is written each time the realiser wants a control that is not usable: vendor, model, voice,
 need, reason (`missing | ignored | rejected | untested`), what the API offers, the workaround, its extra
@@ -255,6 +302,9 @@ reported as `split="dev"`. The dev sentences come from templates, so they are ea
 | Channel | wideband, phone, phone_noisy |
 | Vendor | each with a key, plus synthetic for the offline run |
 | Language | the four |
+
+A run folder keeps audio only for the chosen attempt of each utterance and condition (16-bit FLAC). Channel
+copies are simulated again, identically, when a scorer or `bench export` asks for them.
 
 `level1` to `level3` are open loop: targets applied once with no checks, using the **same channel targets as
 `adaptive`**. `say_twice` appears only in `adaptive`, and those rows are flagged. The recogniser that scores

@@ -59,6 +59,7 @@ from voice_ai.warp.apply import WarpConfig, apply_markup
 
 from .friction import FrictionLog
 from .models import (
+    VENDOR_TIMINGS,
     Attempt,
     FrictionEvent,
     FrictionReason,
@@ -70,6 +71,7 @@ from .models import (
     span_rate,
 )
 from .policy import repeat_start as lead_in_offset
+from .targets import config
 
 AlignerFn = Callable[[Path, str, str], Timing]
 
@@ -78,10 +80,11 @@ MIN_JOIN_S = 0.040  # silence at a join that asks for no pause
 # The least silence at a join where the text had punctuation that the trimmed request edges drew as a pause.
 _LONG_STOP, _SHORT_STOP = (re.compile(r"[।॥.?!…]\s*$"), 0.40), (re.compile(r"[,;:—–]\s*$"), 0.20)
 FADE_S = 0.005
+END_FADE_S = 0.010
+CUT_END_DB = -40.0  # a last stretch above this, against the clip's active level, has not died away
 EDGE_KEEP_S = 0.010  # kept beyond the last frame that carries sound, to fade over
 MAX_LEVEL_STEP_DB = 1.0
 _WARP = {Lever.warp_rate, Lever.warp_pause, Lever.warp_emphasis}
-_VENDOR_TIMINGS = ("synthetic", "elevenlabs")
 # 404 is an unknown model or voice, and 401, 402, 403 and 429 are the account: none is about a control.
 _PARAM_REFUSED_CODES = REQUEST_REFUSED_CODES - {404}
 
@@ -138,7 +141,11 @@ class _Run:
         return result
 
     def align(self, audio_path: Path, text: str) -> Timing | None:
-        """Word times from the aligner: the injected one, else the default for this provider."""
+        """Word times from the aligner: the injected one, else the default for this provider. None, with no
+        cost and nothing loaded, for a vendor without times while `planning.forced_aligner` is off."""
+        offline = self.provider.name in OFFLINE_PROVIDERS
+        if self.aligner is None and not offline and not config()["planning"]["forced_aligner"]:
+            return None
         t0, c0 = time.perf_counter(), time.process_time()
         try:
             aligner = self.aligner or default_aligner(self.provider.name)
@@ -238,6 +245,7 @@ def realise(
         else:
             result = run.synth(plan.text, _request_params(run, plan))
             audio, sr = read_wav(result.audio_path)
+            audio = _end_cleanly(run, audio, sr)
             timing = run.vendor_timing(result, plan.text)
 
         name = _file_name(utterance.id, run, plan, draw, attempt_index)
@@ -515,8 +523,23 @@ def _sound_bounds(audio: np.ndarray, sr: int) -> tuple[int, int]:
     return a, b
 
 
-def _fade(audio: np.ndarray, sr: int, start: bool, end: bool) -> np.ndarray:
-    n = min(int(FADE_S * sr), len(audio) // 2)
+def _end_cleanly(run: _Run, audio: np.ndarray, sr: int) -> np.ndarray:
+    """The vendor's clip, faded out if it stops in the middle of a sound (and that is noted as friction)."""
+    tail = audio[-max(1, int(END_FADE_S * sr)) :].astype(np.float64)
+    level = active_level_dbfs(audio, sr)
+    if not np.isfinite(level) or 10 * np.log10(np.mean(tail**2) + 1e-20) <= level + CUT_END_DB:
+        return audio
+    run.friction.want(
+        Need.clean_ending, "10 ms fade-out: the vendor's clip ended mid-sound", reason=FrictionReason.missing,
+        offered="the clip as it is, with no warning that it was cut",
+    )  # fmt: skip
+    return _fade(audio, sr, start=False, end=True, seconds=END_FADE_S)
+
+
+def _fade(
+    audio: np.ndarray, sr: int, start: bool, end: bool, seconds: float = FADE_S
+) -> np.ndarray:
+    n = min(int(seconds * sr), len(audio) // 2)
     out = audio.copy()
     if n:
         ramp = (0.5 - 0.5 * np.cos(np.pi * np.arange(n) / n)).astype(np.float32)
@@ -563,6 +586,7 @@ def _say_pieces(
         if sr and rate != sr:
             raise _Failed(SynthStatus.error, f"stitched pieces have different sample rates: {sr} and {rate}")
         sr = rate
+        audio = _end_cleanly(run, audio, sr)
         a, b = _sound_bounds(audio, sr)
         a = a if i else 0  # the outer edges of the utterance keep their padding
         b = b if i + 1 < len(pieces) else len(audio)
@@ -665,17 +689,24 @@ def _warp(
         ):
             base_path, timing = attempt.audio_path, earlier
             run.hashes += attempt.request_hashes
-    if base_path is None:
+    fresh = base_path is None
+    if fresh:
         result = run.synth(plan.text, dict(plan.params))
         base_path = result.audio_path
         timing = run.vendor_timing(result, plan.text)
     audio, sr = read_wav(base_path)
+    if fresh:  # an earlier attempt's audio has been seen to already
+        audio = _end_cleanly(run, audio, sr)
     if timing is None:
         timing = run.align(base_path, plan.text)
-    elif not timing.source.startswith(_VENDOR_TIMINGS):
+    elif not timing.source.startswith(VENDOR_TIMINGS):
         run.friction.want(Need.word_timings, "forced aligner on the finished audio", via="aligner")
     if timing is None or not timing.words:
-        raise _Failed(SynthStatus.error, "the warp needs word times, and none could be made")
+        run.friction.want(
+            Need.word_timings, "none: the audio cannot be warped", reason=FrictionReason.missing,
+            offered="no word times in the answer",
+        )  # fmt: skip
+        raise _Failed(SynthStatus.error, "the warp needs word times, and there are none")
 
     c0, t0 = time.process_time(), time.perf_counter()
     try:

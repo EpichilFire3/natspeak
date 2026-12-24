@@ -148,6 +148,12 @@ _CODE_WORDS = {_nfc(w) for w in ("otp", "pin", "cvv", "ओटीपी", "पि
 _PHONE_RE = re.compile(
     r"(?<![\d₹$.,/:])(?<!\d[ -])(?:\+\s?[9९૯][1१૧][\s-]?)?[6-9६-९૬-૯]\d{4}[\s-]?\d{5}(?![\d/:]|[.,]\d)"
 )
+# Toll-free (1800, 1860) and landline numbers with their STD code (022 4100 8800): read digit by digit.
+_SERVICE_PHONE_RE = re.compile(
+    r"(?<![\d₹$.,/:])(?<!\d[ -])"
+    r"(?:[1१૧][8८૮][06०६૦૬][0०૦][\s-]?\d{3}[\s-]?\d{3,4}|[0०૦]\d{2,4}[\s-]\d{3,4}[\s-]?\d{3,4})"
+    r"(?![\d/:]|[.,]\d)"
+)
 _LATIN = "A-Za-z"
 _ORDINAL_SUFFIX = re.compile(r"(?:st|nd|rd|th)(?![A-Za-z])")
 _AMPM = re.compile(r"\s*([AaPp])\.?\s?[Mm](?![A-Za-z])")
@@ -165,7 +171,7 @@ def spoken_tokens(text: str, language: str) -> list[SpokenToken]:
     abbreviations = ABBREVIATIONS[lang]
     pattern = "|".join(re.escape(a) for a in sorted(abbreviations, key=len, reverse=True))
     found = {m.start(): m for m in re.finditer(rf"(?<![{DEVA}\u0a80-\u0aff{_LATIN}])(?:{pattern})", text)}
-    phones = [m.span() for m in _PHONE_RE.finditer(text)]
+    phones = [m.span() for pattern in (_PHONE_RE, _SERVICE_PHONE_RE) for m in pattern.finditer(text)]
     tokens = list(TOKEN_RE.finditer(text))
     out: list[SpokenToken] = []
 

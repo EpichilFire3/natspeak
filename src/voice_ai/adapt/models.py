@@ -50,6 +50,7 @@ class Lever(StrEnum):
     grouping = "grouping"
     punctuation = "punctuation"
     say_twice = "say_twice"
+    rephrase = "rephrase"  # another spoken form of a value the recogniser missed
     pace_request = "pace_request"
     pause_markup = "pause_markup"
     stitch_span = "stitch_span"
@@ -70,11 +71,16 @@ class Need(StrEnum):
     word_timings = "word_timings"
     pronunciation = "pronunciation"
     seed = "seed"
+    clean_ending = "clean_ending"  # a clip that does not stop in the middle of a sound
 
 
+VENDOR_TIMINGS = ("synthetic", "elevenlabs")  # providers whose answers carry word or character times
 Evidence = Literal["measured", "cited", "assumed"]
 RateUnit = Literal["digits_s", "syllables_s"]
-TEXT_LEVERS = frozenset({Lever.spoken_forms, Lever.grouping, Lever.punctuation, Lever.say_twice})
+TEXT_LEVERS = frozenset(
+    {Lever.spoken_forms, Lever.grouping, Lever.punctuation, Lever.say_twice, Lever.rephrase}
+)
+OnMiss = Literal["rephrase", "slow"]  # what a recogniser miss leads to (design section 5)
 
 
 def group_sizes(n: int) -> list[int]:
@@ -146,6 +152,7 @@ class SpanTarget(_Model):
     emphasis: bool = False
     evidence: Evidence = "assumed"
     source: str = ""
+    pause_gates: bool = True  # False: a measured target's missed pauses are reported, only its rate gates
 
     @property
     def gates(self) -> bool:
@@ -170,6 +177,7 @@ class ShapedSpan(_Model):
     units: int = Field(default=0, ge=0)  # digits or syllables, counted as target.rate_unit says
     target: SpanTarget
     handled: bool = True  # False: no spoken form or no target; the source text was passed through
+    form: int = Field(default=0, ge=0)  # which of `text.spoken.variants` is used; 0 is the first choice
 
     @model_validator(mode="after")
     def _ordered(self):
@@ -333,6 +341,7 @@ class StopReason(StrEnum):
     max_cost = "max_cost"
     max_latency = "max_latency"
     no_more_levers = "no_more_levers"
+    no_more_alternatives = "no_more_alternatives"  # every other way to say the missed value has been tried
     failed = "failed"  # no attempt produced audio
 
 
@@ -345,6 +354,7 @@ class Trace(_Model):
     attempts: list[Attempt] = Field(default_factory=list)
     chosen: int | None = None  # index into attempts
     stop_reason: StopReason
+    on_readback_miss: OnMiss | None = None  # set by the loop; None for an open-loop trace
     friction: list[FrictionEvent] = Field(default_factory=list)
 
     @model_validator(mode="after")

@@ -92,7 +92,8 @@ def _norm(kind: str, language: str) -> tuple[float, int, str] | None:
         return None
     source = (
         f"data/norms/human_norms.json {language}: number-word rate {rp} (n={rate['n']}), "
-        f"comma pause {pp} (n={comma['n']})"
+        f"comma pause {pp} of pauses made (n={comma['n']}). Readers of encyclopedic text (FLEURS), not "
+        "call-centre speech; the pause length is measured, that one belongs here is assumed"
     )
     return float(rate[rp]), round(comma[pp]), source
 
@@ -143,4 +144,5 @@ def target_for(
         emphasis=base.get("emphasis", False),
         evidence=evidence,
         source=source,
+        pause_gates=cfg["norms"]["pause_gates"],
     )

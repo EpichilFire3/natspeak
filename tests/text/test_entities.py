@@ -565,3 +565,60 @@ def test_words_that_resemble_numbers(value, heard, found):
 def test_what_may_stand_inside_an_address(heard, found):
     assert match("address", "Flat 12, Kamal Road", heard, "en-IN").found is found
     assert not match("address", "Flat 12, 4th floor, Kamal Road", heard, "en-IN").found
+
+
+@pytest.mark.parametrize(
+    "heard,language",
+    [
+        ("બાર વાગ્યે પંચાવન મિનિટ", "gu-IN"),
+        ("સમય બપોરે બાર વાગ્યે પંચાવન મિનિટે છે", "gu-IN"),
+        ("बारह बजे पचपन मिनट", "hi-IN"),
+        ("बारा वाजता पंचावन्न मिनिटे", "mr-IN"),
+    ],
+)
+def test_minutes_said_after_the_clock_word(heard, language):
+    assert match("time", "12:55", heard, language).found
+    assert not match("time", "12:00", heard, language).found
+    assert not match("time", "12:45", heard, language).found
+
+
+@pytest.mark.parametrize(
+    "heard", ["पाँच बजे दस मिनट पहले आइए", "પાંચ વાગ્યે, દસ મિનિટ લાગશે", "पाच वाजता दहा लोक"]
+)
+def test_minutes_that_count_something_else_are_not_the_time(heard):
+    assert match("time", "05:00", heard, "hi-IN").found
+    assert not match("time", "05:10", heard, "hi-IN").found
+
+
+@pytest.mark.parametrize(
+    "heard",
+    [
+        "eighteen hundred, one zero six, zero seven zero",
+        "Call eighteen hundred one zero six zero seven zero.",
+        "one eight zero zero, one hundred six, zero seventy",
+        "अठारह सौ एक शून्य छ शून्य सात शून्य",
+        "अठराशे एक शून्य सहा शून्य सात शून्य",
+        "અઢારસો એક શૂન્ય છ શૂન્ય સાત શૂન્ય",
+        "અઢારસો, એકસો છ, શૂન્ય સિત્તેર",
+    ],
+)
+def test_a_number_read_in_groups(heard):
+    for kind in ("phone", "code"):
+        assert match(kind, "1800106070", heard, "en-IN").found, kind
+        assert not match(kind, "1800106071", heard, "en-IN").found, kind
+        assert not match(kind, "1800160070", heard, "en-IN").found, kind
+
+
+@pytest.mark.parametrize("six", ["छ", "छह", "छः", "छे"])
+def test_hindi_six_in_its_spellings(six):
+    assert match("code", "46", f"कोड चार {six}", "hi-IN").found
+    assert match("quantity", "6", f"{six} किस्तें बाकी हैं", "hi-IN").found
+
+
+@pytest.mark.parametrize(
+    "value,heard",
+    [("0000-10-09", "નવ બાય દસ"), ("2027-10-09", "તારીખ શૂન્ય નવ બાય દસ બાય બે હજાર સત્તાવીસ છે")],
+)
+def test_nine_by_ten_is_not_a_date(value, heard):
+    """A vendor's misreading of a slash date: a listener would hear no date in it, so it stays a miss."""
+    assert not match("date", value, heard, "gu-IN").found
