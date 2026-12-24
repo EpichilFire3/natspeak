@@ -12,12 +12,16 @@ else (network, 5xx, a bad key, no credit, a rate limit) is returned but not stor
 from __future__ import annotations
 
 import copy
+import fcntl
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -154,7 +158,7 @@ class CacheStore:
 
 
 def _in_store(provider: Provider, store: CacheStore) -> Provider:
-    """A provider that keeps unreadable answers (Gemini speech) made to keep them in this store, by its mode.
+    """A provider that keeps unreadable answers (every HTTP adapter) set to keep them here, by this mode.
 
     Left alone it follows the global settings, so a redraw store would be given the first draw's unreadable
     answer back as if it were its own.
@@ -168,12 +172,38 @@ def _in_store(provider: Provider, store: CacheStore) -> Provider:
     return bound
 
 
+@contextmanager
+def _one_at_a_time(store: CacheStore, digest: str) -> Iterator[None]:
+    """Hold the lock of one request, against other threads and processes. Other requests have other locks.
+
+    The file is removed after use, so whoever waited on it must check that it is still the one on disk.
+    """
+    store.root.mkdir(parents=True, exist_ok=True)
+    path = store.root / f".{digest}.lock"
+    while True:
+        with path.open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes, also after a crash
+            try:
+                current = os.path.samestat(os.fstat(lock.fileno()), path.stat())
+            except FileNotFoundError:
+                current = False
+            if not current:
+                continue
+            try:
+                yield
+            finally:
+                path.unlink(missing_ok=True)
+            return
+
+
 def cached_synth(
     provider: Provider, req: SynthRequest, store: CacheStore, guard: CostGuard | None = None
 ) -> SynthResult:
     """Synthesise through the cache. Every vendor call is checked against the spend caps first.
 
-    `guard` defaults to one built from the settings, with its ledger in the store's root.
+    `guard` defaults to one built from the settings, with its ledger in the store's root. Of several identical
+    requests at the same moment, one calls the vendor and the others wait for its stored answer (not in live
+    mode, where each one calls).
     """
     digest = request_hash(req, adapter_version(provider))
     if is_offline(provider):
@@ -184,17 +214,48 @@ def cached_synth(
             return hit
         if store.mode == "replay":
             raise CacheMiss(req.provider, digest, store.root)
+        with _one_at_a_time(store, digest):
+            return store.get(req.provider, digest) or _paid_synth(provider, req, store, guard, digest)
+    return _paid_synth(provider, req, store, guard, digest)
 
-    from ..cost.guard import CostGuard, billed_chars
-    from ..providers._http import MissingKey
+
+def _paid_synth(
+    provider: Provider, req: SynthRequest, store: CacheStore, guard: CostGuard | None, digest: str
+) -> SynthResult:
+    """Call the vendor and store the answer. The ledger gets one row for each time the request is sent."""
+    from ..cost.guard import CostGuard, OverBudget, billed_chars
+    from ..providers._http import MissingKey, may_resend
 
     provider = _in_store(provider, store)
+    if hasattr(provider, "_reads_kept") and provider._reads_kept(provider._kept(req)):
+        return _stored(provider.synth(req), req, store, digest)  # paid for earlier: nothing is sent
     if guard is None:
         guard = CostGuard.from_settings(store.root / "ledger.jsonl")
     n_chars = billed_chars(provider, req)
     cost = max(guard.estimate(provider.name, req.model, n_chars), provider.estimate_cost(req))
-    reservation = guard.reserve(provider.name, req.model, n_chars, cost, digest)
+    reservation: str | None = guard.reserve(provider.name, req.model, n_chars, cost, digest)
+
+    def settle(status: str) -> None:
+        # A failed call may still be billed, so only a clear refusal counts as free.
+        free = status in (SynthStatus.rejected.value, "not sent")
+        chars, charged = (0, 0.0) if free else (n_chars, cost)
+        try:
+            guard.settle(reservation, provider.name, req.model, chars, charged, status, digest)
+        except OSError as e:  # the reservation still counts, so keep the answer that was paid for
+            warnings.warn(f"could not settle {guard.ledger_path}: {e}", stacklevel=3)
+
+    def next_send(code: int) -> bool:
+        nonlocal reservation
+        settle(SynthStatus.rejected.value if code < 500 else SynthStatus.error.value)
+        reservation = None
+        try:
+            reservation = guard.reserve(provider.name, req.model, n_chars, cost, digest)
+        except OverBudget:
+            return False
+        return True
+
     status = "crashed"
+    counting = may_resend.set(next_send)
     try:
         result = provider.synth(req)
         status = result.status.value
@@ -205,13 +266,14 @@ def cached_synth(
         status = "not sent"
         raise
     finally:
-        # A failed call may still be billed, so only a clear refusal counts as free.
-        free = status in (SynthStatus.rejected.value, "not sent")
-        chars, charged = (0, 0.0) if free else (n_chars, cost)
-        try:
-            guard.settle(reservation, provider.name, req.model, chars, charged, status, digest)
-        except OSError as e:  # the reservation still counts, so keep the answer that was paid for
-            warnings.warn(f"could not settle {guard.ledger_path}: {e}", stacklevel=2)
+        may_resend.reset(counting)
+        if reservation is not None:  # None: the last answer is in the ledger already
+            settle(status)
+    return _stored(result, req, store, digest)
+
+
+def _stored(result: SynthResult, req: SynthRequest, store: CacheStore, digest: str) -> SynthResult:
+    """The result as the cache holds it, or as it is when it is not one to keep."""
     if result.status is SynthStatus.error or (
         result.status is SynthStatus.rejected and result.error_code not in REQUEST_REFUSED_CODES
     ):

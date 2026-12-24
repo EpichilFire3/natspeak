@@ -7,6 +7,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,10 @@ from ._common import failed, request_hash, resolve_out_dir, sha256_file, write_w
 
 TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 MAX_WAIT_S = 30.0
+SERVER_ERROR_SENDS = 2
+# Asked before a request is sent again, with the status code of the answer so far. It writes that send in the
+# ledger and says whether the budget allows another. `cached_synth` sets it.
+may_resend: ContextVar[Callable[[int], bool] | None] = ContextVar("may_resend", default=None)
 _BAD_VALUE = (ValueError, TypeError, LookupError, AttributeError, OverflowError)
 
 
@@ -71,7 +76,9 @@ def redact(text: str, secrets: Iterable[str] = (), min_length: int = 1) -> str:
 class Http:
     """POSTs with backoff on 429 and 5xx. Other answers come back at once.
 
-    Network failures are not retried: the vendor may already have billed the request.
+    A 429 is turned away unbilled, so it may use every attempt. No vendor page we have says whether a 5xx is
+    billed, so a request is sent again after a 5xx only once. Network failures are not retried: the vendor may
+    already have billed the request.
     """
 
     client: httpx.Client
@@ -81,12 +88,16 @@ class Http:
 
     def post(self, url: str | httpx.URL, *, secret: str, **kw) -> str:
         """The body of a 2xx answer. Anything else raises VendorError. Neither contains `secret`."""
+        ask, server_errors = may_resend.get(), 0
         for attempt in range(self.max_attempts):
             try:
                 r = self.client.post(url, **kw)
             except httpx.HTTPError as e:
                 raise VendorError(redact(f"{type(e).__name__}: {e}", [secret])) from None
+            server_errors += r.status_code >= 500
             if not (r.status_code == 429 or r.status_code >= 500) or attempt + 1 == self.max_attempts:
+                break
+            if server_errors >= SERVER_ERROR_SENDS or (ask and not ask(r.status_code)):
                 break
             wait = self.base_delay_s * 2**attempt
             try:
@@ -142,16 +153,30 @@ class HttpProvider:
     def _timing(self, req: SynthRequest, body: dict) -> Timing | None:
         return None
 
+    def _kept(self, req: SynthRequest) -> Path:
+        """Where an answer waits until it has been read. `cached_synth` puts it in its own store."""
+        digest = request_hash(req, self.adapter_version)
+        return Path(get_settings().cache_dir) / self.name / f"{digest}.unreadable.json"
+
+    def _reads_kept(self, kept: Path) -> bool:
+        return get_settings().kit_cache_mode != "live" and kept.exists()
+
     def synth(self, req: SynthRequest) -> SynthResult:
         """Unusable credentials raise MissingKey; every other outcome is a result.
 
         A parameter we cannot send is `error`, not `rejected`: the vendor never saw it. If only the timings
         are unreadable, the result is still `ok`, with the reason in `error_detail`.
+
+        An answer we cannot read is paid for, so it stays in the cache folder as
+        <provider>/<hash>.unreadable.json, and asking again reads that file instead of calling. Delete it, or
+        use live mode, to call anew.
         """
         key = request_hash(req, self.adapter_version)
+        kept = self._kept(req)
+        reread = self._reads_kept(kept)
         t0 = time.perf_counter()
         try:
-            text = self._call(req)
+            text = kept.read_text("utf-8") if reread else self._call(req)
         except VendorError as e:
             refused = e.code is not None and 400 <= e.code < 500
             status = SynthStatus.rejected if refused else SynthStatus.error
@@ -161,6 +186,9 @@ class HttpProvider:
         latency = _ms(t0)
 
         # Save the answer before reading it: it is paid for even if we cannot decode it.
+        if not reread:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(text, "utf-8")
         folder = resolve_out_dir(self.out_dir)
         folder.mkdir(parents=True, exist_ok=True)
         path, raw = folder / f"{key}.wav", folder / f"{key}.response.json"
@@ -171,10 +199,12 @@ class HttpProvider:
             if not len(audio):
                 raise ValueError("the audio is empty")
         except (*_BAD_VALUE, sf.LibsndfileError) as e:
-            detail = f"could not read the answer: {type(e).__name__}: {e}"
+            detail = (f"could not read the answer, kept in {kept} (delete that file to call anew): "
+                      f"{type(e).__name__}: {e}")
             result = failed(key, SynthStatus.error, redact(detail), 200, latency)
             return result.model_copy(update={"raw_response_path": raw})
         write_wav(path, audio, sr)
+        kept.unlink(missing_ok=True)
 
         timing, note = None, None
         try:

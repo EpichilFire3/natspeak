@@ -3,12 +3,15 @@
     uv run python scripts/check_keys.py            # check everything that is filled in
     uv run python scripts/check_keys.py --watch    # re-check every 20 s until Ctrl-C
 
-Every call is free except Sarvam, whose check synthesises six characters (about ₹0.02).
+Every call is free except Sarvam, whose check synthesises six characters (about ₹0.02). With --watch that
+check runs once, then again only when the key in .env changes.
 """
 
 from __future__ import annotations
 
 import base64
+import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -17,6 +20,7 @@ import httpx
 
 ENV = Path(__file__).resolve().parents[1] / ".env"
 TIMEOUT = httpx.Timeout(30.0)
+SECRETS: set[str] = set()  # every key read so far, so one replaced in .env during --watch stays hidden
 
 
 def read_env() -> dict[str, str]:
@@ -29,11 +33,24 @@ def read_env() -> dict[str, str]:
             continue
         k, v = line.split("=", 1)
         out[k.strip()] = v.strip().strip('"').strip("'")
+    SECRETS.update(v for k, v in out.items() if v and re.search("KEY|TOKEN|SECRET|PASSWORD", k.upper()))
+    if out.get("KAGGLE_KEY"):  # as it is sent in the login header
+        pair = f"{out.get('KAGGLE_USERNAME', '')}:{out['KAGGLE_KEY']}"
+        SECRETS.add(base64.b64encode(pair.encode()).decode())
     return out
 
 
+def mask(text: str) -> str:
+    """Hide every key and token from .env, whichever vendor's it is, also as JSON or repr would show it."""
+    forms = {f for s in SECRETS for f in (s, json.dumps(s)[1:-1], repr(s)[1:-1], repr(s.encode())[2:-1])}
+    forms |= {f.replace("/", "\\/") for f in forms}
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "<key>")
+    return text
+
+
 def _short(r: httpx.Response) -> str:
-    body = r.text[:160].replace("\n", " ")
+    body = mask(r.text)[:160].replace("\n", " ")  # masked first: a key cut in half would not be found
     return f"HTTP {r.status_code}: {body}"
 
 
@@ -132,7 +149,11 @@ CHECKS = [
 ]
 
 
-def run_once() -> dict[str, str]:
+PAID = {"Sarvam"}
+
+
+def run_once(paid_seen: dict[str, tuple[str, str]] | None = None) -> dict[str, str]:
+    """Status per service. --watch passes `paid_seen`: the last key and status of each paid check."""
     env = read_env()
     results: dict[str, str] = {}
     for label, var, fn in CHECKS:
@@ -140,12 +161,18 @@ def run_once() -> dict[str, str]:
         if not key:
             results[label] = "--   empty"
             continue
+        seen = (paid_seen or {}).get(label)
+        if seen and seen[0] == key:
+            results[label] = f"{seen[1]} (not re-run: paid check, same key)"
+            continue
         try:
-            results[label] = fn(key).replace(key, "<key>")
+            results[label] = mask(fn(key))
         except Exception as exc:  # noqa: BLE001 - report any failure without the key
-            results[label] = f"FAIL {type(exc).__name__}: {str(exc).replace(key, '<key>')[:160]}"
+            results[label] = f"FAIL {type(exc).__name__}: {mask(str(exc))[:160]}"
+        if paid_seen is not None and label in PAID:
+            paid_seen[label] = (key, results[label])
     try:
-        results["Kaggle"] = kaggle(env)
+        results["Kaggle"] = mask(kaggle(env))
     except Exception as exc:  # noqa: BLE001
         results["Kaggle"] = f"FAIL {type(exc).__name__}"
     return results
@@ -153,8 +180,11 @@ def run_once() -> dict[str, str]:
 
 def main() -> None:
     watch = "--watch" in sys.argv
+    paid_seen: dict[str, tuple[str, str]] | None = {} if watch else None
+    if watch:
+        print("Sarvam's check is paid (about ₹0.02): it runs once, then only when its key changes")
     while True:
-        res = run_once()
+        res = run_once(paid_seen)
         print(time.strftime("%H:%M:%S"))
         for label, status in res.items():
             print(f"  {label:<13} {status}")

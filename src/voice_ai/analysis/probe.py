@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 REPEAT_PARAM = "_repeat"  # marks repeated default runs in probe.csv; never sent to a vendor
 # These say something about the account, not about the parameter.
 ACCOUNT_CODES = frozenset({401, 402, 403, 407, 408, 429})
+STOP_CODES = frozenset({401, 402, 403, 429})  # bad key, no credit, rate limit: later calls would fail too
 
 UNITS = {
     "duration_s": "s", "speech_s": "s", "phonated_s": "s", "pause_count": "", "pause_total_s": "s",
@@ -642,6 +643,10 @@ def _write_csv(rows: Sequence[ProbeRow], path: Path) -> None:
         writer.writerows(r.model_dump(mode="json") for r in rows)
 
 
+class ProbeStopped(RuntimeError):
+    """A vendor refused the account, not the request, so no further call is made."""
+
+
 def _outcome(call: ProbeCall, provider: Any, store: CacheStore, guard: CostGuard | None,
              syllables: int | None) -> Outcome:
     """Synthesise and measure. Any failure becomes a problem text; the probe goes on."""
@@ -681,6 +686,7 @@ def run_probe(
 
     `provider_override` runs only that provider, using its section of the plan (`offline_targets`
     included). `guard` covers every request; pass one to raise the caps. A dry run writes nothing.
+    A vendor that answers 401, 402, 403 or 429 stops the run with ProbeStopped, and no result is written.
     """
     from ..cache.store import CacheStore
     from ..cost.guard import CostGuard
@@ -730,7 +736,14 @@ def run_probe(
             continue
         if call.repeat not in stores:
             stores[call.repeat] = CacheStore(store.root / "_repeats" / str(call.repeat), store.mode)
-        outcomes.append(_outcome(call, provider, stores[call.repeat], guard, syllables[call.item.id]))
+        done = _outcome(call, provider, stores[call.repeat], guard, syllables[call.item.id])
+        if done.result and done.result.error_code in STOP_CODES:
+            raise ProbeStopped(
+                f"the probe stopped at request {len(outcomes) + 1} of {len(calls)}: {provider.name} answered "
+                f"{done.problem}. Nothing more was sent and no result was written. The answers so far are in "
+                "the cache; once this is fixed, run the same command again to go on"
+            )
+        outcomes.append(done)
 
     rows: list[ProbeRow] = []
     judgements: list[Judgement] = []
@@ -984,7 +997,11 @@ class StudyGuard:
         if cap is not None and self.spent().get(provider, (0, 0.0))[1] + cost_inr > cap:
             raise OverBudget(f"the study's cap of INR {cap} for {provider} is reached")
         own = self.own.reserve(provider, model, chars, cost_inr, request_hash)
-        key = self.shared.reserve(provider, model, chars, cost_inr, request_hash)
+        try:
+            key = self.shared.reserve(provider, model, chars, cost_inr, request_hash)
+        except BaseException:  # nothing will be sent
+            self.own.settle(own, provider, model, 0, 0.0, "not sent", request_hash)
+            raise
         self._ids[key] = own
         return key
 
@@ -998,7 +1015,8 @@ def collect(calls: Sequence[StudyCall], providers: dict[str, Any], store: CacheS
             guard: Any, transcriber: Any = None, log: Callable[[str], None] = print) -> list[dict[str, Any]]:
     """Synthesise, measure and (for values and pauses) transcribe each call. One record per call.
 
-    A provider is stopped at its first 402 or 429 and at a spending cap; cached answers still load.
+    A provider is stopped at its first 401, 402, 403 or 429 and at a spending cap; cached answers still load.
+    The transcriber is stopped at those codes too, and the clips after that have no transcript.
     """
     from ..audio import read_wav, sha256_file
     from ..cache.store import CacheMiss, CacheStore, cached_synth
@@ -1030,7 +1048,7 @@ def collect(calls: Sequence[StudyCall], providers: dict[str, Any], store: CacheS
         if result.status is not SynthStatus.ok or result.audio_path is None:
             log(f"{r.provider} {r.model} {c.item} {c.variant}: {result.status.value} {result.error_code} "
                 f"{(result.error_detail or '')[:300]}")
-            if result.error_code in (401, 402, 403, 429):
+            if result.error_code in STOP_CODES:
                 stopped[r.provider] = f"HTTP {result.error_code}"
                 log(f"stop {r.provider}: HTTP {result.error_code}")
             continue
@@ -1047,6 +1065,9 @@ def collect(calls: Sequence[StudyCall], providers: dict[str, Any], store: CacheS
                 words = words or [(w.text, w.start, w.end) for w in heard.words]
             except Exception as e:  # noqa: BLE001 - a cap or a refusal must not lose the clips
                 log(f"stt {c.item} {c.variant}: {type(e).__name__}: {str(e)[:200]}")
+                if getattr(e, "code", None) in STOP_CODES:
+                    transcriber = None
+                    log(f"stop the transcriber: HTTP {e.code}")
         if c.section == "punct":
             rec["pause_s"] = boundary_pause(audio, sr, words, c.boundary)
     return records

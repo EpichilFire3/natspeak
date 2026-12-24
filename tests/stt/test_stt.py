@@ -290,7 +290,7 @@ def test_server_errors_are_retried_then_charged(clip, tmp_path):
     route = respx.post(GROQ_URL).respond(503, json={"error": {"message": "busy", "type": "x"}})
     with pytest.raises(VendorError, match="busy"):
         get_transcriber("groq", sleep=waits.append).transcribe(clip, "hi-IN")
-    assert route.call_count == 4 and waits == [1.0, 2.0, 4.0]
+    assert route.call_count == 2 and waits == [1.0]
     assert ledger(tmp_path)[-1]["cost_inr"] > 0
 
 

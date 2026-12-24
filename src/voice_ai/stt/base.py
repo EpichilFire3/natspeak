@@ -32,8 +32,8 @@ from voice_ai.audio import read_wav, sha256_file
 from voice_ai.cache.store import CacheDamaged, CacheMiss, CacheStore, _canonical
 from voice_ai.config import get_settings
 from voice_ai.contracts.models import Language
-from voice_ai.cost.guard import CostGuard, load_prices
-from voice_ai.providers._http import TIMEOUT, Http, VendorError
+from voice_ai.cost.guard import CostGuard, OverBudget, load_prices
+from voice_ai.providers._http import TIMEOUT, Http, VendorError, may_resend
 
 LANGUAGES = get_args(Language)
 _UNREADABLE = (ValueError, TypeError, LookupError, AttributeError)
@@ -202,11 +202,32 @@ class HttpTranscriber:
         self, store: CacheStore, digest: str, model: str, cost: float, wav: bytes, language: str,
         params: dict[str, Any],
     ) -> tuple[str, float, float]:
-        """Send the clip inside a reservation. Gives the answer, the latency in ms and the cost in INR."""
+        """Send the clip inside a reservation. Gives the answer, the latency in ms and the cost in INR.
+
+        The ledger gets one row for each time the clip is sent, and the caps are checked before each.
+        """
         guard = self.guard or CostGuard.from_settings(store.root / "ledger.jsonl")
         ledger_name = f"{self.name}_stt"
-        reservation = guard.reserve(ledger_name, model, 0, cost, digest)
+        reservation: str | None = guard.reserve(ledger_name, model, 0, cost, digest)
+
+        def settle(charged: float, status: str) -> None:
+            try:
+                guard.settle(reservation, ledger_name, model, 0, charged, status, digest)
+            except OSError as e:  # the reservation still counts, so keep the answer that was paid for
+                warnings.warn(f"could not settle {guard.ledger_path}: {e}", stacklevel=3)
+
+        def next_send(code: int) -> bool:
+            nonlocal reservation
+            settle(*((0.0, "rejected") if code < 500 else (cost, "error")))
+            reservation = None
+            try:
+                reservation = guard.reserve(ledger_name, model, 0, cost, digest)
+            except OverBudget:
+                return False
+            return True
+
         charged, status = cost, "crashed"
+        counting = may_resend.set(next_send)
         t0 = time.perf_counter()
         try:
             raw = self._send(wav, model, language, params)
@@ -227,10 +248,9 @@ class HttpTranscriber:
             charged, status = 0.0, "not sent"
             raise
         finally:
-            try:
-                guard.settle(reservation, ledger_name, model, 0, charged, status, digest)
-            except OSError as e:  # the reservation still counts, so keep the answer that was paid for
-                warnings.warn(f"could not settle {guard.ledger_path}: {e}", stacklevel=2)
+            may_resend.reset(counting)
+            if reservation is not None:  # None: the last answer is in the ledger already
+                settle(charged, status)
 
 
 def _digest(request: dict[str, Any]) -> str:

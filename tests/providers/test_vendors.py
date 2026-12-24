@@ -90,12 +90,13 @@ def test_429_and_5xx_are_retried_with_backoff(tmp_path, wav_bytes, sleeps):
 
 
 @respx.mock
-@pytest.mark.parametrize(("code", "status"), [(500, "error"), (429, "rejected")])
-def test_retries_run_out(tmp_path, sleeps, code, status):
+@pytest.mark.parametrize(
+    ("code", "status", "waits"), [(500, "error", [1.0]), (429, "rejected", [1.0, 2.0, 4.0])])
+def test_retries_run_out(tmp_path, sleeps, code, status, waits):
     route = respx.post(sarvam.URL).respond(code, json=BAD_PITCH)
     r = SarvamProvider(tmp_path, sleep=sleeps.append).synth(req())
     assert (r.status, r.error_code) == (status, code)
-    assert route.call_count == 4 and sleeps == [1.0, 2.0, 4.0]
+    assert route.call_count == len(waits) + 1 and sleeps == waits
 
 
 @respx.mock
