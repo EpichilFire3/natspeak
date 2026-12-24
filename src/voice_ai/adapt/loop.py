@@ -8,13 +8,17 @@ first synthesis always is). A recogniser says what a call will cost with `estima
 that, the dearest call so far is assumed. Latency cannot be known before a call, so `max_latency_s` is judged
 by earlier ones and may be passed by one call. The measured `latency_ms` and `cpu_s` differ between runs, so
 with a latency cap set even a warm rerun may stop elsewhere.
+
+`when_no_rephrase="redraw"`: where the policy has no other plan for what failed (no other way to say a missed
+value, or a failed gate with no higher level allowed), the last plan is drawn again, as a new vendor take
+under the same budget. `redraws` names those attempts and why each was made. The default, "stop", ends there.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from voice_ai.adapt.checks import evaluate
 from voice_ai.adapt.friction import append as append_friction
@@ -46,6 +50,7 @@ if TYPE_CHECKING:
 LOOP_SEED = 0  # the noise seed of the loop's channel; a scorer must use another
 LENGTH_SLACK = 1.1  # a plan predicted this far over the length cap is not realised
 REFUSED = "over budget"  # how the realiser's failed attempt words a spend cap's refusal
+WhenNoRephrase = Literal["stop", "redraw"]
 
 
 # The policy and the realiser are looked up when called, so tests can stand in for them.
@@ -111,14 +116,19 @@ def adapt(
     guard: CostGuard | None = None,
     only_plan: Plan | None = None,
     on_readback_miss: OnMiss | None = None,
+    max_level: Level | None = None,
+    when_no_rephrase: WhenNoRephrase = "stop",
 ) -> AdaptResult:
     """Say one utterance, doing as little as the checks allow.
 
     With `only_plan` (the redraw control) that plan alone is drawn again and again (`draw` 0, 1, 2, ...)
     under the same checks, stopping rules, budget and selector. The plain reading is still made once, outside
     the attempts, as the length reference. `on_readback_miss` overrides the config's setting (see
-    `adapt.policy`); the one used is written in the trace.
+    `adapt.policy`); the one used is written in the trace. No plan above `max_level` is made: `Level.text`
+    keeps every delivery lever off, whichever gate fails. `when_no_rephrase`: see the top of this file.
     """
+    if when_no_rephrase not in get_args(WhenNoRephrase):
+        raise ValueError(f"when_no_rephrase is 'stop' or 'redraw', not {when_no_rephrase!r}")
     on_miss = _readback_setting(on_readback_miss)
     budget = budget or Budget()
     out = Path(out_dir) / _safe(utterance.id)
@@ -127,7 +137,7 @@ def adapt(
     timings: list[Timing | None] = []
     friction: list[FrictionEvent] = []
     baseline: float | None = None
-    start_rung = 2 if context.repeat_requests >= 2 else int(context.repeat_requests == 1 or context.slow_pace)
+    start_rung = _start_rung(context)
     unaffordable = False
 
     def realise(plan: Plan, index: int, folder: Path, previous=None, draw: int = 0):
@@ -158,6 +168,13 @@ def adapt(
         plan = _plan_for(
             utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss
         )
+        if plan is not None and max_level is not None and plan.level > max_level:
+            plan = None
+        if plan is None and only_plan is None and when_no_rephrase == "redraw":
+            last = attempts[-1]
+            # Where the context starts higher, the plain reading is a reference, not a candidate to redraw.
+            if (last.plan.level or not start_rung) and _redraw_reason(last):
+                plan = last.plan
         if plan is None:
             if len(attempts) >= budget.max_attempts:  # both limits are spent; say the budget's
                 stop = StopReason.max_attempts
@@ -175,7 +192,8 @@ def adapt(
         previous = None
         if only_plan is None and (best := _best(attempts, context)) is not None:
             previous = (attempts[best], timings[best])
-        draw = index if only_plan is not None else 0
+        # The first take of a plan is draw 0; a plan comes back only to be drawn again.
+        draw = index if only_plan is not None else sum(plan == a.plan for a in attempts)
         attempt, timing, events = realise(plan, index, out, previous, draw)
         attempts.append(attempt.model_copy(update={"index": index, "draw": draw}))
         timings.append(timing)
@@ -228,6 +246,22 @@ def _plan_for(
     plan = _next_plan(utterance, context, list(attempts), caps, on_readback_miss=on_miss, **vendor)
     # The same plan again would only return the same cached audio.
     return None if plan is not None and any(plan == a.plan for a in attempts) else plan
+
+
+def _redraw_reason(last: Attempt) -> str | None:
+    """Why the plan of `last` is worth another take, or None: it was refused, or nothing in it failed."""
+    if last.audio_path is None or last.scorecard is None:
+        return None
+    if any(c.gate and not c.passed and c.tier < CheckTier.recogniser for c in last.scorecard.checks):
+        return "redraw_signal_gate"
+    if any(s.correct is False for s in last.scorecard.spans):
+        return "redraw_no_rephrase"
+    return None
+
+
+def redraws(trace: Trace) -> dict[int, str]:
+    """{attempt index: reason} for each attempt `when_no_rephrase="redraw"` added to an adaptive trace."""
+    return {a.index: _redraw_reason(trace.attempts[a.index - 1]) for a in trace.attempts if a.draw}
 
 
 def _too_long(plan: Plan, context: ListenerContext, baseline: float | None) -> bool:
@@ -304,14 +338,27 @@ def _playable(attempts: list[Attempt], context: ListenerContext) -> list[int]:
     return fits or with_audio
 
 
+def _start_rung(context: ListenerContext) -> int:
+    return 2 if context.repeat_requests >= 2 else int(context.repeat_requests == 1 or context.slow_pace)
+
+
 def _best(attempts: list[Attempt], context: ListenerContext) -> int | None:
-    """Most spans matched, then fewest failed gates, then shortest, then earliest."""
+    """Most spans matched, then fewest failed gates, then shortest, then earliest.
+
+    After a start at level 1, the plain reading is chosen only if more spans were heard in it than in every
+    rewritten attempt, and a tie goes to the earliest of those: the plain reading is nearly always the
+    shortest, so it would win every tie, a miss no wording can mend included.
+    """
+    from_text = _start_rung(context) == 1
 
     def key(i: int):
         card = attempts[i].scorecard
         if card is None:
-            return (0, 0, attempts[i].duration_s or 0.0, i)
+            plain = attempts[i].plan.level is Level.default
+            return (0, plain, i) if from_text else (0, 0, attempts[i].duration_s or 0.0, i)
         matched = sum(s.correct is True for s in card.spans)
+        if from_text:
+            return (-matched, attempts[i].plan.level is Level.default, i)
         failed = sum(c.gate and not c.passed for c in card.checks)
         return (-matched, failed, card.duration_s, i)
 

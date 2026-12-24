@@ -552,6 +552,16 @@ def bench_run(
     ] = None,
     retry_errors: Annotated[bool, typer.Option(help="Redo conditions that gave no audio.")] = False,
     keep_failures: Annotated[bool, typer.Option(help="Record cache misses, caps, STT errors.")] = False,
+    adaptive_start: Annotated[
+        int, typer.Option(help="Level adaptive first puts to its recogniser: 0 (as written) or 1.")
+    ] = 0,
+    length_cap: Annotated[
+        float | None, typer.Option(help="Longest audio, in times level 0, before a gate fails; default 1.6.")
+    ] = None,
+    text_only: Annotated[bool, typer.Option(help="No pace, stitching or warp, ever.")] = False,
+    when_no_rephrase: Annotated[
+        str, typer.Option(help="adaptive with no other plan for what failed: stop, or redraw the last one.")
+    ] = "stop",
     yes: YesOpt = False,
 ) -> None:
     """Make the audio for every condition and channel. Rerun to continue where it stopped."""
@@ -571,6 +581,8 @@ def bench_run(
             _recogniser(loop_recogniser), None if scorer == "none" else _recogniser(scorer, judge=True), out,
             "dev" if dev else "test", budget=Budget(max_attempts=max_attempts, max_cost_inr=max_cost),
             redraw_level=Level(redraw_level), retry_errors=retry_errors, keep_failures=keep_failures,
+            adaptive_start=Level(adaptive_start), length_cap=length_cap, text_only=text_only,
+            when_no_rephrase=when_no_rephrase,
             synth_channel=Channel(synth_channel) if synth_channel else None,
             progress=typer.echo,
         )
@@ -587,6 +599,7 @@ def bench_ceiling(
     redraw_level: Annotated[int, typer.Option()] = 1,
     synth_channel: Annotated[str, typer.Option()] = "phone_noisy",
     loop_recogniser: Annotated[str, typer.Option(help="vendor[:model] priced for the loop")] = "sarvam",
+    adaptive_start: Annotated[int, typer.Option(help="As in `bench run`.")] = 0,
 ) -> None:
     """The most a `bench run` with these options can bill, at list price. Makes no call."""
     with _friendly():
@@ -604,7 +617,7 @@ def bench_ceiling(
         conditions = [Condition(c) for c in condition] if condition else list(Condition)
         top = ceiling(
             items, ref, conditions, max_attempts=max_attempts, redraw_level=Level(redraw_level),
-            synth_channel=Channel(synth_channel),
+            synth_channel=Channel(synth_channel), adaptive_start=Level(adaptive_start),
         )
         speech = estimate_inr(ref.provider, ref.model, int(top["chars"]))
         listen = 0.0
@@ -643,6 +656,9 @@ def bench_score(
         str | None, typer.Option(help="With --transcripts: which engine's lines, e.g. whisper or indic.")
     ] = None,
     recogniser: Annotated[str | None, typer.Option(help="Or score live: mock or vendor[:model].")] = None,
+    strict_match: Annotated[
+        bool, typer.Option(help="With --transcripts: a time needs its half of the day, a date its month.")
+    ] = False,
     yes: YesOpt = False,
 ) -> None:
     """Score the rows, from a judge's transcripts or with a recogniser."""
@@ -651,11 +667,26 @@ def bench_score(
 
         if (transcripts is None) == (recogniser is None):
             raise ValueError("give exactly one of --transcripts and --recogniser")
+        if strict_match and transcripts is None:
+            raise ValueError("--strict-match goes with --transcripts")
         if transcripts is not None:
-            filled, left = score_from_transcripts(run_dir, transcripts, scorer_name, model)
+            filled, left = score_from_transcripts(run_dir, transcripts, scorer_name, model, strict_match)
         else:
             filled, left = score_live(run_dir, _recogniser(recogniser, judge=True), progress=typer.echo)
         typer.echo(f"scored {filled} rows; {left} still unscored")
+
+
+@bench.command("panel")
+def bench_panel(
+    run_dir: RunDirArg,
+    judge: Annotated[list[Path], typer.Option(help="A copy of the run scored by one recogniser; repeat.")],
+) -> None:
+    """Score the run by a majority of recognisers. A tie, or a missing answer, counts as not heard."""
+    with _friendly():
+        from .adapt.bench_run import score_panel
+
+        for what, n in score_panel(run_dir, judge).items():
+            typer.echo(f"{what}: {n}")
 
 
 @bench.command("report")

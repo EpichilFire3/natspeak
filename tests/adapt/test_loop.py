@@ -425,3 +425,54 @@ def test_stt_adapter_estimates_the_cost(tmp_path):
 
     assert SttRecogniser(Sarvam("x")).estimate_cost(3.0) == 3.0
     assert SttRecogniser(Sarvam("x"), "other").estimate_cost(3.0) == 6.0
+
+
+class Hears:
+    """Finds the phone number and the code, or not, by what each call is scripted to hear."""
+
+    name, simulated = "scripted", True
+
+    def __init__(self, *heard):
+        self.heard, self.calls = list(heard), 0
+
+    def transcribe(self, audio_path, language):
+        text = self.heard[self.calls]
+        self.calls += 1
+        return MockTranscriber(text).transcribe(audio_path, language)
+
+
+FROM_TEXT = ListenerContext(channel="wideband", slow_pace=True, max_length_ratio=9.0)
+
+
+def same_level(utterance, context, history, caps=None, **_):
+    """Another level 1 plan each time, longer than the last."""
+    plan = make_plan(utterance, context, 1)
+    return plan.model_copy(update={"text": plan.text + " जी" * len(history)})
+
+
+@pytest.mark.parametrize(
+    "rewritten, plain, chosen",
+    [
+        (("कुछ नहीं", "कुछ नहीं"), "कुछ नहीं", 1),  # a tie: earliest rewritten
+        (("कुछ नहीं", CODE), CODE, 2),  # the best rewritten one, still tied with the plain reading
+        ((CODE, CODE), "कुछ नहीं", 1),
+        (("कुछ नहीं", "कुछ नहीं"), CODE, 0),  # the plain reading only when more was heard in it
+    ],
+)
+def test_after_a_start_at_level_1_the_plain_reading_must_be_strictly_better(
+    tmp_path, realiser, rewritten, plain, chosen
+):
+    realiser(escalate=same_level)
+    ears = Hears(*rewritten, plain)
+    result = run(tmp_path, FROM_TEXT, ears, budget=loop.Budget(max_attempts=3, max_cost_inr=99))
+    assert ears.calls == 3 and [a.plan.level for a in result.trace.attempts] == [0, 1, 1]
+    assert result.trace.chosen == chosen
+
+
+def test_max_level_keeps_the_delivery_levers_off_whichever_gate_fails(tmp_path, realiser):
+    realiser(change=click)
+    result = run(tmp_path, FROM_TEXT, max_level=loop.Level.text)
+    assert [a.plan.level for a in result.trace.attempts] == [0, 1]
+    assert result.trace.stop_reason is StopReason.no_more_levers and result.trace.chosen == 1
+    longer = run(tmp_path / "b", FROM_TEXT)
+    assert max(a.plan.level for a in longer.trace.attempts) > 1  # what the limit prevents

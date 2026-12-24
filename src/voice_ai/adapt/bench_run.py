@@ -36,6 +36,7 @@ import numpy as np
 import soundfile as sf
 
 from voice_ai.adapt.models import (
+    TEXT_LEVERS,
     Attempt,
     BenchRow,
     Budget,
@@ -69,6 +70,7 @@ SCORING_NOISE = "street"
 CLEAN_SNR_DB = 40.0  # what a mock is told for a channel without noise
 # Failures of our setup, not of the vendor. They stop the run; recording them would count them as wrong.
 _STOP = (OverBudget, LedgerError, MissingKey, CacheDamaged)
+_STORAGE = (OSError, sf.LibsndfileError)  # soundfile reports a failed write as a RuntimeError of its own
 _UNSENT = ("not sent", "over budget")  # how the realiser words a cache miss, a missing key or a spend cap
 _DEAF = ("recogniser", "recogniser_budget")  # the loop's checks when its speech-to-text call failed
 _ACCOUNT = ("401:", "402:", "403:", "429:")  # bad key, no credit, rate limit: not a finding about the audio
@@ -224,14 +226,18 @@ def _from_simulation(provider: str, condition: str, loops: Iterable[dict[str, An
     return provider in OFFLINE_PROVIDERS or (closed and any(x["simulated"] for x in loops))
 
 
-def _score(row: BenchRow, value: str, first: Scored, full: Scored, name: str, simulated: bool) -> BenchRow:
+def _score(
+    row: BenchRow, value: str, first: Scored, full: Scored, name: str, simulated: bool, strict: bool = False
+) -> BenchRow:
     """`simulated` is worked out afresh on every scoring. An unhandled span is wrong even if heard."""
-    found = match(row.kind, value, first.heard_text, row.language)
+    how = {"strict": True} if strict else {}
+    found = match(row.kind, value, first.heard_text, row.language, **how)
+    in_all = match(row.kind, value, full.heard_text, row.language, **how).found
     return BenchRow.model_validate(
         row.model_dump()
         | {
             "correct": row.handled and found.found,
-            "correct_full": row.handled and match(row.kind, value, full.heard_text, row.language).found,
+            "correct_full": row.handled and in_all,
             "transcript": first.heard_text,
             "heard": found.heard,
             "match_score": found.score,
@@ -244,7 +250,7 @@ def _score(row: BenchRow, value: str, first: Scored, full: Scored, name: str, si
 
 def _score_clips(
     rows: list[BenchRow], clips: dict[str, dict], name: str, simulated: bool, loops: list[dict[str, Any]],
-    heard: Callable[[dict[str, Any], bool], Scored | None],
+    heard: Callable[[dict[str, Any], bool], Scored | None], strict: bool = False,
 ) -> tuple[list[BenchRow], int]:
     """Fill every row whose clip has an answer. `heard(clip, first_reading)` gives None where it has none."""
     cache: dict[str, tuple[Scored | None, Scored | None]] = {}
@@ -266,7 +272,7 @@ def _score_clips(
         source = clip.get("simulated")
         if source is None:  # a clip written before this was recorded
             source = _from_simulation(row.provider, row.condition, loops)
-        out.append(_score(row, value, first, full, name, source or simulated))
+        out.append(_score(row, value, first, full, name, source or simulated, strict))
         filled += 1
     return out, filled
 
@@ -320,6 +326,11 @@ def _measure(attempt: Attempt, timing: Timing | None) -> list[SpanScore]:
     return out
 
 
+def _timing_gates(text_only: bool, adaptive_start: Level) -> bool:
+    """Whether a missed rate or pause may fail an attempt, where the vendor's word times allow the check."""
+    return not (text_only and adaptive_start is Level.text)
+
+
 @dataclass
 class _Job:
     """Everything one run shares."""
@@ -335,6 +346,9 @@ class _Job:
     guard: Any
     keep_failures: bool
     on_miss: str
+    adaptive_start: Level = Level.default
+    text_only: bool = False
+    when_no_rephrase: str = "stop"
 
     def open_loop(
         self, utterance: Utterance, vendor: VendorRef, condition: Condition, baseline_s: float | None,
@@ -375,15 +389,25 @@ class _Job:
         out_dir: Path,
     ) -> Trace:
         who = {"provider": vendor.provider, "model": vendor.model, "voice": vendor.voice}
-        only = None
+        only, context, budget = None, self.context, self.budget
+        if condition is Condition.adaptive and self.adaptive_start is Level.text:
+            # `slow_pace` is the loop's own way to start a rung up. It changes no level 1 text or parameter.
+            context = context.model_copy(update={"slow_pace": True})
+            # Level 0 is only the length reference then. Redraw also makes it outside its budget.
+            budget = budget.model_copy(update={"max_attempts": budget.max_attempts + 1})
         if condition is Condition.redraw:
+            # The adaptive arm's `slow_pace` leaves its rate and pause targets "assumed": they gate nothing.
+            # In a words-only run the redraw plan is made the same way, so both arms have the same gates.
+            how = {} if _timing_gates(self.text_only, self.adaptive_start) else {"slow_pace": True}
             only = self.engine.make_plan(
-                utterance, self.context, self.redraw_level, self.caps, **who, baseline_s=baseline_s
+                utterance, self.context.model_copy(update=how), self.redraw_level, self.caps, **who,
+                baseline_s=baseline_s,
             )
         return self.engine.adapt(
-            utterance, self.context, **who, caps=self.caps, recogniser=self.loop_recogniser,
-            budget=self.budget, out_dir=out_dir, store=self.store, guard=self.guard, only_plan=only,
-            on_readback_miss=self.on_miss,
+            utterance, context, **who, caps=self.caps, recogniser=self.loop_recogniser,
+            budget=budget, out_dir=out_dir, store=self.store, guard=self.guard, only_plan=only,
+            on_readback_miss=self.on_miss, max_level=Level.text if self.text_only else None,
+            when_no_rephrase=self.when_no_rephrase,
         ).trace
 
     def unit(
@@ -416,13 +440,22 @@ class _Job:
                 trace, timing = self.open_loop(utterance, vendor, condition, baseline_s, out_dir)
         except _STOP:
             raise
-        except (ValueError, RuntimeError, OSError) as e:
+        except _STORAGE as e:  # a full disk, not a finding: the next answer would be paid for and lost too
+            raise NotRun(
+                f"{utterance.id}, {vendor.provider}, {condition.value}: could not read or write a file, "
+                f"{type(e).__name__}: {e}"
+            ) from e
+        except (ValueError, RuntimeError) as e:
             record["error"] = f"{type(e).__name__}: {e}"
             return record
         why = _setup_failure(trace)
         if why and not self.keep_failures:
             raise NotRun(f"{utterance.id}, {vendor.provider}, {condition.value}: {why}")
         record["trace"] = trace.model_dump(mode="json")
+        if condition is Condition.adaptive and self.when_no_rephrase != "stop":  # absent: "stop"
+            from voice_ai.adapt.loop import redraws
+
+            record |= {"when_no_rephrase": self.when_no_rephrase, "redraws": redraws(trace)}
         chosen = None if trace.chosen is None else trace.attempts[trace.chosen]
         if chosen is None:
             last = trace.attempts[-1] if trace.attempts else None
@@ -524,21 +557,44 @@ def run_bench(
     redraw_level: Level = Level.text,
     retry_errors: bool = False,
     keep_failures: bool = False,
+    adaptive_start: Level = Level.default,
+    length_cap: float | None = None,
+    text_only: bool = False,
+    when_no_rephrase: str = "stop",
     progress: Callable[[str], None] | None = None,
 ) -> Path:
     """Run what is missing from `out_dir` and return it. With `scorer=None` rows are left unscored.
 
     A cache miss, a missing key, a spend cap, an account refusal (401, 402, 403, 429) or a failed loop
     recogniser raises `NotRun`, unless
-    `keep_failures` records the condition as it came out. `retry_errors` redoes conditions that gave no audio.
+    `keep_failures` records the condition as it came out. A file that cannot be read or written always raises
+    it. `retry_errors` redoes conditions that gave no audio.
+
+    `length_cap` replaces the context's (audio longer than that many times level 0 fails a gate). `text_only`
+    keeps every delivery lever off whichever gate fails, and checks that at the end. With `adaptive_start=1`
+    too, rate and pause checks are reported but fail no attempt in either arm (run.json, "timing_gates").
+
+    `adaptive_start=Level.text` puts the level 1 reading to the loop's recogniser first. Level 0 is still
+    made, as the length reference and the fallback, on top of `budget.max_attempts`, as it is for `redraw`.
+
+    `when_no_rephrase="redraw"` lets adaptive draw its last plan again where it has no other (`adapt.loop`);
+    each such attempt and its reason is under "redraws" in its traces.jsonl line.
 
     Audio is made once per vendor, condition and utterance, with the targets of `synth_channel`
     (`phone_noisy` when it is one of the channels), then judged through every channel.
     """
     if split not in ("dev", "test"):
         raise ValueError(f"split must be dev or test, not {split!r}")
+    if when_no_rephrase not in ("stop", "redraw"):
+        raise ValueError(f"when_no_rephrase must be stop or redraw, not {when_no_rephrase!r}")
     if len({u.id for u in items}) != len(items):
         raise ValueError("utterance ids must be unique")
+    if text_only and (redraw_level > Level.text or {Condition.level2, Condition.level3} & set(conditions)):
+        raise ValueError("text_only leaves out level2, level3 and a redraw level above 1")
+    listener = ListenerContext(channel=Channel.phone)  # for its default length cap
+    length_cap = length_cap or listener.max_length_ratio
+    if adaptive_start not in (Level.default, Level.text):
+        raise ValueError("adaptive starts at level 0 or 1")
     loop = _identity(loop_recogniser)
     if scorer is not None:
         refuse_same(scorer.name, [getattr(scorer, "model", None)], [loop])
@@ -559,10 +615,17 @@ def run_bench(
         "run_id": uuid.uuid4().hex[:10], "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
         "budget": budget.model_dump(), "loop_recognisers": [], "on_readback_miss": on_miss,
+        "adaptive_start": int(adaptive_start), "length_cap": length_cap, "text_only": text_only,
+        "when_no_rephrase": when_no_rephrase, "timing_gates": _timing_gates(text_only, adaptive_start),
     }
     fixed = {"split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
-             "budget": budget.model_dump(), "on_readback_miss": on_miss}
+             "budget": budget.model_dump(), "on_readback_miss": on_miss,
+             "adaptive_start": int(adaptive_start), "length_cap": length_cap, "text_only": text_only,
+             "when_no_rephrase": when_no_rephrase,
+             "timing_gates": _timing_gates(text_only, adaptive_start)}
     meta.setdefault("on_readback_miss", "slow")  # a folder from before the setting existed slowed on a miss
+    meta = {"adaptive_start": 0, "length_cap": listener.max_length_ratio, "text_only": False,
+            "when_no_rephrase": "stop", "timing_gates": True} | meta
     for key, value in fixed.items():
         if meta[key] != value:
             raise ValueError(f"{out_dir} was run with {key}={meta[key]!r}, not {value!r}; use another folder")
@@ -586,9 +649,10 @@ def run_bench(
 
     engine = _engine()
     job = _Job(
-        engine, out_dir, ListenerContext(channel=synth_channel), budget, redraw_level, loop_recogniser,
+        engine, out_dir, ListenerContext(channel=synth_channel, max_length_ratio=length_cap), budget,
+        redraw_level, loop_recogniser,
         engine.load_capabilities() if caps is None else caps, store, guard, keep_failures,
-        on_miss,
+        on_miss, adaptive_start, text_only, when_no_rephrase,
     )
 
     mixed = [v.provider for v in vendors if v.provider not in OFFLINE_PROVIDERS]
@@ -661,7 +725,21 @@ def run_bench(
             if progress:
                 progress(f"{vendor.provider} {utterance.id} done")
     _fill_baselines(out_dir, records)
+    if text_only and (used := delivery_levers(out_dir)):
+        raise RuntimeError(f"a delivery lever was used in a text-only run: {'; '.join(used[:5])}")
     return out_dir
+
+
+def delivery_levers(run_dir: Path) -> list[str]:
+    """Every attempt that asked for more than other words: a level above 1, a vendor parameter or a lever."""
+    out = []
+    for record in read_jsonl(Path(run_dir) / "traces.jsonl"):
+        for a in Trace.model_validate(record["trace"]).attempts if record["trace"] else []:
+            levers = [u.lever.value for u in a.plan.levers if u.lever not in TEXT_LEVERS]
+            if a.plan.level > Level.text or a.plan.params or levers:
+                out.append(f"{record['utterance_id']} {record['condition']} attempt {a.index}: level "
+                           f"{int(a.plan.level)}, {a.plan.params}, {levers}")
+    return out
 
 
 def _fill_baselines(run_dir: Path, records: dict[tuple, dict]) -> None:
@@ -764,13 +842,14 @@ def export_for_judge(run_dir: Path, out_dir: Path) -> Path:
 
 
 def score_from_transcripts(
-    run_dir: Path, transcripts_jsonl: Path, scorer_name: str, model: str | None = None
+    run_dir: Path, transcripts_jsonl: Path, scorer_name: str, model: str | None = None, strict: bool = False
 ) -> tuple[int, int]:
     """Score rows from a judge's {id, model, text} lines. Returns (rows filled, rows still unscored).
 
     Rows the file does not cover keep what they had. A second call with another judge rescores.
     A file with several models' transcripts of one clip (the Kaggle judge writes one per engine) needs
     `model`, part of the name of the one to score; it is then recorded as "<scorer_name>:<model>".
+    `strict`: a time needs its half of the day and a date its month (`entities.match`); noted in run.json.
     """
     run_dir = Path(run_dir)
     loops = load_meta(run_dir)["loop_recognisers"]
@@ -789,11 +868,76 @@ def score_from_transcripts(
         t = answers.get(cid)
         return None if t is None else Scored(t["text"], t.get("model"))
 
-    rows, filled = _score_clips(load_rows(run_dir), load_clips(run_dir), scorer_name, False, loops, heard)
+    rows, filled = _score_clips(load_rows(run_dir), load_clips(run_dir), scorer_name, False, loops, heard,
+                                strict)
     if not filled:
         raise ValueError(f"no transcript in {transcripts_jsonl} matches a clip of {run_dir}")
+    meta = load_meta(run_dir) | {"strict_match": strict}
+    _write_text(run_dir / "run.json", json.dumps(meta, indent=2) + "\n")
     save_rows(run_dir, rows)
     return filled, sum(r.error == UNSCORED for r in rows)
+
+
+def score_panel(run_dir: Path, judged: list[Path]) -> dict[str, int]:
+    """Score `run_dir` by a majority of recognisers, each of which has scored its own copy of the run.
+
+    A recogniser sits on the panel for a language if it scored any row in it. A span is heard when more than
+    half of them matched it: a tie is not heard, and a member's missing answer is a vote against. Returns the
+    rows scored, the rows with no audio, and per member the rows it left unanswered.
+    """
+    run_dir = Path(run_dir)
+    members: dict[str, dict[tuple[str, int], BenchRow]] = {}
+    stricts: set[bool] = set()
+    for folder in judged:
+        if load_meta(folder)["run_id"] != load_meta(run_dir)["run_id"]:
+            raise ValueError(f"{folder} is not a copy of {run_dir}")
+        stricts.add(load_meta(folder).get("strict_match", False))
+        scored = [r for r in load_rows(folder) if r.recogniser]
+        names = {r.recogniser for r in scored}
+        if len(names) != 1:
+            raise ValueError(f"{folder} should hold one recogniser's scores, not {sorted(names)}")
+        name = names.pop()
+        if name in members:
+            raise ValueError(f"{name} is given twice")
+        members[name] = {(row_clip_id(r), r.span_index): r for r in scored}
+    if len(members) < 2:
+        raise ValueError("a panel needs at least two recognisers")
+    if len(stricts) > 1:
+        raise ValueError("some members were scored with the strict matcher and some without")
+    seats = {name: {r.language for r in rows.values()} for name, rows in members.items()}
+    clips = load_clips(run_dir)
+    out, count = [], {"scored": 0, "no audio": 0} | {f"unanswered by {n}": 0 for n in members}
+    for row in load_rows(run_dir):
+        key = (row_clip_id(row), row.span_index)
+        if key[0] not in clips:
+            count["no audio"] += 1
+            out.append(row)
+            continue
+        votes = {n: members[n].get(key) for n in members if row.language in seats[n]}
+        if not votes:
+            raise ValueError(f"no recogniser scored {row.language}")
+        for name, vote in votes.items():
+            count[f"unanswered by {name}"] += vote is None
+        given = {n: v for n, v in votes.items() if v is not None}
+
+        def majority(field: str, given: dict = given, seats_here: int = len(votes)) -> bool:
+            return 2 * sum(getattr(v, field) is True for v in given.values()) > seats_here
+
+        out.append(BenchRow.model_validate(row.model_dump() | {
+            "correct": majority("correct"), "correct_full": majority("correct_full"),
+            "transcript": " / ".join(f"{n}: {v.transcript if v else '(no answer)'}"
+                                     for n, v in votes.items()),
+            "heard": " / ".join(f"{n}: {(v.heard if v else None) or '-'}" for n, v in votes.items()),
+            "match_score": None, "recogniser": "panel", "error": None,
+            "simulated": any(v.simulated for v in given.values()) or bool(clips[key[0]].get("simulated")),
+        }))
+        count["scored"] += 1
+    save_rows(run_dir, out)
+    meta = load_meta(run_dir) | {
+        "panel": {n: str(f) for n, f in zip(members, judged, strict=True)}, "strict_match": stricts.pop(),
+    }
+    _write_text(run_dir / "run.json", json.dumps(meta, indent=2) + "\n")
+    return count
 
 
 # ---------------------------------------------------------------- the ceiling, before paying
@@ -802,6 +946,7 @@ def score_from_transcripts(
 def ceiling(
     items: list[Utterance], vendor: VendorRef, conditions: list[Condition], *, max_attempts: int = 5,
     redraw_level: Level = Level.text, synth_channel: Channel = Channel.phone_noisy, caps: Any = None,
+    adaptive_start: Level = Level.default,
 ) -> dict[str, float]:
     """The most a run into an empty cache can bill, from the plans the policy makes. No vendor is called.
 
@@ -837,13 +982,14 @@ def ceiling(
         chars += sum(len(texts[level]) for level in billed)
         closed = [c for c in conditions if c in (Condition.adaptive, Condition.redraw)]
         for c in closed:
-            if c is Condition.adaptive:
-                chars += (max_attempts - 1) * len(longest)
+            extra = int(c is Condition.adaptive and adaptive_start is Level.text)  # level 0 comes on top
+            if c is Condition.adaptive:  # its level 1 reading is the open-loop condition's, if that is run
+                chars += (max_attempts - 1 + extra * (Level.text not in billed)) * len(longest)
             else:  # its first draw is the open-loop condition's audio, if that condition is run
                 draws = max_attempts - (redraw_level in billed)
                 chars += draws * len(texts[redraw_level])
-            seconds += max_attempts * len(longest) / 10
-            clips += max_attempts
+            seconds += (max_attempts + extra) * len(longest) / 10
+            clips += max_attempts + extra
     return {"chars": chars, "stt_calls": clips, "stt_seconds": seconds}
 
 

@@ -23,9 +23,11 @@ from voice_ai.adapt.bench_run import (
     run_bench,
     score_from_transcripts,
     score_live,
+    score_panel,
 )
 from voice_ai.adapt.models import (
     Attempt,
+    Budget,
     Channel,
     Condition,
     FrictionEvent,
@@ -514,3 +516,200 @@ def test_a_model_name_with_a_colon_stays_whole():
     assert bench_run.vendor_ref("elevenlabs").model == "eleven_v3"
     with pytest.raises(ValueError, match="no model"):
         bench_run.vendor_ref("sarvam:bulbul")
+
+
+@pytest.mark.parametrize("failure", [OSError(28, "No space left on device"), sf.LibsndfileError(2)])
+def test_a_storage_failure_stops_the_run_and_records_nothing(tmp_path, engine, monkeypatch, failure):
+    def full(*a, **kw):
+        engine.made.append(("paid",))
+        raise failure
+
+    works = engine.realise
+    monkeypatch.setattr(engine, "realise", full)
+    with pytest.raises(NotRun, match="could not read or write"):
+        run(tmp_path, conditions=[Condition.level1], keep_failures=True)
+    assert engine.made == [("paid",)]  # one paid call, not one per utterance and condition
+    assert not load_rows(tmp_path) and not bench_run.read_jsonl(tmp_path / "traces.jsonl")
+    monkeypatch.setattr(engine, "realise", works)
+    run(tmp_path, conditions=[Condition.level1])
+    assert all(r.error == UNSCORED for r in load_rows(tmp_path))
+
+
+def test_a_store_that_cannot_save_an_answer_stops_the_run(tmp_path, monkeypatch):
+    """The real realiser and cache, with a vendor that answers and a disk that is full."""
+    from voice_ai.adapt import realise as realiser
+    from voice_ai.cache.store import CacheStore
+    from voice_ai.contracts import SynthResult
+    from voice_ai.cost.guard import CostGuard
+
+    calls = []
+
+    class Vendor:
+        name, models = "sarvam", ["bulbul:v3"]
+
+        def estimate_cost(self, req):
+            return 0.01
+
+        def synth(self, req):
+            calls.append(req.text)
+            path = tmp_path / "answer.wav"
+            write_wav(path, np.full(SR, 0.1, np.float32), SR)
+            return SynthResult(request_hash="x", audio_path=path, sample_rate=SR, duration_s=1.0,
+                               cost_estimate=0.01, status=SynthStatus.ok)
+
+    def put(self, *a):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(CacheStore, "put", put)
+    monkeypatch.setattr(realiser, "_provider", lambda name, out_dir: Vendor())
+    with pytest.raises(NotRun, match="No space left"):
+        run_bench(
+            [utterance("u0"), utterance("u1")], [VendorRef(provider="sarvam", model="bulbul:v3")],
+            [Channel.phone], [Condition.level0, Condition.level1], LOOP, None, tmp_path / "run",
+            store=CacheStore(tmp_path / "cache", "record"), guard=CostGuard(tmp_path / "ledger.jsonl"),
+        )
+    assert len(calls) == 1
+    assert not load_rows(tmp_path / "run") and not bench_run.read_jsonl(tmp_path / "run" / "traces.jsonl")
+
+
+def test_adaptive_can_start_at_level_1(tmp_path, engine, monkeypatch):
+    seen = []
+    adapt = engine.adapt
+
+    def spy(u, context, **kw):
+        seen.append((kw.get("only_plan") is not None, context.slow_pace, kw["budget"].max_attempts))
+        return adapt(u, context, **kw)
+
+    monkeypatch.setattr(engine, "adapt", spy)
+    three = Budget(max_attempts=3)
+    run(tmp_path, conditions=[Condition.redraw, Condition.adaptive], items=1, adaptive_start=Level.text,
+        budget=three)
+    # Only the adaptive arm starts higher, and level 0 is outside its three tries, as it is for redraw.
+    assert sorted(seen) == [(False, True, 4), (True, False, 3)]
+    with pytest.raises(ValueError, match="adaptive_start"):
+        run(tmp_path, conditions=[Condition.adaptive], items=1, budget=three)
+
+
+def test_starting_at_level_1_changes_no_text():
+    from voice_ai.adapt.capabilities import load_capabilities
+    from voice_ai.adapt.models import ListenerContext
+
+    caps = load_capabilities()
+    for u in load("hi-IN")[:5]:
+        a, b = (policy.make_plan(u, ListenerContext(slow_pace=slow), 1, caps, "sarvam", "bulbul:v3")
+                for slow in (False, True))
+        assert (a.text, a.params, a.levers) == (b.text, b.params, b.levers)
+
+
+def judge_copy(source: Path, folder: Path, name: str, heard: dict[str, str]) -> Path:
+    """A copy of the run scored by one recogniser: `heard` gives its transcript by condition."""
+    folder.mkdir()
+    for f in source.glob("*.json*"):
+        (folder / f.name).write_bytes(f.read_bytes())
+    lines = [{"id": c["id"], "model": name, "text": heard[c["condition"]]}
+             for c in load_clips(source).values() if c["condition"] in heard]
+    (folder / "t.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    score_from_transcripts(folder, folder / "t.jsonl", name)
+    return folder
+
+
+def test_the_panel_needs_more_than_half_and_a_missing_answer_is_not_heard(tmp_path, engine):
+    out = tmp_path / "run"
+    arms = [Condition.level0, Condition.level1, Condition.adaptive]
+    run(out, conditions=arms, channels=[Channel.phone], items=1)
+    a = judge_copy(out, tmp_path / "a", "a", {"level0": RIGHT, "level1": RIGHT, "adaptive": RIGHT})
+    b = judge_copy(out, tmp_path / "b", "b", {"level0": RIGHT, "level1": WRONG})
+    with pytest.raises(ValueError, match="at least two"):
+        score_panel(out, [a])
+    count = score_panel(out, [a, b])
+    assert count["scored"] == 6 and count["unanswered by b"] == 2
+    got = {r.condition.value: r.correct for r in load_rows(out)}
+    assert got == {"level0": True, "level1": False, "adaptive": False}  # a tie, and one answer of two
+
+    c = judge_copy(out, tmp_path / "c", "c", {"level0": WRONG, "level1": RIGHT, "adaptive": WRONG})
+    score_panel(out, [a, b, c])
+    got = {r.condition.value: r.correct for r in load_rows(out)}
+    assert got == {"level0": True, "level1": True, "adaptive": False}  # two of three; one of three
+
+    text = write_report(out, out / "report").read_text("utf-8")
+    assert "The panel and each recogniser alone" in text and "exploratory: level1 against level0" in text
+    assert {r.recogniser for r in load_rows(out)} == {"panel"}
+
+
+def test_a_text_only_run_refuses_and_reports_delivery_levers(tmp_path, engine, monkeypatch):
+    seen = []
+    adapt = engine.adapt
+
+    def spy(u, context, **kw):
+        seen.append((kw["max_level"], context.max_length_ratio))
+        return adapt(u, context, **kw)
+
+    monkeypatch.setattr(engine, "adapt", spy)
+    with pytest.raises(ValueError, match="text_only"):
+        run(tmp_path / "a", conditions=[Condition.level2], text_only=True)
+    out = run(tmp_path / "b", conditions=[Condition.adaptive], items=1, text_only=True, length_cap=3.0)
+    assert seen == [(Level.text, 3.0)] and bench_run.delivery_levers(out) == []
+
+    line = json.loads((out / "traces.jsonl").read_text().splitlines()[-1])
+    line["trace"]["attempts"][0]["plan"] |= {"level": 2, "params": {"pace": 0.7}}
+    with (out / "traces.jsonl").open("a") as fh:
+        fh.write(json.dumps(line) + "\n")
+    assert len(bench_run.delivery_levers(out)) == 1
+    with pytest.raises(RuntimeError, match="delivery lever"):
+        run(out, conditions=[Condition.adaptive], items=1, text_only=True, length_cap=3.0)
+
+
+def test_strict_scoring_is_asked_for_noted_and_not_mixed(tmp_path, engine, monkeypatch):
+    out = tmp_path / "run"
+    run(out, conditions=[Condition.level0], channels=[Channel.phone], items=1)
+    asked = []
+    monkeypatch.setattr(bench_run, "match", lambda *a, strict=False: (
+        asked.append(strict), SimpleNamespace(found=not strict, heard=None, score=1.0))[1])
+    a = judge_copy(out, tmp_path / "a", "a", {"level0": RIGHT})
+    b = judge_copy(out, tmp_path / "b", "b", {"level0": RIGHT})
+    assert not any(asked) and all(r.correct for r in load_rows(a))
+    score_from_transcripts(a, a / "t.jsonl", "a", strict=True)
+    assert any(asked) and not any(r.correct for r in load_rows(a))
+    with pytest.raises(ValueError, match="strict matcher"):
+        score_panel(out, [a, b])
+    score_from_transcripts(b, b / "t.jsonl", "b", strict=True)
+    score_panel(out, [a, b])
+    assert "Matcher: strict." in write_report(out, out / "report").read_text("utf-8")
+
+
+def test_a_difference_needs_the_interval_and_the_exact_test():
+    from voice_ai.adapt.report import verdict
+
+    assert verdict(4, 0, 0.01, 0.05) == "no difference"  # p = 0.125
+    assert verdict(8, 0, 0.01, 0.05) == "gain" and verdict(0, 8, -0.05, -0.01) == "loss"
+    assert verdict(8, 0, 0.0, 0.05) == "no difference"
+
+
+def test_the_report_puts_costs_on_one_basis_and_counts_unanswered_clips(tmp_path, engine, monkeypatch):
+    out = tmp_path / "run"
+    adapt = engine.adapt
+
+    def with_reference(u, context, **kw):
+        """As the loop does from level 1: the plain clip is its attempt 0, untimed here."""
+        trace = adapt(u, context, **kw).trace
+        if kw.get("only_plan") is None:
+            plain = engine._attempt(engine.make_plan(u, context, Level.default, None, "acme", "v1"),
+                                    kw["out_dir"], 0).model_copy(update={"latency_ms": 0.0})
+            trace = trace.model_copy(update={
+                "attempts": [plain, trace.attempts[0].model_copy(update={"index": 1})], "chosen": 1})
+        return SimpleNamespace(trace=trace)
+
+    monkeypatch.setattr(engine, "adapt", with_reference)
+    run(out, conditions=[Condition.level0, Condition.redraw, Condition.adaptive], channels=[Channel.phone])
+    a = judge_copy(out, tmp_path / "a", "a", {"level0": RIGHT, "redraw": RIGHT, "adaptive": RIGHT})
+    b = judge_copy(out, tmp_path / "b", "b", {"level0": RIGHT, "redraw": RIGHT})
+    score_panel(out, [a, b])
+    (out / "notes.md").write_text("## Notes\n\nMade on a Tuesday.\n")
+    text = write_report(out, out / "report").read_text("utf-8")
+    assert "Made on a Tuesday." in text.split("## Real rows")[0]
+    costs = {line.split(" | ")[1]: line.split(" | ")[7] for line in text.splitlines()
+             if line.startswith("| acme v1 | ") and "with audio" in line}
+    assert costs == {"level0": "1.00", "redraw": "1.00", "adaptive": "1.00"}
+    assert "Making it costs INR 1.00 for 2 utterances" in text and "leave out 2 utterances" in text
+    assert "| b | acme v1 | adaptive | 0.0% (0/4) [0.0, 49.0] | 4 |" in text
+    assert "`adaptive` 2, `redraw` 2" in text and "differs in 0 utterances" in text

@@ -11,7 +11,7 @@ import random
 import statistics
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
-from math import comb, sqrt
+from math import ceil, comb, sqrt
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +79,13 @@ def bootstrap_difference(
         diffs.append(sum(d for d, _ in draw) / sum(n for _, n in draw))
     diffs.sort()
     return diffs[int(0.025 * n_boot)], diffs[min(n_boot - 1, int(0.975 * n_boot))]
+
+
+def verdict(only_first: int, only_second: int, lo: float, hi: float) -> str:
+    """What may be claimed: a difference needs the bootstrap interval clear of zero and McNemar p < 0.05."""
+    if mcnemar_exact(only_first, only_second) < 0.05 and (lo > 0 or hi < 0):
+        return "gain" if lo > 0 else "loss"
+    return "no difference"
 
 
 def _pct(k: int, n: int) -> str:
@@ -177,7 +184,7 @@ def _paired(
 
 def _comparisons(rows: list[BenchRow]) -> tuple[list[str], list[list[Any]]]:
     head = ["Vendor", "Channel", "Comparison", "Spans", "Paired set", "First", "Second", "Only first",
-            "Only second", "McNemar p", "Difference, points [95% bootstrap over utterances]"]
+            "Only second", "McNemar p", "Difference, points [95% bootstrap over utterances]", "Verdict"]
     out = []
     for vendor, vrows in sorted(_group(rows, _vendor).items()):
         for channel in COMPARISON_CHANNELS:
@@ -201,14 +208,59 @@ def _comparisons(rows: list[BenchRow]) -> tuple[list[str], list[list[Any]]]:
                         vendor, channel.value, f"{name}: {first.value} against {second.value}", n, label,
                         _pct(a, n), _pct(b, n), only_a, only_b, f"{mcnemar_exact(only_a, only_b):.4f}",
                         f"{100 * (a - b) / n:+.1f} [{100 * lo:+.1f}, {100 * hi:+.1f}]",
+                        verdict(only_a, only_b, lo, hi),
                     ])
     lines = ["### Comparisons A and B", "",
              "`phone` (the clean phone line) is the primary channel and `phone_noisy` (babble at 10 dB) "
              "secondary. This was chosen after a pilot that used 40 of the 120 test utterances; the design "
              "had first fixed `phone_noisy`. The claim that changing the delivery helps needs A; B also "
-             "includes rewriting digits as words. Everything else in this report is exploratory.", "",
+             "includes rewriting digits as words. Everything else in this report is exploratory. A gain or a "
+             "loss counts only if the bootstrap interval excludes zero and McNemar's p is under 0.05.", "",
              *_table(head, out)]
     return lines, out
+
+
+def _member_rows(folder: Path, languages: Sequence[str] | None) -> list[BenchRow]:
+    """One recogniser's rows in the languages it scored any of, those it left unanswered included."""
+    rows = load_rows(folder)
+    known = {r.language for r in rows if r.recogniser}
+    return [r for r in rows if r.language in known and (not languages or r.language in languages)]
+
+
+def _panel(members: dict[str, list[BenchRow]], panel: list[BenchRow]) -> list[str]:
+    """The panel and each of its recognisers alone, on the primary channel."""
+    channel = COMPARISON_CHANNELS[0]
+    pairs = [*COMPARISONS, ("exploratory", Condition.level1, Condition.level0)]
+    shares, tests = [], []
+    for name, rows in {"panel": panel, **members}.items():
+        rows = [r for r in rows if r.channel is channel]
+        for vendor, vrows in sorted(_group(rows, _vendor).items()):
+            groups = _group(vrows, lambda r: r.condition)
+            shares += [[name, vendor, c.value, _with_ci(_hits(groups[c]), len(groups[c])),
+                        sum(r.error == UNSCORED for r in groups[c])]
+                       for c in Condition if c in groups]
+            for label, first, second in pairs:
+                spans = _paired(vrows, first, second, channel)
+                votes = {u: [(x.counted_correct, y.counted_correct) for x, y in s] for u, s in spans.items()}
+                flat = [v for s in votes.values() for v in s]
+                if not flat:
+                    continue
+                only_a, only_b = sum(a and not b for a, b in flat), sum(b and not a for a, b in flat)
+                lo, hi = bootstrap_difference(votes)
+                tests.append([
+                    name, vendor, f"{label}: {first.value} against {second.value}", len(flat), only_a, only_b,
+                    f"{mcnemar_exact(only_a, only_b):.4f}",
+                    f"{100 * (only_a - only_b) / len(flat):+.1f} [{100 * lo:+.1f}, {100 * hi:+.1f}]",
+                    verdict(only_a, only_b, lo, hi),
+                ])
+    return [f"### The panel and each recogniser alone, on `{channel.value}`", "",
+            "The panel's rule: more than half of the recognisers that know the language must have matched "
+            "the span; a tie or a missing answer is not heard. A recogniser alone covers only its own "
+            "languages; a span it gave no answer for counts as missed.", "",
+            *_table(["Scored by", "Vendor", "Condition", "Spans matched [95% Wilson]",
+                     "Not answered"], shares),
+            *_table(["Scored by", "Vendor", "Comparison", "Spans", "Only first", "Only second", "McNemar p",
+                     "Difference, points [95% bootstrap over utterances]", "Verdict"], tests)]
 
 
 def _coverage(rows: list[BenchRow], simulated: bool) -> tuple[list[str], list[list[Any]]]:
@@ -243,35 +295,104 @@ def _coverage(rows: list[BenchRow], simulated: bool) -> tuple[list[str], list[li
 
 
 def _effort(rows: list[BenchRow], traces: list[dict]) -> list[str]:
-    head = ["Vendor", "Condition", "Utterances", "Added duration (mean)", "Cost, INR (total)",
-            "Cost per utterance", "Latency, s (median)", "Attempts (mean)", "Draws (mean)",
-            "Budget exhausted", "With say_twice"]
+    head = ["Vendor", "Condition", "Utterances", "Added duration (mean)", "Median", "90th percentile",
+            "Over 1.6 times", "Cost, INR (total)", "Cost per utterance", "Latency, s (median)",
+            "Rewritten or open-loop attempts (mean)", "Budget exhausted", "With say_twice"]
     out = []
     one = {(_vendor(r), r.condition.value, r.utterance_id): r for r in rows}  # per-utterance figures
     groups: dict[tuple, list[BenchRow]] = defaultdict(list)
     for (vendor, condition, _), r in one.items():
         groups[vendor, condition].append(r)
-    stops = {(_vendor(t), t["condition"], t["utterance_id"]): t["trace"]["stop_reason"]
-             for t in traces if t["trace"]}
+    stops, reference, unknown = {}, {}, set()
+    for t in traces:
+        if not t["trace"]:
+            continue
+        who, tries = (_vendor(t), t["condition"], t["utterance_id"]), t["trace"]["attempts"]
+        stops[who] = t["trace"]["stop_reason"]
+        plain = tries[0] if tries and tries[0]["plan"]["level"] == 0 else None
+        if plain and t["condition"] == Condition.adaptive.value and len(tries) > 1:
+            reference[who] = plain["cost_inr"], plain["latency_ms"]
+        if plain and plain["audio_path"] and not plain["latency_ms"]:  # brought in from elsewhere, not timed
+            unknown.add((who[0], who[2]))
     for key in _sorted_keys(groups):
         g = groups[key]
         n = len(g)
         added = [r.duration_s / r.baseline_duration_s - 1 for r in g
                  if r.duration_s is not None and r.baseline_duration_s]
-        cost = sum(r.cost_inr for r in g)
+        less = {r.utterance_id: reference.get((*key, r.utterance_id), (0.0, 0.0)) for r in g}
+        cost = sum(r.cost_inr - less[r.utterance_id][0] for r in g)
+        timed = [r.latency_ms - less[r.utterance_id][1] for r in g if (key[0], r.utterance_id) not in unknown]
         out.append([
             *key, n,
             f"{100 * statistics.fmean(added):+.1f}% ({len(added)}/{n} with audio)" if added else "-",
+            f"{100 * statistics.median(added):+.1f}%" if added else "-",
+            f"{100 * sorted(added)[ceil(0.9 * len(added)) - 1]:+.1f}%" if added else "-",
+            _pct(sum(x > 0.6 + 1e-9 for x in added), len(added)),
             f"{cost:.2f}", f"{cost / n:.3f}",
-            f"{statistics.median(r.latency_ms for r in g) / 1000:.2f}",
-            f"{statistics.fmean(r.attempts for r in g):.2f}",
-            f"{statistics.fmean(r.draws for r in g):.2f}",
+            f"{statistics.median(timed) / 1000:.2f} (n={len(timed)})" if timed else "-",
+            f"{statistics.fmean(r.attempts - ((*key, r.utterance_id) in reference) for r in g):.2f}",
             _pct(sum(stops.get((*key, r.utterance_id)) in _EXHAUSTED for r in g), n),
             sum(r.say_twice for r in g),
         ])
-    return ["### Added duration, cost, latency and attempts, per utterance", "",
-            "Cost is at list price and counts synthesis and the loop's speech-to-text, not the judge. Added "
-            "duration is against level 0.", "", *_table(head, out)]
+    notes = ["### Added duration, cost, latency and attempts, per utterance", "",
+             "Cost is at list price and counts synthesis and the loop's speech-to-text, not the judge. Added "
+             "duration is against level 0. The level 0 clip that `adaptive` and `redraw` need as a length "
+             "reference is in neither one's cost, latency or attempts."]
+    if reference:
+        notes[-1] += (f" Making it costs INR {sum(c for c, _ in reference.values()):.2f} for "
+                      f"{len(reference)} utterances, once, whichever arms are run.")
+    if unknown:
+        notes[-1] += (f" The latency figures leave out {len(unknown)} utterances in every arm: their level 0 "
+                      "audio was brought in from an earlier run and its latency is not known.")
+    return [*notes, "", *_table(head, out)]
+
+
+def _behaviour(run_dir: Path, traces: list[dict]) -> list[str]:
+    """What the loop did, counted from the traces: how often the two closed-loop arms could differ at all."""
+    lines: list[str] = []
+    for vendor, mine in sorted(_group(traces, _vendor).items()):
+        by = {(t["condition"], t["utterance_id"]): t for t in mine if t["trace"]}
+        both = [u for c, u in by if c == "adaptive" and ("redraw", u) in by]
+        if not both:
+            continue
+
+        def tries(condition: str, u: str, by: dict = by) -> list[dict]:
+            return [a for a in by[condition, u]["trace"]["attempts"] if a["plan"]["level"] > 0]
+
+        def chosen(condition: str, u: str, by: dict = by) -> dict:
+            trace = by[condition, u]["trace"]
+            return trace["attempts"][trace["chosen"]]
+
+        def audio(condition: str, u: str, by: dict = by) -> bytes:
+            return (run_dir / by[condition, u]["finished"]).read_bytes()
+
+        def heard(condition: str) -> tuple[int, int]:
+            cards = [chosen(condition, u)["scorecard"] for u in both]  # noqa: B023
+            spans = [s for c in cards if c for s in c["spans"]]
+            return sum(s["correct"] is True for s in spans), len(spans)
+
+        both = [u for u in both if all(by[c, u]["finished"] for c in ("adaptive", "redraw"))]
+        given_up = [u for u in both if len(tries("adaptive", u)) == 1
+                    and by["adaptive", u]["trace"]["stop_reason"] != "passed"]
+        again = sum(len(tries("redraw", u)) > 1 for u in given_up)
+        total = {c: sum(len(tries(c, u)) for u in both) for c in ("adaptive", "redraw")}
+        on_disk = all((run_dir / by[c, u]["finished"]).exists() for c in ("adaptive", "redraw") for u in both)
+        lines += [f"**{vendor}**, {len(both)} utterances that ran in both arms:", "",
+                  f"- Rewritten attempts made: `adaptive` {total['adaptive']}, `redraw` {total['redraw']}.",
+                  f"- `adaptive` stopped after one rewritten attempt that had not passed in {len(given_up)} "
+                  "utterances (a missed value with no other way to say it, or a failed signal gate); "
+                  f"`redraw` drew again in {again} of those.",
+                  f"- `adaptive` handed back the level 0 clip in "
+                  f"{sum(chosen('adaptive', u)['plan']['level'] == 0 for u in both)} utterances."]
+        if on_disk:
+            differs = sum(audio("adaptive", u) != audio("redraw", u) for u in both)
+            lines += [f"- The final audio of the two arms differs in {differs} utterances. Comparison "
+                      "A can only come from these."]
+        lines += ["- In the clips handed back, the loop's own read-back found "
+                  + ", ".join("{1} of {2} spans in `{0}`".format(c, *heard(c))
+                              for c in ("adaptive", "redraw"))
+                  + ".", ""]
+    return ["### What the two closed-loop arms did", "", *lines] if lines else []
 
 
 def _hand_check(rows: list[BenchRow], clips: dict[str, dict]) -> list[list[Any]]:
@@ -326,14 +447,21 @@ def write_report(
         f"Loop recogniser: {loops}. Scored by: "
         f"{', '.join(f'{k} ({v} rows)' for k, v in sorted(judges.items())) or 'nobody'}. "
         f"Audio was made for the `{meta['synth_channel']}` targets. After a read-back miss the loop used "
-        f"`on_readback_miss: {on_miss}` ({_ON_MISS[on_miss]}).",
+        f"`on_readback_miss: {on_miss}` ({_ON_MISS[on_miss]}). "
+        f"`adaptive` first put level {meta.get('adaptive_start', 0)} to its recogniser. "
+        f"Length cap {meta.get('length_cap', 1.6)} times level 0; delivery levers "
+        f"{'off' if meta.get('text_only') else 'on'}. Matcher: "
+        f"{'strict' if meta.get('strict_match') else 'lenient, the default'}.",
         "",
     ]
+    if (run_dir / "notes.md").exists():  # what a person must know about this run before its tables
+        lines += [(run_dir / "notes.md").read_text("utf-8").strip(), ""]
     if unscored:
         lines += [f"**{unscored} rows are not scored and are counted as wrong below.**", ""]
     if len(judges) > 1:
         lines += ["**More than one scorer: rows from different scorers are added together below.**", ""]
 
+    members = {name: _member_rows(Path(folder), languages) for name, folder in meta.get("panel", {}).items()}
     pools = _group(rows, lambda r: (r.simulated, r.split))
     split_apart = sorted(
         {_vendor(r) for (sim, split), pool in pools.items() if sim for r in pool}
@@ -354,12 +482,18 @@ def write_report(
         lines += _matched(pool)
         part, records = _comparisons(pool)
         lines += part
+        if members:
+            here = {n: [r for r in m if (r.simulated, r.split) == (simulated, split)]
+                    for n, m in members.items()}
+            lines += _panel(here, pool)
         comparisons += [[simulated, split, *r] for r in records]
         part, records = _coverage(pool, simulated)
         lines += part
         coverage += [[split, *r] for r in records]
         ids = {(r.utterance_id, _vendor(r), r.condition.value) for r in pool}
-        lines += _effort(pool, [t for t in traces if (t["utterance_id"], _vendor(t), t["condition"]) in ids])
+        here = [t for t in traces if (t["utterance_id"], _vendor(t), t["condition"]) in ids]
+        lines += _behaviour(run_dir, here)
+        lines += _effort(pool, here)
         hand += _hand_check(pool, clips)
 
     lines += ["## Hand check: misses", "",
@@ -381,7 +515,7 @@ def write_report(
           for k, g in sorted(by_key.items())))
     _csv(out_dir / "comparisons.csv",
          ["simulated", "split", "vendor", "channel", "comparison", "spans", "paired_set", "first", "second",
-          "only_first", "only_second", "mcnemar_p", "difference_points"], comparisons)
+          "only_first", "only_second", "mcnemar_p", "difference_points", "verdict"], comparisons)
     _csv(out_dir / "coverage.csv",
          ["split", "vendor", "simulated", "kind", "language", "matched", "spans", "passes", "few_spans"],
          coverage)
