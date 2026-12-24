@@ -79,6 +79,7 @@ WARP_FLOOR = 0.72  # the warp flags stretches outside 0.7 to 1.4x
 MIN_JOIN_S = 0.040  # silence at a join that asks for no pause
 # The least silence at a join where the text had punctuation that the trimmed request edges drew as a pause.
 _LONG_STOP, _SHORT_STOP = (re.compile(r"[।॥.?!…]\s*$"), 0.40), (re.compile(r"[,;:—–]\s*$"), 0.20)
+_MARKS = "।॥.?!…,;:—–"
 FADE_S = 0.005
 END_FADE_S = 0.010
 CUT_END_DB = -40.0  # a last stretch above this, against the clip's active level, has not died away
@@ -461,7 +462,11 @@ class _Piece:
 
 
 def _pieces(plan: Plan, uses: dict[int, LeverUse]) -> list[_Piece]:
-    """Cut the text around the stitched spans, only ever at white space."""
+    """Cut the text around the stitched spans, only ever at white space.
+
+    In style v2 a value that runs on into its next words ("साढ़े चार घंटे लगेंगे।") is not cut from them: its piece
+    goes on to the next punctuation mark or the next stitched span.
+    """
     text = plan.text
     cut: list[_Piece] = []
     for s in sorted(plan.spans, key=lambda s: s.char_start):
@@ -474,6 +479,11 @@ def _pieces(plan: Plan, uses: dict[int, LeverUse]) -> list[_Piece]:
             b += 1
         while (m := re.match(r"\s+[^\w\s]+(?=\s|$)", text[b:])) is not None:  # a spaced danda or dash
             b += m.end()
+        if plan.style == "v2" and not s.target.pause_after_ms and text[b - 1] not in _MARKS:
+            later = [x.char_start for x in plan.spans if x.span_index in uses and x.char_start >= b]
+            end = min(later, default=len(text))
+            mark = re.search(rf"[{_MARKS}]+(?=\s|$)", text[b:end])
+            b = b + mark.end() if mark else end
         if cut and a < cut[-1].char_end:
             cut[-1].char_end = max(cut[-1].char_end, b)
         else:

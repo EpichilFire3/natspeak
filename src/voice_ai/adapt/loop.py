@@ -36,6 +36,7 @@ from voice_ai.adapt.models import (
     Plan,
     Recogniser,
     StopReason,
+    Style,
     Trace,
 )
 from voice_ai.audio import read_wav, write_wav
@@ -118,6 +119,7 @@ def adapt(
     on_readback_miss: OnMiss | None = None,
     max_level: Level | None = None,
     when_no_rephrase: WhenNoRephrase = "stop",
+    style: Style = "v1",
 ) -> AdaptResult:
     """Say one utterance, doing as little as the checks allow.
 
@@ -126,6 +128,7 @@ def adapt(
     the attempts, as the length reference. `on_readback_miss` overrides the config's setting (see
     `adapt.policy`); the one used is written in the trace. No plan above `max_level` is made: `Level.text`
     keeps every delivery lever off, whichever gate fails. `when_no_rephrase`: see the top of this file.
+    `style`: the words and groups of level 1 and above (see `adapt.policy`).
     """
     if when_no_rephrase not in get_args(WhenNoRephrase):
         raise ValueError(f"when_no_rephrase is 'stop' or 'redraw', not {when_no_rephrase!r}")
@@ -166,7 +169,8 @@ def adapt(
     stop = StopReason.no_more_levers
     while True:
         plan = _plan_for(
-            utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss
+            utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss,
+            {} if style == "v1" else {"style": style},
         )
         if plan is not None and max_level is not None and plan.level > max_level:
             plan = None
@@ -233,17 +237,17 @@ def _safe(name: str) -> str:
 
 
 def _plan_for(
-    utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss
+    utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss, how
 ) -> Plan | None:
     if only_plan is not None:
         return only_plan
     if not attempts:
-        return _make_plan(utterance, context, 0, caps, **vendor)
+        return _make_plan(utterance, context, 0, caps, **vendor, **how)
     if len(attempts) == 1 and start_rung:
-        plan = _make_plan(utterance, context, start_rung, caps, baseline_s=baseline, **vendor)
+        plan = _make_plan(utterance, context, start_rung, caps, baseline_s=baseline, **vendor, **how)
         if not _too_long(plan, context, baseline):
             return plan
-    plan = _next_plan(utterance, context, list(attempts), caps, on_readback_miss=on_miss, **vendor)
+    plan = _next_plan(utterance, context, list(attempts), caps, on_readback_miss=on_miss, **vendor, **how)
     # The same plan again would only return the same cached audio.
     return None if plan is not None and any(plan == a.plan for a in attempts) else plan
 

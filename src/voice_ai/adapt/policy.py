@@ -16,6 +16,9 @@ rung up, pace, stitching or warp. A recogniser miss with the gates passed is ans
 way of saying the missed value (`text.spoken.variants`, `ShapedSpan.form`), with nothing else changed. The
 setting `on_readback_miss: slow` brings back the earlier reflex of slowing the missed span.
 
+`style` picks the words and groups: "v1" is `text.spoken.variants` with groups cut by count, "v2" is
+`text.style_v2` (written gaps, a break before the paise, half and quarter words). v1 is the default.
+
 A speed below 1 is slower. A second reading (`say_twice`) is appended after the whole text, so everything
 before `repeat_start(plan)` is the first reading.
 """
@@ -27,7 +30,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from voice_ai.contracts import CriticalSpan, SpanKind, SynthStatus, Utterance
-from voice_ai.text import spoken
+from voice_ai.text import spoken, style_v2
 from voice_ai.text.schwa import syllable_count
 from voice_ai.text.tokens import tokenize_words
 
@@ -46,6 +49,7 @@ from .models import (
     Plan,
     ShapedSpan,
     SpanTarget,
+    Style,
     span_slowing_lever,
 )
 from .targets import config, target_for, units_in
@@ -56,6 +60,8 @@ _AMPM_AFTER = re.compile(r"\s*[AaPp]\.?\s?[Mm](?![A-Za-z])(?:\.(?=\s+[a-z]))?")
 _RUPEE_BEFORE = re.compile(
     r"(?:₹|(?<![A-Za-z])(?:Rs\.?|INR)|(?<![\u0900-\u097f])रु\.|(?<![\u0a80-\u0aff])રૂ\.)\s*$"
 )
+# One word, and the sentence or clause is over.
+_LAST_WORD = re.compile(r"\s+[^\s,;:।॥.?!]+\s*(?:[,;:।॥.?!](?=\s|$)|$)")
 # What may stand between a part of the day and its time: "शाम को 5:30", "in the evening at 5:30".
 _PART_LINKS = {
     "hi": ("को", "के", "की"), "mr": ("च्या",), "gu": ("ના", "ની", "એ"), "en": ("at",),
@@ -100,11 +106,44 @@ def _variants(kind: SpanKind, value: str, language: str, grouping: list[int]):
     return spoken.variants(kind, value, language, grouping or None)
 
 
+def _count_forms(
+    span: CriticalSpan, source: str, after: str, language: str, target: SpanTarget, style: Style
+) -> int:
+    """How many ways there are to say a span."""
+    if style == "v2":
+        return len(style_v2.forms(span.kind, span.value, language, source, after))
+    return len(_variants(span.kind, span.value, language, target.grouping))
+
+
+def _say_v2(
+    span: CriticalSpan, source: str, language: str, target: SpanTarget, after: str, form: int
+) -> _Said:
+    """`_say` for style v2. Raises ValueError where the value cannot be said, as v1's tables do."""
+    if _attached(after, language, "ordinal_endings"):
+        raise ValueError("an ordinal")
+    forms = style_v2.forms(span.kind, span.value, language, source, after)
+    form = min(form, len(forms) - 1)
+    said = forms[form]
+    update: dict = {"grouping": said.sizes or []}
+    if span.kind is SpanKind.amount and len(said.groups) > 1:  # the break between rupees and paise
+        update["group_pause_ms"] = target.pause_before_ms
+    if span.kind in (SpanKind.phone, SpanKind.code):
+        units = units_in(span.value)
+    else:
+        units = sum(syllable_count(w, language) for w, _, _ in tokenize_words(said.text))
+    if not units:
+        raise ValueError("nothing to say")
+    return _Said(said.text, said.groups, units, target.model_copy(update=update), form=form)
+
+
 def _say(
-    span: CriticalSpan, source: str, language: str, context: ListenerContext, after: str = "", form: int = 0
+    span: CriticalSpan, source: str, language: str, context: ListenerContext, after: str = "", form: int = 0,
+    style: Style = "v1",
 ) -> _Said:
     target = target_for(span.kind, span.value, language, context, source)
     try:
+        if style == "v2":
+            return _say_v2(span, source, language, target, after, form)
         # "2nd", "5वीं": the cardinal plus the ending is not a word, so the source is left as written.
         if _attached(after, language, "ordinal_endings"):
             raise ValueError("an ordinal")
@@ -125,21 +164,27 @@ def _say(
     return _Said(text, _split_at_commas(text) if grouped else [], units, target, form=form)
 
 
-def _comma_fits_after(kind: SpanKind, rest: str, language: str) -> bool:
+def _comma_fits_after(kind: SpanKind, rest: str, language: str, style: Style = "v1") -> bool:
     # A quantity's unit follows it, so they are not split.
     if kind is SpanKind.quantity or not rest[:1].isspace() or not rest.strip():
         return False
     if rest.lstrip()[0] in _PUNCT:
         return False
     words = tokenize_words(rest)
+    if style == "v2" and kind in (SpanKind.phone, SpanKind.code):
+        # Time to finish writing it down. With one small word left ("है।"), the mark after it gives it.
+        small = words and words[0][0] in config()["no_comma_before"][language]
+        return not (small and _LAST_WORD.match(rest))
     return not words or words[0][0] not in config()["no_comma_before"][language]
 
 
-def _no_pause_after(kind: SpanKind, rest: str, language: str) -> bool:
+def _no_pause_after(kind: SpanKind, rest: str, language: str, style: Style = "v1") -> bool:
     """True when the value runs on into a word it belongs to (its unit, a particle): no pause is asked there,
     or it would split "45" from "दिनों"."""
     ahead = rest.lstrip()
-    return bool(ahead) and ahead[0] not in _PUNCT and not _comma_fits_after(kind, " " + ahead, language)
+    return bool(ahead) and ahead[0] not in _PUNCT and not _comma_fits_after(
+        kind, " " + ahead, language, style
+    )
 
 
 def _repeated_words(utterance: Utterance, index: int, s: _Said) -> tuple[int, int]:
@@ -196,7 +241,9 @@ def _repeated_words(utterance: Utterance, index: int, s: _Said) -> tuple[int, in
     return start, end
 
 
-def _shape(utterance: Utterance, said: list[_Said]) -> tuple[str, list[ShapedSpan], set[int]]:
+def _shape(
+    utterance: Utterance, said: list[_Said], style: Style = "v1"
+) -> tuple[str, list[ShapedSpan], set[int]]:
     """(text, spans, indexes of spans given a comma) for level 1 and above."""
     text, prev, spans, punctuated = "", 0, [], set()
     for i, (span, s) in enumerate(zip(utterance.spans, said, strict=True)):
@@ -216,7 +263,8 @@ def _shape(utterance: Utterance, said: list[_Said]) -> tuple[str, list[ShapedSpa
         text += s.text
         spans.append(_shaped(i, start, s))
         rest = utterance.text[end_at:]
-        if s.handled and s.target.pause_after_ms and _comma_fits_after(span.kind, rest, utterance.language):
+        fits = _comma_fits_after(span.kind, rest, utterance.language, style)
+        if s.handled and s.target.pause_after_ms and fits:
             text += ","
             punctuated.add(i)
         # "15kg": a unit needs a space; a case suffix such as "ના" stays joined.
@@ -267,6 +315,7 @@ def _build(
     speeds: dict[int, float],
     pauses: set[int],
     forms: dict[int, int] | None = None,
+    style: Style = "v1",
 ) -> Plan:
     """`speeds`: wanted speed (<= 1) per span for levels 2 and 3. `pauses`: spans whose pauses matter.
     `forms`: which spoken form each span takes at level 1 and above."""
@@ -275,13 +324,13 @@ def _build(
     said = [
         _say(
             s, utterance.text[s.char_start : s.char_end], language, context, utterance.text[s.char_end :],
-            forms.get(i, 0),
+            forms.get(i, 0), style,
         )  # fmt: skip
         for i, s in enumerate(utterance.spans)
     ]
     for i, (c, s) in enumerate(zip(utterance.spans, said, strict=True)):
         end = c.char_end if level is Level.default else _repeated_words(utterance, i, s)[1]
-        if _no_pause_after(c.kind, utterance.text[end:], language):
+        if _no_pause_after(c.kind, utterance.text[end:], language, style):
             s.target = s.target.model_copy(update={"pause_after_ms": 0})
 
     if level is Level.default:
@@ -293,9 +342,11 @@ def _build(
             )
             for i, (c, s) in enumerate(zip(utterance.spans, said, strict=True))
         ]
-        return Plan(level=level, text=utterance.text, spans=spans, predicted_duration_s=baseline_s)
+        return Plan(
+            level=level, text=utterance.text, spans=spans, predicted_duration_s=baseline_s, style=style
+        )
 
-    text, spans, punctuated = _shape(utterance, said)
+    text, spans, punctuated = _shape(utterance, said, style)
     levers: list[LeverUse] = []
     for i, s in enumerate(said):
         if not s.handled:
@@ -435,6 +486,7 @@ def _build(
         levers=levers,
         say_twice=say_twice is not None,
         predicted_duration_s=predicted,
+        style=style,
     )
 
 
@@ -455,22 +507,26 @@ def make_plan(
     say_twice: int | None = None,
     baseline_s: float | None = None,
     forms: dict[int, int] | None = None,
+    style: Style = "v1",
+    rates: dict[int, float] | None = None,
 ) -> Plan:
     """One open-loop plan: the context's targets applied to every span once.
 
     `say_twice` is the index of the span to repeat (level 1 and above). `baseline_s` is the level-0 duration,
     used to predict this plan's length. `forms` picks a spoken form per span (level 1 and above).
+    `style`: see the top of this file. `rates` is the rate of each span measured on the plain reading; without
+    it the config's usual rate is assumed, and a vendor that reads faster is slowed too little.
     """
     level = Level(level)
     if level is Level.default and say_twice is not None:
         raise ValueError("level 0 has no repeat")
     speeds = {
-        i: _wanted_speed(target_for(s.kind, s.value, utterance.language, context))
+        i: _wanted_speed(target_for(s.kind, s.value, utterance.language, context), (rates or {}).get(i))
         for i, s in enumerate(utterance.spans)
     }
     return _build(
         utterance, context, level, caps, provider, model, voice, say_twice, baseline_s, speeds,
-        set(range(len(utterance.spans))), forms,
+        set(range(len(utterance.spans))), forms, style,
     )  # fmt: skip
 
 
@@ -613,6 +669,7 @@ def next_plan(
     model: str,
     voice: str = "default",
     on_readback_miss: OnMiss | None = None,
+    style: Style = "v1",
 ) -> Plan | None:
     """The next thing to try, or None when nothing new is left.
 
@@ -633,7 +690,8 @@ def next_plan(
         level: Level, twice: int | None, speeds: dict[int, float], pauses: set[int], said=forms
     ) -> Plan:
         return _build(
-            utterance, context, level, caps, provider, model, voice, twice, baseline, speeds, pauses, said
+            utterance, context, level, caps, provider, model, voice, twice, baseline, speeds, pauses, said,
+            style,
         )
 
     if not history:
@@ -651,13 +709,12 @@ def next_plan(
     if missed_now:
         speeds, pauses, twice = _levers_of(last.plan)
         said = dict(forms)
-        count = {
-            i: len(_variants(s.kind, s.value, utterance.language, _say(
-                s, utterance.text[s.char_start : s.char_end], utterance.language, context
-            ).target.grouping))
-            for i, s in enumerate(utterance.spans)
-            if i in missed_now and any(p.span_index == i and p.handled for p in last.plan.spans)
-        }  # fmt: skip
+        count = {}
+        for i, s in enumerate(utterance.spans):
+            if i in missed_now and any(p.span_index == i and p.handled for p in last.plan.spans):
+                source, after = utterance.text[s.char_start : s.char_end], utterance.text[s.char_end :]
+                target = _say(s, source, utterance.language, context).target
+                count[i] = _count_forms(s, source, after, utterance.language, target, style)
         while bump := [i for i in count if said.get(i, 0) + 1 < count[i]]:
             said |= {i: said.get(i, 0) + 1 for i in bump}
             plan = build(last.plan.level, twice, speeds, pauses, said)

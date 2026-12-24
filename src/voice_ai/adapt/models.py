@@ -11,7 +11,7 @@ from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from voice_ai.contracts import CheckResult, Language, SpanKind, SynthStatus, Verdict
 
@@ -80,6 +80,7 @@ RateUnit = Literal["digits_s", "syllables_s"]
 TEXT_LEVERS = frozenset(
     {Lever.spoken_forms, Lever.grouping, Lever.punctuation, Lever.say_twice, Lever.rephrase}
 )
+Style = Literal["v1", "v2"]  # how level 1 words and groups a value; v2 is `text.style_v2`
 OnMiss = Literal["rephrase", "slow"]  # what a recogniser miss leads to (design section 5)
 
 
@@ -211,6 +212,15 @@ class Plan(_Model):
     levers: list[LeverUse] = Field(default_factory=list)
     say_twice: bool = False  # one span is said again; its second reading is occurrence 1
     predicted_duration_s: float | None = Field(default=None, gt=0)  # set by the policy, for the length cap
+    style: Style = "v1"
+
+    @model_serializer(mode="wrap")
+    def _v1_as_before(self, handler):
+        """A v1 plan is written without `style`: its JSON, and file names made from it, stay as they were."""
+        out = handler(self)
+        if out.get("style") == "v1":
+            del out["style"]
+        return out
 
     @model_validator(mode="after")
     def _consistent(self):

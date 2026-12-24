@@ -359,7 +359,7 @@ needs credit.
 | Best-of-N: retries win by luck, not modulation | `redraw` control with the same selector and budget | With a deterministic vendor the control is trivial |
 | Tuned on the test set | Dev/test split; test frozen | One author wrote templates and bench |
 | Gain comes from text normalisation alone | Comparison A against the best open-loop level | |
-| Recognisers like text-to-speech voices and clean digits | Score with a second recogniser; report level 0 to show the headroom; where level 0 is near 100% we claim nothing | Human listeners are the real test; none yet |
+| Recognisers like text-to-speech voices and clean digits | Score with a second recogniser; report level 0 to show the headroom; where level 0 is near 100% we claim nothing | Human listeners are the real test. A listening pilot by one person helped find where to look; it is not counted |
 | The loop optimises for a recogniser | Different scoring recogniser, noise seed and noise type from the loop's | Both may share training data |
 | Simulator is not a phone line | State the chain (band-limit, 8 kHz, G.711, noise); a few real calls if we can make them | Packet loss, handsets, echo untested; no SNR sweep |
 | One model family wrote the data, the code and may judge it | Data marked `needs_native_review`; scoring is entity match, not a model's opinion | Sentence style is uniform |
