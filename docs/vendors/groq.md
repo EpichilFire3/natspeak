@@ -1,7 +1,8 @@
 # Groq speech-to-text (Whisper)
 
 **Status: verified on 2026-12-24** with three calls (request, answer with words and segments, limit headers). The
-wrong-key answer was seen live too. Gujarati, Marathi and every other error come from the documentation only.
+wrong-key answer was seen live too. The pilot then used the day's 100 requests on clips in all four languages. Every other
+error comes from the documentation only.
 
 | Page | Fetched |
 | --- | --- |

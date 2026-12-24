@@ -1,8 +1,9 @@
 # Google Gemini: speech-to-text and speech generation (AI Studio API)
 
-**Status: verified on 2026-12-24** with a few calls: one Hindi clip from `gemini-3.8-flash-lite-tts`, transcribed by
-`gemini-transcribe-1` and by `gemini-3.5-flash-lite`. The wrong-key answer was seen live too. Marathi, Gujarati,
-Indian English, raw PCM, `text_normalization` and `custom_vocabulary` have not been tried.
+**Status: verified on 2026-12-24** with a few calls. Transcription: one Hindi clip from `gemini-3.8-flash-lite-tts`, by
+`gemini-transcribe-1` and by `gemini-3.5-flash-lite`. Speech: 13 `gemini-3.8-flash-tts` clips, voice `Kore`, in all four languages.
+The wrong-key answer was seen live too. Pause tags, raw PCM, `text_normalization` and `custom_vocabulary` have not been
+tried, nor transcription in Marathi, Gujarati or Indian English.
 
 | Page | Fetched |
 | --- | --- |
@@ -18,9 +19,14 @@ Everything goes to one address: `POST https://generativelanguage.googleapis.com/
 
 **Privacy:** on the free tier, Google uses what you send to improve its products. Send only invented text there.
 
-The probe (`data/probe/findings.md`) added 5 `gemini-3.8-flash-tts` clips in Hindi and Marathi before stopping: the free
-tier answered 429, "limit: 3 requests per minute". `speech_metadata.style` "speak slowly" gave 0.58 to 0.59 of the
-default speaking speed and "speak fast" 1.63 (3 clips). Pause tags, readings, Gujarati and English were not tried.
+**What the probe found** (`data/probe/findings.md`; one take each, transcribed by a recogniser, not yet heard by a person):
+
+- **Speed.** `speech_metadata.style` "speak slowly" gave 0.58 to 0.59 of the default speaking speed and "speak fast" 1.63 (3
+  clips, Hindi and Marathi).
+- **Readings, 8 of 71 planned.** `₹12,450` was right in all four languages. `09/01/2027` was read as bare numbers with no month
+  in all four ("nine one 2027"), so day and month can be swapped. Times, phone numbers and codes were not reached.
+- **Limits.** The free tier answered 429 twice: "limit: 3 requests per minute" after 5 clips, and later "limit: 10 requests
+  per day" after 8 more.
 
 ## Speech-to-text
 
@@ -79,7 +85,7 @@ text. `post_interaction` therefore reports this answer as 401.
 | --- | --- | --- |
 | `gemini-transcribe-1` | 1.25 audio / 7.50 text | 30 requests a minute, 300 a day |
 | `gemini-3.5-flash-lite` | 0.30 / 2.50 | Yes; limits are shown only in AI Studio |
-| `gemini-3.8-flash-tts` | 0.50 text / 9.00 audio, **doubling on 2027-01-01** | Yes; limits are shown only in AI Studio |
+| `gemini-3.8-flash-tts` | 0.50 text / 9.00 audio, **doubling on 2027-01-01** | Yes; the pages show limits only in AI Studio. Seen in 429 answers: 3 requests a minute, 10 a day |
 | `gemini-3.8-flash-lite-tts` | 0.50 text / 6.00 audio, **doubling on 2027-01-01** | Yes; limits are shown only in AI Studio |
 
 Measured on one 3.76 s Hindi clip: 94 audio tokens to make it (25 a second), and 8 output tokens to transcribe it.
