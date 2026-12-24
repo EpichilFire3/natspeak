@@ -6,13 +6,13 @@ elevenlabs,eleven_v3,en-IN,otp,482913,Your OTP is four eight two nine one three.
 elevenlabs,eleven_v3,en-IN,phone,98765 43210,"Phone, nine eight seven six five, four three two one zero.",correct,
 elevenlabs,eleven_v3,en-IN,time,6:30 PM,"Time, six thirty p.m.",correct,
 elevenlabs,eleven_v3,gu-IN,amount,"₹12,450",રકમ બાર હજાર ચારસો પચાસ છે,odd,currency word dropped
-elevenlabs,eleven_v3,gu-IN,code,KB47D9,કોડ કેબી ફોર સેવન સેવન ડી નાઇન ચેટ,odd,"English digits, and an extra word at the end"
+elevenlabs,eleven_v3,gu-IN,code,KB47D9,કોડ કેબી ફોર સેવન સેવન ડી નાઇન ચેટ,wrong,"English digits, and an extra word at the end"
 elevenlabs,eleven_v3,gu-IN,date,09/01/2027,તારીખ નવ જ એક બે હજાર સત્ત્રીસ છે,wrong,month and year garbled
 elevenlabs,eleven_v3,gu-IN,otp,482913,તમારો ઓટીપી ફોર એઇટ ટુ નાઇન થ્રી છે.,wrong,"English digits, and the ""one"" is missing"
 elevenlabs,eleven_v3,gu-IN,phone,98765 43210,નંબર નવ આઠ સાત છ પાંચ ચાર ત્રણ બે એક શૂન્ય ચે,correct,
 elevenlabs,eleven_v3,gu-IN,time,6:30 PM,સમય છ ત્રીસ પીએમ છે,odd,"""six thirty"", not a Gujarati clock reading"
 elevenlabs,eleven_v3,hi-IN,amount,"₹12,450",राशि बारह हज़ार चार सौ पच्चा रुपीज़ है।,wrong,"50 came out as ""पच्चा"""
-elevenlabs,eleven_v3,hi-IN,code,KB47D9,कोड केबी फोर्टी सेवन डी नाइन है।,wrong,"""47"" read as ""forty seven"", in English"
+elevenlabs,eleven_v3,hi-IN,code,KB47D9,कोड केबी फोर्टी सेवन डी नाइन है।,odd,"""47"" read as ""forty seven"", in English"
 elevenlabs,eleven_v3,hi-IN,date,09/01/2027,तारीख नौ जोव दो हज़ार ट्वेंटी सैंतीस है।,wrong,"month and year garbled, partly English"
 elevenlabs,eleven_v3,hi-IN,otp,482913,आपका ओ टी पी फोर एट टू नाइन वन थ्री है।,odd,digits in English inside the sentence
 elevenlabs,eleven_v3,hi-IN,phone,98765 43210,नंबर नाइन एट सेवन सिक्स फाइव फोर थ्री टू वन ज़ीरो है।,odd,digits in English inside the sentence

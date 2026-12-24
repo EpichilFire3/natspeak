@@ -9,11 +9,12 @@ MODEL is eleven_v4, bulbul:v4-flash or gemini-3.8-flash-tts. Items come in sets:
   bulbul:v4-flash has both, in data/probe/readings.csv; those are not asked for again.
 - C: values that went wrong on the older models in longer lines, now in one-value sentences.
 - line: whole call lines that eleven_v3 misread, sent to eleven_v4 as they were.
-`rewrite` sends the words of `voice_ai.text.spoken.say` for each item judged odd or wrong. The text sent is kept
-in data/probe/readings_more.csv and reused, so a later change to that module changes nothing here.
+`rewrite` sends the words of `voice_ai.text.spoken.say` for each item judged odd or wrong. The text sent
+is kept in data/probe/readings_more.csv and reused, so a later change to that module changes nothing here.
+"tn-on" and "en-IN" rows try an ElevenLabs setting on the items eleven_v4 misread.
 
-Verdicts are by hand from Saaras v4 verbatim transcripts, with the probe's rule. Wrong: the value is changed or
-part of it is lost. Odd: recoverable, but not how a person would say it in that language. An item with no
+Verdicts are by hand from Saaras v4 verbatim transcripts, with the probe's rule. Wrong: the value is changed
+or part of it is lost. Odd: recoverable, but not how a person would say it in that language. An item with no
 verdict yet is "unjudged", never "correct".
 """
 
@@ -38,11 +39,10 @@ from voice_ai.stt import get_transcriber
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data/probe/readings_more.csv"
-VERDICTS = ROOT / "data/probe/readings_more_verdicts.json"
 LEDGER = ROOT / "out/readings_more_ledger.jsonl"
 MAX_INR = {"sarvam": 6.0, "sarvam_stt": 10.0}
 MAX_CHARS = {"elevenlabs": 3500}
-MAX_NEW_MB = 55
+MAX_NEW_MB = 59
 MODELS = {"eleven_v4": "elevenlabs", "bulbul:v4-flash": "sarvam", "gemini-3.8-flash-tts": "gemini"}
 GEMINI_GAP_S = 22.0  # 3 requests a minute, with a margin
 
@@ -66,8 +66,10 @@ CARRIER_OF = {"paise": "amount", "clock": "time", "date2": "date", "date3": "dat
 OWN_CARRIER = {("clock", "hi"): "मीटिंग {v} है।", ("clock", "mr"): "भेट {v} आहे.",
                ("clock", "gu"): "મુલાકાત {v} છે.", ("date2", "gu"): "મુલાકાત {v} છે."}
 SUFFIX = {("date2", "gu"): "ના રોજ"}  # kept when the date in front of it is rewritten
-CANONICAL = {"₹12,450": "12450", "₹3,07,500": "307500", "09/01/2027": "2027-01-09", "23/11/2027": "2027-11-23",
-             "98765 43210": "9876543210", "70058 00614": "7005800614", "6:30 PM": "18:30", "11:45 AM": "11:45",
+CANONICAL = {"₹12,450": "12450", "₹3,07,500": "307500", "09/01/2027": "2027-01-09", 
+             "23/11/2027": "2027-11-23",
+             "98765 43210": "9876543210", "70058 00614": "7005800614", "6:30 PM": "18:30",
+             "11:45 AM": "11:45",
              "482913": "482913", "006152": "006152", "KB47D9": "KB47D9", "MH12-PN-0086": "MH12PN0086"}
 SAY_KIND = {"otp": "code"}
 LINES = {
@@ -76,6 +78,56 @@ LINES = {
     "gu-b03": "વીમાનું આવતું પ્રીમિયમ ₹18,205 છે, જે 09/10/2027ના રોજ ભરવાનું થાય છે. પૂછપરછ 1800 106 070 પર કરો.",
     "mr-b07": "लॉगिनसाठी आपला संकेतांक 909909 आहे. तो रात्री 9:05 वाजता बंद होईल, म्हणजे 3 मिनिटांत.",
     "mr-b06": "नवीन मोबाईल जोडण्यासाठी ॲपमध्ये W7K2D9 टाका. आपण हे केले नसेल तर 1800 220 115 वर कळवा.",
+}
+# ElevenLabs settings tried on the items eleven_v4 misread: is there a switch that fixes them?
+SWITCHED = """en-date0 en-date2 en-date3 en-date4 en-date5 en-date1 en-amount1 hi-clock mr-clock
+    gu-clock""".split()
+SWITCHES = {"tn-on": {"apply_text_normalization": "on"}, "en-IN": {"language_code": "en-IN"}}
+# Verdicts by hand. An item in neither table is "unjudged"; "<item> rewrite" is the same item sent as words.
+CORRECT = {
+    "eleven_v4": """hi-amount1 mr-amount1 gu-amount1 hi-date1 mr-date1 gu-date1 hi-phone1 mr-phone1 gu-phone1
+        en-phone1 hi-otp1 mr-otp1 gu-otp1 en-otp1 hi-time1 mr-time1 gu-time1 en-time1 hi-paise mr-paise
+        gu-paise en-paise en-clock hi-date2 mr-date2 gu-date2 hi-tollfree mr-tollfree gu-tollfree en-tollfree
+        hi-pin mr-pin gu-pin en-pin gu-b01 mr-b03 gu-b03 mr-b07 mr-b06""",
+    "bulbul:v4-flash": """hi-clock en-clock hi-date2 mr-date2 en-date2 en-date3 en-date4 hi-tollfree
+        mr-tollfree gu-tollfree en-tollfree hi-pin mr-pin gu-pin en-pin""",
+    "gemini-3.8-flash-tts": "hi-amount0 mr-amount0 gu-amount0 en-amount0",
+}
+REWRITES_CORRECT = {
+    "eleven_v4": """en-date0 en-date1 en-date2 en-date3 en-date4 en-date5 en-amount1 hi-clock mr-clock
+        gu-clock""",
+    "bulbul:v4-flash": """mr-amount0 gu-amount0 mr-amount1 gu-amount1 hi-time0 mr-time0 gu-time0 hi-time1
+        mr-time1 gu-time1 hi-code0 mr-code0 gu-code0 hi-code1 mr-code1 gu-code1 hi-paise mr-paise gu-paise
+        en-paise mr-clock gu-clock gu-date2""",
+}
+_DOUBLED = "clock word doubled"
+_PAISE = "paise read as decimals"
+_US = "US order: month first"
+_NO_MONTH = "month not named: the three numbers are read out, day first"
+_TN = "apply_text_normalization on: the same reading"
+JUDGED = {
+    "eleven_v4": {
+        "en-date0 en-IN": ("rejected", "HTTP 400 unsupported_language"),
+        **{f"{k}-code1": ("correct", "the hyphens are spoken") for k in ("hi", "mr", "gu", "en")},
+        "en-amount1": ("odd", "'three hundred seven thousand', where Indian English says lakh"),
+        "en-date1": ("odd", "'November twenty third': month first, but no other date fits"),
+        **{f"{k}-clock": ("odd", _DOUBLED) for k in ("hi", "mr", "gu")},
+        "en-date2": ("wrong", f"{_US}: June second"), "en-date3": ("wrong", f"{_US}: May fourth"),
+        "en-date4": ("wrong", f"{_US}: September tenth"), "en-date5": ("wrong", f"{_US}: August ninth"),
+    },
+    "bulbul:v4-flash": {
+        "hi-paise": ("odd", _PAISE), "en-paise": ("odd", _PAISE),
+        "mr-paise": ("odd", f"{_PAISE}; English 'rupees'"),
+        "gu-paise": ("odd", f"{_PAISE}; English 'rupees'"),
+        "mr-clock": ("odd", _DOUBLED), "gu-clock": ("odd", _DOUBLED),
+        "gu-date2": ("odd", "'zero nine by ten by': month not named"),
+        "en-date5": ("correct", "heard 'eight September', not 'eighth': may be the recogniser"),
+        "mr-amount0 rewrite": ("correct", "heard रुपया for रुपये; two other modes give the right amount"),
+    },
+    "gemini-3.8-flash-tts": {
+        **{f"{k}-date0": ("odd", _NO_MONTH) for k in ("hi", "mr", "gu")},
+        "en-date0": ("odd", "month not named; heard 'O nine of one of', which may be the recogniser"),
+    },
 }
 FIELDS = ["model", "language", "set", "item", "kind", "written", "text", "heard", "verdict", "note",
           "rewrite_text", "rewrite_heard", "rewrite_verdict", "rewrite_note", "duration_s", "latency_ms",
@@ -103,9 +155,10 @@ def items(model: str) -> list[dict]:
             carrier = OWN_CARRIER.get((kind, lang)) or study.carriers[f"{lang}-IN"][CARRIER_OF[kind]]
             request = out[0]["request"].model_copy(update={"text": carrier.format(v=written),
                                                            "language": f"{lang}-IN"})
-            hard.append({"model": model, "set": "C", "item": f"{lang}-{kind}", "kind": kind, "written": written,
-                         "request": request, "carrier": carrier, "canonical": canonical, "say": say_kind,
-                         "suffix": SUFFIX.get((kind, lang), ""), "done": False})
+            hard.append({"model": model, "set": "C", "item": f"{lang}-{kind}", "kind": kind,
+                         "written": written, "request": request, "carrier": carrier,
+                         "canonical": canonical, "say": say_kind, "done": False,
+                         "suffix": SUFFIX.get((kind, lang), "")})
     # Gemini may be cut off by its quota, so the second values of the same kinds come last there.
     first, second = [x for x in out if x["set"] == "A"], [x for x in out if x["set"] == "B"]
     ordered = first + hard + second if model.startswith("gemini") else first + second + hard
@@ -113,6 +166,11 @@ def items(model: str) -> list[dict]:
         ordered += [{"model": model, "set": "line", "item": k, "kind": "line", "written": "", "done": False,
                      "request": out[0]["request"].model_copy(update={"text": t, "language": f"{k[:2]}-IN"})}
                     for k, t in LINES.items()]
+        misread = [x for x in ordered if x["item"] in SWITCHED]
+        for name, params in SWITCHES.items():
+            ordered += [x | {"set": name, "item": f"{x['item']} {name}", "done": False,
+                             "request": x["request"].model_copy(update={"params": params})}
+                        for x in misread if name != "en-IN" or x["item"] == "en-date0"]
     return ordered
 
 
@@ -123,9 +181,15 @@ def load_rows() -> dict[tuple[str, str], dict]:
         return {(r["model"], r["item"]): r for r in csv.DictReader(f)}
 
 
-def verdicts() -> dict[str, dict[str, list[str]]]:
-    """model -> item (or item + " rewrite") -> [verdict, note]."""
-    return json.loads(VERDICTS.read_text("utf-8")) if VERDICTS.exists() else {}
+def verdicts() -> dict[str, dict[str, tuple[str, str]]]:
+    """model -> item (or item + " rewrite") -> (verdict, note)."""
+    out = {m: {k: ("correct", "") for k in CORRECT[m].split()} | JUDGED[m] for m in MODELS}
+    out["eleven_v4"]["en-date0"] = ("wrong", f"{_US}: September first")  # as in readings.csv
+    for item in SWITCHED:  # nothing changed
+        out["eleven_v4"][f"{item} tn-on"] = (out["eleven_v4"][item][0], _TN)
+    for m, fixed in REWRITES_CORRECT.items():
+        out[m] = {f"{k} rewrite": ("correct", "") for k in fixed.split()} | out[m]
+    return out
 
 
 def earlier() -> dict[tuple[str, str, str], dict]:
@@ -141,6 +205,16 @@ def spoken(x: dict) -> str:
     return x["carrier"].format(v=said + x["suffix"])
 
 
+class LeanStore(CacheStore):
+    """The shared cache without the vendor's raw answer, which holds the same audio again as base64.
+
+    It halves the disk used. Timings, latency and audio are kept as for any other entry.
+    """
+
+    def put(self, req, result, digest):
+        return super().put(req, result.model_copy(update={"raw_response_path": None}), digest)
+
+
 class Voice:
     """One model behind the cache: paced and stopped as its quota needs."""
 
@@ -149,7 +223,7 @@ class Voice:
         self.scratch = Path(tempfile.mkdtemp(prefix="readings-", dir=SCRATCH)) if SCRATCH else None
         self.provider = get_provider(self.name, out_dir=self.scratch)
         self.provider.http.max_attempts = 1
-        self.store = CacheStore(mode=mode)
+        self.store = LeanStore(mode=mode)
         LEDGER.parent.mkdir(exist_ok=True)
         self.guard = StudyGuard(LEDGER, CostGuard.from_settings(), MAX_INR, MAX_CHARS)
         self.stt = get_transcriber("sarvam", store=self.store, guard=self.guard)
@@ -216,7 +290,7 @@ def fill(x: dict, voice: Voice, row: dict, rewrite: bool) -> dict:
         row["rewrite_text"] = row.get("rewrite_text") or spoken(x)
         request, pre = request.model_copy(update={"text": row["rewrite_text"]}), "rewrite_"
     result = voice.ask(request)
-    if result is None:
+    if result is None or result.audio_path is None:
         return row
     row[f"{pre}heard"] = voice.hear(result, request.language)
     row[f"{pre}duration_s"] = round(sf.info(str(result.audio_path)).duration, 2)
@@ -260,7 +334,7 @@ def main(mode: str, model: str = "") -> None:
                     row = fill(x, voice, rows.get(key) or base_row(x), False)
                     if row.get("rewrite_text"):
                         row = fill(x, voice, row, True)
-                    if row.get("heard"):
+                    if row.get("heard") or x["set"] == "en-IN":
                         rows[key] = row
         for r in rows.values():
             for k in ("verdict", "note", "rewrite_verdict", "rewrite_note"):
@@ -277,8 +351,9 @@ def main(mode: str, model: str = "") -> None:
         todo = [x for x in todo if not x["done"]]
     elif mode == "rewrite":
         def bad(x: dict) -> bool:
-            r = rows.get((model, x["item"])) or earlier().get((model, x["request"].language, x["written"]), {})
-            return x["set"] != "line" and r.get("verdict") in ("odd", "wrong")
+            r = rows.get((model, x["item"]))
+            r = r or earlier().get((model, x["request"].language, x["written"]), {})
+            return x["set"] in ("A", "B", "C") and r.get("verdict") in ("odd", "wrong")
         todo = [x for x in todo if bad(x)]
         print(len(todo), "to rewrite,", sum(len(spoken(x)) for x in todo), "characters", flush=True)
     try:

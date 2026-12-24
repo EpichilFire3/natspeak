@@ -249,13 +249,18 @@
     "model": "eleven_v4",
     "voice": "default",
     "need": "pronunciation",
-    "native": "pronunciation_dictionary_locators",
-    "verdict": "untested",
+    "native": "apply_text_normalization",
+    "verdict": "ignored",
     "lo": null,
     "hi": null,
-    "evidence": "Not probed.",
+    "evidence": "apply_text_normalization: \"on\" was accepted (HTTP 200) and changed none of 10 misreadings against the same texts with it unset, one take each (Saaras verbatim, hand-judged, data/probe/readings_more.csv). en-IN dates read month first: 6 of 6, 6 of 6. en-IN lakh amount read as \"three hundred seven thousand\": 1 of 1, 1 of 1. Clock word doubled in hi, mr and gu: 3 of 3, 3 of 3. language_code \"en-IN\" is refused (HTTP 400, 1 request). Dictionaries and IPA not probed.",
     "probed_on": "2026-12-24",
-    "languages": []
+    "languages": [
+      "en-IN",
+      "gu-IN",
+      "hi-IN",
+      "mr-IN"
+    ]
   },
   {
     "provider": "elevenlabs",
@@ -327,11 +332,11 @@
     "model": "gemini-3.8-flash-tts",
     "voice": "default",
     "need": "span_emphasis",
-    "native": null,
+    "native": "capital letters",
     "verdict": "untested",
     "lo": null,
     "hi": null,
-    "evidence": "The API offers nothing for this.",
+    "evidence": "Documented: capital letters. Devanagari and Gujarati have none, so there is no control in hi, mr or gu. Not probed in English.",
     "probed_on": "2026-12-24",
     "languages": []
   },
@@ -370,7 +375,7 @@
     "verdict": "untested",
     "lo": null,
     "hi": null,
-    "evidence": "The API offers nothing for this.",
+    "evidence": "The API offers no dictionary. text_normalization (documented) not probed. Default readings, 8 clips, one take each (Saaras verbatim, hand-judged, data/probe/readings_more.csv): amounts right in 4 of 4; 09/01/2027 read as bare numbers without the month in 4 of 4, graded wrong because day and month can be swapped.",
     "probed_on": "2026-12-24",
     "languages": []
   },
@@ -590,7 +595,7 @@
     "verdict": "untested",
     "lo": null,
     "hi": null,
-    "evidence": "The API offers nothing for this.",
+    "evidence": "No control for a span. Sarvam's guide lists \"!\" as \"emphasis and pause\" for a sentence; not probed.",
     "probed_on": "2026-12-24",
     "languages": []
   },

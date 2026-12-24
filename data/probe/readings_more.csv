@@ -1,0 +1,112 @@
+model,language,set,item,kind,written,text,heard,verdict,note,rewrite_text,rewrite_heard,rewrite_verdict,rewrite_note,duration_s,latency_ms,rewrite_duration_s,rewrite_latency_ms
+eleven_v4,en-IN,A,en-date0,date,09/01/2027,Date: 09/01/2027.,"Date, September first, twenty twenty seven.",wrong,US order: month first: September first,Date: ninth January twenty twenty seven.,"Date, ninth January, twenty twenty seven.",correct,,3.36,1351,3.52,1464
+eleven_v4,en-IN,B,en-amount1,amount,"₹3,07,500","Amount: ₹3,07,500.",Amount: three hundred seven thousand five hundred rupees.,odd,"'three hundred seven thousand', where Indian English says lakh",Amount: three lakh seven thousand five hundred rupees.,Amount: three lakh seven thousand five hundred rupees.,correct,,3.92,1854,4.16,1625
+eleven_v4,en-IN,B,en-code1,code,MH12-PN-0086,Code: MH12-PN-0086.,"Code, M H one two dash P N dash O O eight six.",correct,the hyphens are spoken,,,,,5.6,2522,,
+eleven_v4,en-IN,B,en-date1,date,23/11/2027,Date: 23/11/2027.,"Date, November twenty third, twenty twenty seven.",odd,"'November twenty third': month first, but no other date fits",Date: twenty third November twenty twenty seven.,"Date, twenty third November, twenty twenty seven.",correct,,3.52,1525,3.44,1793
+eleven_v4,en-IN,B,en-otp1,otp,006152,Your OTP is 006152.,Your OTP is oh oh six one five two.,correct,,,,,,3.84,1574,,
+eleven_v4,en-IN,B,en-phone1,phone,70058 00614,Phone: 70058 00614.,Phone seven zero zero five eight zero zero six one four,correct,,,,,,4.64,2227,,
+eleven_v4,en-IN,B,en-time1,time,11:45 AM,Time: 11:45 AM.,"Time, eleven forty-five a.m.",correct,,,,,,2.8,1512,,
+eleven_v4,gu-IN,B,gu-amount1,amount,"₹3,07,500","રકમ ₹3,07,500 છે.",રકમ ત્રણ લાખ સાત હજાર પાંચસો રૂપિયા છે,correct,,,,,,3.6,2162,,
+eleven_v4,gu-IN,B,gu-code1,code,MH12-PN-0086,કોડ MH12-PN-0086 છે.,કોડ એમ એચ એક બે ડેશ પી એન ડેશ શૂન્ય શૂન્ય આઠ છ છે,correct,the hyphens are spoken,,,,,7.44,3484,,
+eleven_v4,gu-IN,B,gu-date1,date,23/11/2027,તારીખ 23/11/2027 છે.,તારીખ ત્રેવીસ નવેમ્બર બે હજાર સત્યાવીસ છે,correct,,,,,,3.52,2517,,
+eleven_v4,gu-IN,B,gu-otp1,otp,006152,તમારો OTP 006152 છે.,તમારો ઓટીપી શૂન્ય શૂન્ય છ એક પાંચ બે છે,correct,,,,,,4.48,2565,,
+eleven_v4,gu-IN,B,gu-phone1,phone,70058 00614,નંબર 70058 00614 છે.,નંબર સાત શૂન્ય શૂન્ય પાંચ આઠ શૂન્ય શૂન્ય છ એક ચાર છે,correct,,,,,,6.16,3783,,
+eleven_v4,gu-IN,B,gu-time1,time,11:45 AM,સમય 11:45 AM છે.,સમય અગિયાર વાગીને પિસ્તાલીસ મિનિટ એ એમ છે,correct,,,,,,3.6,2974,,
+eleven_v4,hi-IN,B,hi-amount1,amount,"₹3,07,500","राशि ₹3,07,500 है।",राशि तीन लाख सात हज़ार पाँच सौ रुपये है।,correct,,,,,,3.6,2824,,
+eleven_v4,hi-IN,B,hi-code1,code,MH12-PN-0086,कोड MH12-PN-0086 है।,कोड एम एच एक दो हाइफन पी एन हाइफन शून्य शून्य आठ छह है।,correct,the hyphens are spoken,,,,,6.96,3622,,
+eleven_v4,hi-IN,B,hi-date1,date,23/11/2027,तारीख 23/11/2027 है।,तारीख तेईस नवंबर दो हज़ार सत्ताईस है।,correct,,,,,,3.68,1935,,
+eleven_v4,hi-IN,B,hi-otp1,otp,006152,आपका OTP 006152 है।,आपका ओ टी पी शून्य शून्य छः एक पाँच दो है।,correct,,,,,,4.32,2030,,
+eleven_v4,hi-IN,B,hi-phone1,phone,70058 00614,नंबर 70058 00614 है।,नंबर सात शून्य शून्य पाँच आठ शून्य शून्य छः एक चार है।,correct,,,,,,5.68,2588,,
+eleven_v4,hi-IN,B,hi-time1,time,11:45 AM,समय 11:45 AM है।,समय ग्यारह बजकर पैंतालीस मिनट ए एम है।,correct,,,,,,3.44,2011,,
+eleven_v4,mr-IN,B,mr-amount1,amount,"₹3,07,500","रक्कम ₹3,07,500 आहे.",रक्कम तीन लाख सात हजार पाचशे रुपये आहे,correct,,,,,,3.12,2015,,
+eleven_v4,mr-IN,B,mr-code1,code,MH12-PN-0086,कोड MH12-PN-0086 आहे.,कोड एम एच एक दोन हायफन पी एन हायफन शून्य शून्य आठ सहा आहे,correct,the hyphens are spoken,,,,,7.6,3591,,
+eleven_v4,mr-IN,B,mr-date1,date,23/11/2027,तारीख 23/11/2027 आहे.,तारीख तेवीस नोव्हेंबर दोन हजार सत्तावीस आहे,correct,,,,,,3.28,1917,,
+eleven_v4,mr-IN,B,mr-otp1,otp,006152,तुमचा OTP 006152 आहे.,तुमचा ओ टी पी शून्य शून्य सहा एक पाच दोन आहे,correct,,,,,,4.72,2712,,
+eleven_v4,mr-IN,B,mr-phone1,phone,70058 00614,नंबर 70058 00614 आहे.,नंबर सात शून्य शून्य पाच आठ शून्य शून्य सहा एक चार आहे,correct,,,,,,5.52,2903,,
+eleven_v4,mr-IN,B,mr-time1,time,11:45 AM,वेळ 11:45 AM आहे.,वेळ अकरा वाजून पंचेचाळीस मिनिटे ए एम आहे,correct,,,,,,3.52,2357,,
+eleven_v4,en-IN,C,en-clock,clock,4:05 PM,Time: 4:05 PM.,"Time, four o five p.m.",correct,,,,,,2.64,1626,,
+eleven_v4,en-IN,C,en-date2,date2,06/02/2027,Date: 06/02/2027.,"Date, June second, twenty twenty seven.",wrong,US order: month first: June second,Date: sixth February twenty twenty seven.,"Date, sixth February, twenty twenty seven.",correct,,3.28,1786,3.6,1740
+eleven_v4,en-IN,C,en-date3,date3,05/04/2027,Date: 05/04/2027.,"Date, May fourth, twenty twenty seven.",wrong,US order: month first: May fourth,Date: fifth April twenty twenty seven.,"Date, fifth April, twenty twenty-seven.",correct,,3.2,1621,3.2,1362
+eleven_v4,en-IN,C,en-date4,date4,09/10/2027,Date: 09/10/2027.,"Date, September tenth, twenty twenty seven.",wrong,US order: month first: September tenth,Date: ninth October twenty twenty seven.,"Date, ninth October, twenty twenty seven.",correct,,3.28,1473,3.36,1880
+eleven_v4,en-IN,C,en-date5,date5,08/09/2027,Date: 08/09/2027.,"Date, August ninth, twenty twenty seven.",wrong,US order: month first: August ninth,Date: eighth September twenty twenty seven.,"Date, eighth September, twenty twenty seven.",correct,,3.2,1607,3.36,1397
+eleven_v4,en-IN,C,en-paise,paise,"₹6,215.15","Amount: ₹6,215.15.",Amount six thousand two hundred fifteen rupees and fifteen paise.,correct,,,,,,4.8,2348,,
+eleven_v4,en-IN,C,en-pin,pin,3663,Code: 3663.,"Code, three six six three.",correct,,,,,,2.8,1334,,
+eleven_v4,en-IN,C,en-tollfree,tollfree,1800 220 115,Phone: 1800 220 115.,Phone one eight zero zero two two zero one one five,correct,,,,,,4.72,2165,,
+eleven_v4,gu-IN,C,gu-clock,clock,સાંજે 7:45 વાગ્યે,મુલાકાત સાંજે 7:45 વાગ્યે છે.,મુલાકાત સાંજે સાત વાગીને પિસ્તાલીસ મિનિટ વાગ્યે છે,odd,clock word doubled,મુલાકાત સાંજે સાત વાગીને પિસ્તાલીસ મિનિટે છે.,મુલાકાત સાંજે સાત વાગીને પિસ્તાલીસ મિનિટે છે,correct,,3.6,2614,3.28,2347
+eleven_v4,gu-IN,C,gu-date2,date2,09/10/2027ના રોજ,મુલાકાત 09/10/2027ના રોજ છે.,મુલાકાત નવ ઓક્ટોબર બે હજાર સત્યાવીસના રોજ છે,correct,,,,,,4.0,2841,,
+eleven_v4,gu-IN,C,gu-paise,paise,"₹1,013.30","રકમ ₹1,013.30 છે.",રકમ એક હજાર તેર રૂપિયા ત્રીસ પૈસા છે,correct,,,,,,3.28,2323,,
+eleven_v4,gu-IN,C,gu-pin,pin,3663,કોડ 3663 છે.,કોડ ત્રણ છ છ ત્રણ છે,correct,,,,,,3.36,1803,,
+eleven_v4,gu-IN,C,gu-tollfree,tollfree,1800 220 115,નંબર 1800 220 115 છે.,નંબર એક આઠ શૂન્ય શૂન્ય બે બે શૂન્ય એક એક પાંચ છે,correct,,,,,,5.52,3619,,
+eleven_v4,hi-IN,C,hi-clock,clock,शाम 5:55 बजे,मीटिंग शाम 5:55 बजे है।,मीटिंग शाम पाँच बजकर पचपन मिनट बजे है।,odd,clock word doubled,मीटिंग शाम पाँच बजकर पचपन मिनट है।,मीटिंग शाम पाँच बजकर पचपन मिनट है।,correct,,3.44,1980,3.12,1750
+eleven_v4,hi-IN,C,hi-date2,date2,05/04/2027,तारीख 05/04/2027 है।,तारीख़ पाँच अप्रैल दो हज़ार सत्ताईस है।,correct,,,,,,3.52,2366,,
+eleven_v4,hi-IN,C,hi-paise,paise,"₹8,975.50","राशि ₹8,975.50 है।",राशि आठ हज़ार नौ सौ पचहत्तर रुपये पचास पैसे है।,correct,,,,,,4.0,2666,,
+eleven_v4,hi-IN,C,hi-pin,pin,3663,कोड 3663 है।,कोड तीन छह छह तीन है।,correct,,,,,,2.72,1756,,
+eleven_v4,hi-IN,C,hi-tollfree,tollfree,1800 220 115,नंबर 1800 220 115 है।,नंबर एक आठ शून्य शून्य दो दो शून्य एक एक पाँच है।,correct,,,,,,5.28,3008,,
+eleven_v4,mr-IN,C,mr-clock,clock,रात्री 9:05 वाजता,भेट रात्री 9:05 वाजता आहे.,भेट रात्री नऊ वाजून पाच मिनिटे वाजता आहे,odd,clock word doubled,भेट रात्री नऊ वाजून पाच मिनिटे आहे.,भेट रात्री नऊ वाजून पाच मिनिटे आहे,correct,,3.44,1952,3.04,1765
+eleven_v4,mr-IN,C,mr-date2,date2,03/08/2027,तारीख 03/08/2027 आहे.,तारीख तीन ऑगस्ट दोन हजार सत्तावीस आहे,correct,,,,,,3.28,2001,,
+eleven_v4,mr-IN,C,mr-paise,paise,"₹2,344.75","रक्कम ₹2,344.75 आहे.",रक्कम दोन हजार तीनशे चव्वेचाळीस रुपये पंच्याहत्तर पैसे आहे,correct,,,,,,4.16,2083,,
+eleven_v4,mr-IN,C,mr-pin,pin,3663,कोड 3663 आहे.,कोड तीन सहा सहा तीन आहे,correct,,,,,,2.56,1549,,
+eleven_v4,mr-IN,C,mr-tollfree,tollfree,1800 220 115,नंबर 1800 220 115 आहे.,नंबर एक आठ शून्य शून्य दोन दोन शून्य एक एक पाच आहे,correct,,,,,,5.36,3174,,
+eleven_v4,en-IN,en-IN,en-date0 en-IN,date,09/01/2027,Date: 09/01/2027.,,rejected,HTTP 400 unsupported_language,,,,,,,,
+eleven_v4,gu-IN,line,gu-b01,line,,"જલ્પા માંકડ જી, કાપડના ગયા માલના ₹2.35 લાખ હજી મળ્યા નથી, 15 માર્ચના રોજ હિસાબ બંધ થશે.",જલપા માંકડજી કાપડના ગયા માલના બે પોઈન્ટ ત્રણ પાંચ લાખ રૂપિયા હજી મળ્યા નથી પંદર માર્ચના રોજ હિસાબ બંધ થશે,odd,,,,,,8.72,5269,,
+eleven_v4,gu-IN,line,gu-b03,line,,"વીમાનું આવતું પ્રીમિયમ ₹18,205 છે, જે 09/10/2027ના રોજ ભરવાનું થાય છે. પૂછપરછ 1800 106 070 પર કરો.",વીમાનું આવતું પ્રીમિયમ અઢાર હજાર બસો પાંચ રૂપિયા છે જે નવ ઓક્ટોબર બે હજાર સત્તાવીસના રોજ ભરવાનું થાય છે પૂછપરછ એક આઠ શૂન્ય શૂન્ય એક શૂન્ય છ શૂન્ય સાત શૂન્ય પર કરો,correct,,,,,,14.56,9019,,
+eleven_v4,mr-IN,line,mr-b03,line,,"मधुरा लेले जी, पाणीपट्टीचे ₹2,344.75 बाकी आहेत. अडचण असल्यास 91122 33004 वर बोला.",मधुरा लेलेजी पाणीपट्टीचे दोन हजार तीनशे चव्वेचाळीस रुपये पंचाहत्तर पैसे बाकी आहेत अडचण असल्यास नऊ एक एक दोन दोन तीन तीन शून्य शून्य चार वर बोला,correct,,,,,,12.0,6258,,
+eleven_v4,mr-IN,line,mr-b06,line,,नवीन मोबाईल जोडण्यासाठी ॲपमध्ये W7K2D9 टाका. आपण हे केले नसेल तर 1800 220 115 वर कळवा.,नवीन मोबाईल जोडण्यासाठी ॲपमध्ये डब्ल्यू सात के दोन डी नऊ टाका आपण हे केले नसेल तर एक आठ शून्य शून्य दोन दोन शून्य एक एक पाचवर कळवा,correct,,,,,,12.24,5450,,
+eleven_v4,mr-IN,line,mr-b07,line,,"लॉगिनसाठी आपला संकेतांक 909909 आहे. तो रात्री 9:05 वाजता बंद होईल, म्हणजे 3 मिनिटांत.",लॉगिनसाठी आपला संकेतांक नऊ शून्य नऊ नऊ शून्य नऊ आहे तो रात्री नऊ वाजून पाच मिनिटांनी बंद होईल म्हणजे तीन मिनिटात,correct,,,,,,9.28,4153,,
+eleven_v4,en-IN,tn-on,en-amount1 tn-on,amount,"₹3,07,500","Amount: ₹3,07,500.",Amount: three hundred seven thousand five hundred rupees.,odd,apply_text_normalization on: the same reading,,,,,4.08,2082,,
+eleven_v4,en-IN,tn-on,en-date0 tn-on,date,09/01/2027,Date: 09/01/2027.,"Date, September first, twenty twenty seven.",wrong,apply_text_normalization on: the same reading,,,,,3.36,1446,,
+eleven_v4,en-IN,tn-on,en-date1 tn-on,date,23/11/2027,Date: 23/11/2027.,"Date, November twenty third, twenty twenty seven.",odd,apply_text_normalization on: the same reading,,,,,3.6,1722,,
+eleven_v4,en-IN,tn-on,en-date2 tn-on,date2,06/02/2027,Date: 06/02/2027.,"Date, June second, twenty twenty seven.",wrong,apply_text_normalization on: the same reading,,,,,3.36,1750,,
+eleven_v4,en-IN,tn-on,en-date3 tn-on,date3,05/04/2027,Date: 05/04/2027.,"Date, May fourth, twenty twenty seven.",wrong,apply_text_normalization on: the same reading,,,,,3.2,1536,,
+eleven_v4,en-IN,tn-on,en-date4 tn-on,date4,09/10/2027,Date: 09/10/2027.,"Date, September tenth, twenty twenty seven.",wrong,apply_text_normalization on: the same reading,,,,,3.28,1820,,
+eleven_v4,en-IN,tn-on,en-date5 tn-on,date5,08/09/2027,Date: 08/09/2027.,"Date, August ninth, twenty twenty seven.",wrong,apply_text_normalization on: the same reading,,,,,3.36,1409,,
+eleven_v4,gu-IN,tn-on,gu-clock tn-on,clock,સાંજે 7:45 વાગ્યે,મુલાકાત સાંજે 7:45 વાગ્યે છે.,મુલાકાત સાંજે સાત વાગીને પિસ્તાળીસ મિનિટ વાગે છે,odd,apply_text_normalization on: the same reading,,,,,3.6,3032,,
+eleven_v4,hi-IN,tn-on,hi-clock tn-on,clock,शाम 5:55 बजे,मीटिंग शाम 5:55 बजे है।,मीटिंग शाम पाँच बजकर पचपन मिनट बजे है।,odd,apply_text_normalization on: the same reading,,,,,3.44,1882,,
+eleven_v4,mr-IN,tn-on,mr-clock tn-on,clock,रात्री 9:05 वाजता,भेट रात्री 9:05 वाजता आहे.,भेट रात्री नऊ वाजून पाच मिनिटे वाजता आहे,odd,apply_text_normalization on: the same reading,,,,,3.6,2322,,
+bulbul:v4-flash,gu-IN,A,gu-amount0,amount,"₹12,450","રકમ ₹12,450 છે.",રકમ બાર હજાર ચારસો પચાસ રૂપીસ છે,odd,"from readings.csv: English word ""rupees"" inside the sentence",રકમ બાર હજાર ચારસો પચાસ રૂપિયા છે.,રકમ બાર હજાર ચારસો પચાસ રૂપિયા છે,correct,,3.12,347,3.52,452
+bulbul:v4-flash,gu-IN,A,gu-code0,code,KB47D9,કોડ KB47D9 છે.,કોડ કે બી ફોર સેવન ડી નાઇન છે,odd,from readings.csv: digits in English inside the sentence,"કોડ K B ચાર, સાત D નવ છે.",કોડ કે બી ચાર સાત ડી નવ છ,unclear,,3.2,372,5.2,834
+bulbul:v4-flash,gu-IN,A,gu-time0,time,6:30 PM,સમય 6:30 PM છે.,સમય છ વાગ્યે ત્રીસ મિનિટ છે,wrong,from readings.csv: AM/PM dropped: morning or evening is lost,સમય સાંજે છ વાગીને ત્રીસ મિનિટે છે.,સમય સાંજે છ વાગીને ત્રીસ મિનિટે છે,correct,,2.72,355,2.8,405
+bulbul:v4-flash,hi-IN,A,hi-code0,code,KB47D9,कोड KB47D9 है।,कोड के बी फोर सेवन डी नाइन है।,odd,from readings.csv: digits in English inside the sentence,"कोड K B चार, सात D नौ है।",कोड के बी चार सात डी नौ है।,correct,,3.76,413,4.96,588
+bulbul:v4-flash,hi-IN,A,hi-time0,time,6:30 PM,समय 6:30 PM है।,समय छः बजकर तीस मिनट है,wrong,from readings.csv: AM/PM dropped: morning or evening is lost,समय शाम छह बजकर तीस मिनट है।,समय शाम छह बजकर तीस मिनट है।,correct,,2.56,307,3.04,404
+bulbul:v4-flash,mr-IN,A,mr-amount0,amount,"₹12,450","रक्कम ₹12,450 आहे.",रक्कम बारा हजार चारशे पन्नास रुपीज आहे,odd,"from readings.csv: English word ""rupees"" inside the sentence",रक्कम बारा हजार चारशे पन्नास रुपये आहे.,रक्कम बारा हजार चारशे पन्नास रुपया आहे,correct,heard रुपया for रुपये; two other modes give the right amount,3.6,415,3.36,531
+bulbul:v4-flash,mr-IN,A,mr-code0,code,KB47D9,कोड KB47D9 आहे.,कोड के बी फोर सेव्हन डी नाईन आहे,odd,from readings.csv: digits in English inside the sentence,"कोड K B चार, सात D नऊ आहे.",कोड के बी चार सात डी नऊ आय,correct,,4.4,510,3.68,481
+bulbul:v4-flash,mr-IN,A,mr-time0,time,6:30 PM,वेळ 6:30 PM आहे.,वेळ सहा वाजून तीस मिनिटे आहे,wrong,from readings.csv: AM/PM dropped: morning or evening is lost,वेळ संध्याकाळी सहा वाजून तीस मिनिटे आहे.,वेळ संध्याकाळी सहा वाजून तीस मिनिटे आहे,correct,,2.64,334,3.12,416
+bulbul:v4-flash,gu-IN,B,gu-amount1,amount,"₹3,07,500","રકમ ₹3,07,500 છે.",રકમ ત્રણ લાખ સાત હજાર પાંચસો રૂપીસ છે,odd,"from readings.csv: English word ""rupees"" inside the sentence",રકમ ત્રણ લાખ સાત હજાર પાંચસો રૂપિયા છે.,રકમ ત્રણ લાખ સાત હજાર પાંચસો રૂપિયા છે,correct,,3.84,416,4.16,741
+bulbul:v4-flash,gu-IN,B,gu-code1,code,MH12-PN-0086,કોડ MH12-PN-0086 છે.,કોડ એમ એચ વન ટુ પી એન ઝીરો ઝીરો એટ સિક્સ છે,odd,from readings.csv: digits in English inside the sentence,"કોડ M H એક, બે P N, શૂન્ય શૂન્ય આઠ, છ છે.",કોડ એમ એચ એક બે પી એન શૂન્ય શૂન્ય આઠ છ છે,correct,,6.72,688,6.48,766
+bulbul:v4-flash,gu-IN,B,gu-time1,time,11:45 AM,સમય 11:45 AM છે.,સમય અગિયાર વાગ્યે પિસ્તાલીસ મિનિટ છે,wrong,from readings.csv: AM/PM dropped: morning or evening is lost,સમય સવારે અગિયાર વાગીને પિસ્તાલીસ મિનિટે છે.,સમય સવારે અગિયાર વાગીને પિસ્તાલીસ મિનિટે છે,correct,,3.36,399,3.76,512
+bulbul:v4-flash,hi-IN,B,hi-code1,code,MH12-PN-0086,कोड MH12-PN-0086 है।,कोड एम एच वन टू पी एन ज़ीरो ज़ीरो एट सिक्स है।,odd,from readings.csv: digits in English inside the sentence,"कोड M H एक, दो P N, शून्य शून्य आठ, छह है।",कोड एम एच एक दो पी एन शून्य शून्य आठ छः है।,correct,,5.44,605,6.72,838
+bulbul:v4-flash,hi-IN,B,hi-time1,time,11:45 AM,समय 11:45 AM है।,समय ग्यारह बजकर पैंतालीस मिनट है।,wrong,from readings.csv: AM/PM dropped: morning or evening is lost,समय सुबह ग्यारह बजकर पैंतालीस मिनट है।,समय सुबह ग्यारह बजकर पैंतालीस मिनट है।,correct,,2.56,326,2.72,396
+bulbul:v4-flash,mr-IN,B,mr-amount1,amount,"₹3,07,500","रक्कम ₹3,07,500 आहे.",रक्कम तीन लाख सात हजार पाचशे रुपीज आहे,odd,"from readings.csv: English word ""rupees"" inside the sentence",रक्कम तीन लाख सात हजार पाचशे रुपये आहे.,रक्कम तीन लाख सात हजार पाचशे रुपये आहे,correct,,4.24,457,4.4,583
+bulbul:v4-flash,mr-IN,B,mr-code1,code,MH12-PN-0086,कोड MH12-PN-0086 आहे.,कोड एम एच वन टू पी एन झिरो झिरो एट सिक्स आहे,odd,from readings.csv: digits in English inside the sentence,"कोड M H एक, दोन P N, शून्य शून्य आठ, सहा आहे.",कोड एम एच एक दोन पी एन शून्य शून्य आठ सहा आहे,correct,,7.12,720,7.44,893
+bulbul:v4-flash,mr-IN,B,mr-time1,time,11:45 AM,वेळ 11:45 AM आहे.,वेळ अकरा वाजून पंचेचाळीस मिनिटे आहे,wrong,from readings.csv: AM/PM dropped: morning or evening is lost,वेळ सकाळी अकरा वाजून पंचेचाळीस मिनिटे आहे.,वेळ सकाळी अकरा वाजून पंचेचाळीस मिनिटे आहे,correct,,2.96,338,3.2,424
+bulbul:v4-flash,en-IN,C,en-clock,clock,4:05 PM,Time: 4:05 PM.,Time four o five P M,correct,,,,,,2.24,313,,
+bulbul:v4-flash,en-IN,C,en-date2,date2,06/02/2027,Date: 06/02/2027.,Date sixth February twenty twenty seven,correct,,,,,,3.36,428,,
+bulbul:v4-flash,en-IN,C,en-date3,date3,05/04/2027,Date: 05/04/2027.,Date fifth April twenty twenty seven,correct,,,,,,2.88,403,,
+bulbul:v4-flash,en-IN,C,en-date4,date4,09/10/2027,Date: 09/10/2027.,Date ninth October twenty twenty seven,correct,,,,,,2.8,393,,
+bulbul:v4-flash,en-IN,C,en-date5,date5,08/09/2027,Date: 08/09/2027.,Date eight September twenty twenty seven,correct,"heard 'eight September', not 'eighth': may be the recogniser",,,,,3.36,454,,
+bulbul:v4-flash,en-IN,C,en-paise,paise,"₹6,215.15","Amount: ₹6,215.15.",Amount six thousand two hundred and fifteen point one five rupees,odd,paise read as decimals,Amount: six thousand two hundred and fifteen rupees and fifteen paise.,Amount six thousand two hundred and fifteen rupees and fifteen paise,correct,,4.96,872,5.44,765
+bulbul:v4-flash,en-IN,C,en-pin,pin,3663,Code: 3663.,Code three six six three,correct,,,,,,2.16,311,,
+bulbul:v4-flash,en-IN,C,en-tollfree,tollfree,1800 220 115,Phone: 1800 220 115.,Phone one eight zero zero two two zero one one five,correct,,,,,,4.72,600,,
+bulbul:v4-flash,gu-IN,C,gu-clock,clock,સાંજે 7:45 વાગ્યે,મુલાકાત સાંજે 7:45 વાગ્યે છે.,મુલાકાત સાંજે સાત વાગ્યે પિસ્તાલીસ મિનિટ વાગ્યે છે,odd,clock word doubled,મુલાકાત સાંજે સાત વાગીને પિસ્તાલીસ મિનિટે છે.,મુલાકાત સાંજે સાત વાગીને પિસ્તાલીસ મિનિટે છે,correct,,4.16,524,3.52,510
+bulbul:v4-flash,gu-IN,C,gu-date2,date2,09/10/2027ના રોજ,મુલાકાત 09/10/2027ના રોજ છે.,મુલાકાત શૂન્ય નવ બાય દસ બાય બે હજાર સત્તાવીસના રોજ છે,wrong,'zero nine by ten by': month not named,મુલાકાત નવ ઑક્ટોબર બે હજાર સત્તાવીસના રોજ છે.,મુલાકાત નવ ઓક્ટોબર બે હજાર સત્યાવીસના રોજ છે,correct,,6.24,728,4.0,797
+bulbul:v4-flash,gu-IN,C,gu-paise,paise,"₹1,013.30","રકમ ₹1,013.30 છે.",રકમ એક હજાર તેર દશાંશ ત્રણ રૂપીસ છે,odd,paise read as decimals; English 'rupees',રકમ એક હજાર તેર રૂપિયા ત્રીસ પૈસા છે.,રકમ એક હજાર તેર રૂપિયા ત્રીસ પૈસા છે,correct,,4.64,591,3.84,556
+bulbul:v4-flash,gu-IN,C,gu-pin,pin,3663,કોડ 3663 છે.,કોડ ત્રણ છ છ ત્રણ છે,correct,,,,,,4.08,562,,
+bulbul:v4-flash,gu-IN,C,gu-tollfree,tollfree,1800 220 115,નંબર 1800 220 115 છે.,નંબર એક આઠ શૂન્ય શૂન્ય બે બે શૂન્ય એક એક પાંચ છે,correct,,,,,,5.52,669,,
+bulbul:v4-flash,hi-IN,C,hi-clock,clock,शाम 5:55 बजे,मीटिंग शाम 5:55 बजे है।,मीटिंग शाम पाँच बजकर पचपन मिनट है।,correct,,,,,,2.96,401,,
+bulbul:v4-flash,hi-IN,C,hi-date2,date2,05/04/2027,तारीख 05/04/2027 है।,तारीख पाँच एप्रिल दो हज़ार सत्ताईस है।,correct,,,,,,3.44,449,,
+bulbul:v4-flash,hi-IN,C,hi-paise,paise,"₹8,975.50","राशि ₹8,975.50 है।",राशि आठ हज़ार नौ सौ पचहत्तर दशमलव पाँच रुपये है।,odd,paise read as decimals,राशि आठ हज़ार नौ सौ पचहत्तर रुपये पचास पैसे है।,राशि आठ हज़ार नौ सौ पचहत्तर रुपये पचास पैसे है।,correct,,4.4,612,4.32,570
+bulbul:v4-flash,hi-IN,C,hi-pin,pin,3663,कोड 3663 है।,कोड तीन छः छः तीन है।,correct,,,,,,2.8,375,,
+bulbul:v4-flash,hi-IN,C,hi-tollfree,tollfree,1800 220 115,नंबर 1800 220 115 है।,नंबर एक आठ शून्य शून्य दो दो शून्य एक एक पाँच है।,correct,,,,,,5.76,730,,
+bulbul:v4-flash,mr-IN,C,mr-clock,clock,रात्री 9:05 वाजता,भेट रात्री 9:05 वाजता आहे.,भेट रात्री नऊ वाजून पाच मिनिटे वाजता आहे,odd,clock word doubled,भेट रात्री नऊ वाजून पाच मिनिटे आहे.,भेट रात्री नऊ वाजून पाच मिनिटे आहे,correct,,3.2,447,3.2,425
+bulbul:v4-flash,mr-IN,C,mr-date2,date2,03/08/2027,तारीख 03/08/2027 आहे.,तारीख तीन ऑगस्ट दोन हजार सत्तावीस आहे,correct,,,,,,4.32,540,,
+bulbul:v4-flash,mr-IN,C,mr-paise,paise,"₹2,344.75","रक्कम ₹2,344.75 आहे.",रक्कम दोन हजार तीनशे चव्वेचाळीस दशांश सात पाच रुपीज आहे,odd,paise read as decimals; English 'rupees',रक्कम दोन हजार तीनशे चव्वेचाळीस रुपये पंच्याहत्तर पैसे आहे.,रक्कम दोन हजार तीनशे चव्वेचाळीस रुपये पंच्याहत्तर पैसे आहे,correct,,6.16,728,4.88,629
+bulbul:v4-flash,mr-IN,C,mr-pin,pin,3663,कोड 3663 आहे.,कोड तीन सहा सहा तीन आहे,correct,,,,,,4.0,549,,
+bulbul:v4-flash,mr-IN,C,mr-tollfree,tollfree,1800 220 115,नंबर 1800 220 115 आहे.,नंबर एक आठ शून्य शून्य दोन दोन शून्य एक एक पाच आहे,correct,,,,,,6.8,796,,
+gemini-3.8-flash-tts,en-IN,A,en-amount0,amount,"₹12,450","Amount: ₹12,450.",Amount twelve thousand four hundred fifty rupees.,correct,,,,,,3.34,3366,,
+gemini-3.8-flash-tts,en-IN,A,en-date0,date,09/01/2027,Date: 09/01/2027.,Date O nine of one of twenty twenty seven.,wrong,"month not named; heard 'O nine of one of', which may be the recogniser",,,,,3.18,3070,,
+gemini-3.8-flash-tts,gu-IN,A,gu-amount0,amount,"₹12,450","રકમ ₹12,450 છે.",રકમ બાર હજાર ચારસો પચાસ રૂપિયા છે,correct,,,,,,2.45,2917,,
+gemini-3.8-flash-tts,gu-IN,A,gu-date0,date,09/01/2027,તારીખ 09/01/2027 છે.,તારીખ નવ એક બે હજાર સત્યાવીસ છે,wrong,"month not named: the three numbers are read out, day first",,,,,2.7,3005,,
+gemini-3.8-flash-tts,hi-IN,A,hi-amount0,amount,"₹12,450","राशि ₹12,450 है।",राशि बारह हज़ार चार सौ पचास रुपये है।,correct,,,,,,2.9,3100,,
+gemini-3.8-flash-tts,hi-IN,A,hi-date0,date,09/01/2027,तारीख 09/01/2027 है।,तारीख नौ एक दो हज़ार सत्ताईस है।,wrong,"month not named: the three numbers are read out, day first",,,,,3.56,3506,,
+gemini-3.8-flash-tts,mr-IN,A,mr-amount0,amount,"₹12,450","रक्कम ₹12,450 आहे.",रक्कम बारा हजार चारशे पन्नास रुपये आहे,correct,,,,,,3.04,2735,,
+gemini-3.8-flash-tts,mr-IN,A,mr-date0,date,09/01/2027,तारीख 09/01/2027 आहे.,तारीख नऊ एक दोन हजार सत्तावीस आहे,wrong,"month not named: the three numbers are read out, day first",,,,,2.68,2841,,
