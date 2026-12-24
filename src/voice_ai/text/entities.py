@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -46,7 +47,7 @@ def _fold(word: str) -> str:
     w = unicodedata.normalize("NFD", word.casefold())
     for a, b in (("\u093c", ""), ("\u0abc", ""), ("\u200c", ""), ("\u200d", ""), ("\u2019", "'")):
         w = w.replace(a, b)
-    w = w.replace("\u0901", "\u0902").replace("\u0a81", "\u0a82")
+    w = w.replace("\u0901", "\u0902").replace("\u0a81", "\u0a82").replace("\u0902\u0902", "\u0902")
     w = re.sub("[ङञणनम]\u094d(?=[क-भ])", "\u0902", w)
     w = re.sub("[ઙઞણનમ]\u0acd(?=[ક-ભ])", "\u0a82", w)
     return w.translate(str.maketrans("\u0940\u0942\u0908\u090a\u0ac0\u0ac2\u0a88\u0a8a",
@@ -55,42 +56,42 @@ def _fold(word: str) -> str:
 
 # Other spellings of numbers that recognisers and people write.
 _NUMBER_VARIANTS = {
-    0: "ज़ीरो जीरो ઝીરો શૂન્ય शुन्य सिफ़र",
+    0: "ज़ीरो जीरो झिरो झीरो ઝીરો જીરો શૂન્ય શૂન્યા સુન્ય शुन्य शून्या शुण्य सिफ़र",
     1: "वन વન",
     2: "टू ટુ ટૂ",
-    3: "थ्री થ્રી",
+    3: "थ्री थ्रि त्री થ્રી ત્રી",
     4: "फोर फ़ोर ફોર",
-    5: "फाइव फ़ाइव ફાઇવ ફાઈવ पांच पाँच પાંચ",
-    6: "सिक्स સિક્સ छ छः छे",
-    7: "सेवन सेवेन સેવન",
-    8: "एट ऐट એઇટ એટ",
+    5: "फाइव फ़ाइव फाइव्ह फाईव्ह ફાઇવ ફાઈવ पांच पाँच પાંચ પાચ",
+    6: "सिक्स સિક્સ छ छः छे छै साहा",
+    7: "सेवन सेवेन सेव्हन સેવન",
+    8: "एट ऐट एइट એઇટ એટ",
     9: "नाइन નાઇન નાઈન",
     10: "टेन ટેન",
-    11: "इलेवन ઇલેવન",
-    12: "ट्वेल्व ટ્વેલ્વ",
-    13: "थर्टीन",
-    14: "फोर्टीन",
-    15: "फिफ्टीन पन्द्रह ફિફ્ટીન",
-    16: "सिक्सटीन",
-    17: "सेवेंटीन सतरह",
-    18: "एटीन अट्ठारह",
-    19: "नाइनटीन उन्निस",
+    11: "इलेवन इलेव्हन ઇલેવન अक्रा",
+    12: "ट्वेल्व ट्वेल्व्ह ટ્વેલ્વ",
+    13: "थर्टीन थरटीन થર્ટીન",
+    14: "फोर्टीन फॉर्टीन ફોર્ટીન",
+    15: "फिफ्टीन पन्द्रह पंदरा ફિફ્ટીન ફિફટીન",
+    16: "सिक्सटीन सिक्स्टीन સિક્સટીન સિક્સ્ટીન",
+    17: "सेवेंटीन सेवंटीन सेवनटीन सेव्हंटीन सेव्हेंटीन सतरह સેવન્ટીન સેવેન્ટીન",
+    18: "एटीन अट्ठारह એઇટીન એઈટીન એટીન",
+    19: "नाइनटीन नाइंटीन उन्निस નાઇન્ટીન નાઈન્ટીન નાઇનટીન",
     20: "ट्वेंटी ટ્વેન્ટી",
     25: "पचीस પચીસ",
     26: "छब्बिस",
     30: "थर्टी થર્ટી",
-    40: "फोर्टी ફોર્ટી",
+    40: "फोर्टी फॉर्टी ફોર્ટી",
     50: "फिफ्टी ફિફ્ટી",
-    60: "सिक्सटी",
-    70: "सेवेंटी",
-    80: "एटी",
-    90: "नाइंटी नाइन्टी",
+    60: "सिक्सटी सिक्स्टी સિક્સટી સિક્સ્ટી",
+    70: "सेवेंटी सेवंटी सेव्हंटी सेव्हेंटी સેવન્ટી સેવેન્ટી",
+    80: "एटी एइटी એઇટી એઈટી એટી",
+    90: "नाइंटी नाइन्टी નાઇન્ટી નાઈન્ટી",
 }
 # More spellings of the Indic number words.
 _INDIC_VARIANTS = {
     28: "अठ्ठाईस अठाईस अट्ठावीस अठावीस અઠાવીસ",
     26: "છવીસ",
-    27: "સત્યાવીસ",
+    27: "સત્યાવીસ સત્તયાવીસ સત્તવીસ સતવીસ सतवीस",
     29: "उन्तीस",
     31: "इकत्तीस",
     33: "तेहेतीस तेतीस",
@@ -100,13 +101,16 @@ _INDIC_VARIANTS = {
     42: "બેતાળીસ",
     43: "તેતાળીસ",
     44: "चवालीस चव्वालीस ચુમ્માલીસ ચુંમાળીસ ચુમ્માળીસ",
-    45: "પિસ્તાળીસ",
+    35: "પેંત્રીસ",
+    45: "પિસ્તાળીસ पंच्चाळीस",
     46: "छयालीस शेहेचाळीस છેતાળીસ",
     47: "સુડતાળીસ",
     48: "અડતાળીસ",
     49: "उन्चास",
+    50: "पच्चास",
     53: "तिरेपन",
     54: "चव्वन",
+    55: "पच्छपन",
     59: "उन्सठ",
     61: "एकसष्ठ",
     62: "बासष्ठ",
@@ -116,20 +120,20 @@ _INDIC_VARIANTS = {
     66: "सहासष्ठ",
     67: "सदुसष्ठ",
     68: "अडुसष्ठ",
-    69: "उन्हत्तर ઓગણોસિત્તેર ઓગણસિત્તેર ઓગણોતેર",
-    75: "पिचहत्तर पछत्तर",
+    69: "उन्हत्तर ઓગણોસિત્તેર ઓગણસિત્તેર ઓગણોતેર उनत्तर",
+    75: "पिचहत्तर पछत्तर पच्छत्तर पंचात्तर पंच्यात्तर पंचेहत्तर",
     77: "सतत्तर",
     78: "अठत्तर अठ्याहत्तर",
     79: "उनासी उन्नासी ઓગણએંસી ઓગણ્યાએંસી ઓગણ્યાએંશી ઓગણાએંશી",
     80: "એંશી",
-    81: "एक्याऐंशी એક્યાશી",
-    82: "બ્યાશી",
-    83: "ત્યાશી",
-    84: "ચોર્યાશી",
-    85: "पंचाऐंशी પંચાશી",
-    86: "છ્યાશી",
-    87: "सत्याऐंशी સિત્યાશી",
-    88: "अठासी अठ्याऐंशी અઠ્યાશી",
+    81: "एक्याऐंशी एक्यांशी એક્યાશી",
+    82: "ब्यांशी બ્યાશી",
+    83: "त्र्यांशी ત્યાશી",
+    84: "चौऱ्यांशी ચોર્યાશી",
+    85: "पंचाऐंशी पंच्यांशी પંચાશી",
+    86: "शहांशी છ્યાશી",
+    87: "सत्याऐंशी सत्यांशी सत्याइशी सत्यांऐंशी સિત્યાશી",
+    88: "अठासी अठ्याऐंशी अठ्यांशी અઠ્યાશી",
     89: "નેવ્યાશી",
     91: "इक्यानबे एक्याण्णव",
     92: "बानबे",
@@ -139,14 +143,15 @@ _INDIC_VARIANTS = {
     96: "छियानबे",
     97: "सत्तानबे सत्याण्णव",
     98: "अट्ठानबे अठ्ठानवे अठ्याण्णव",
-    99: "निन्यानबे નવાણું",
+    99: "निन्यानबे नव्यानव नव्याननव નવાણું",
 }
 _EN_TENS = {"twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"}
 _LETTER_NAMES = {
     "A": "ए એ", "B": "बी બી", "C": "सी સી", "D": "डी ડી", "E": "ई ઈ", "F": "एफ़ એફ", "G": "जी જી",
     "H": "एच એચ", "I": "आई આઈ", "J": "जे જે", "K": "के કે", "L": "एल એલ", "M": "एम એમ", "N": "एन એન",
     "O": "ओ ઓ", "P": "पी પી", "Q": "क्यू ક્યુ", "R": "आर આર", "S": "एस એસ", "T": "टी ટી", "U": "यू યુ",
-    "V": "वी વી", "W": "डब्ल्यू ડબલ્યુ", "X": "एक्स એક્સ", "Y": "वाई વાય", "Z": "ज़ेड ઝેડ",
+    "V": "वी व्ही વી", "W": "डब्ल्यू डब्लू डबल्यू ડબલ્યુ ડબ્લ્યુ ડબ્લુ", "X": "एक्स એક્સ", "Y": "वाई वाय વાય વાઈ",
+    "Z": "ज़ेड झेड ઝેડ",
 }  # fmt: skip
 # Letter names that are also everyday words: usable inside a code, never its evidence on their own.
 _SOFT_LETTERS = {_fold(w) for w in "ए ई ओ के जी आई टी सी पी यू जे वी એ ઈ ઓ કે જી આઈ ટી સી પી".split()}
@@ -155,12 +160,28 @@ _PLAIN_WORDS = {"otp", "pin", "pnr", "id", "cvv", "sms", "rs", "inr", "am", "pm"
 
 # English number words as written in Indian scripts are the variants that are not Indic words.
 _EN_TENS_ANY = _EN_TENS | set(
-    "ट्वेंटी ટ્વેન્ટી थर्टी થર્ટી फोर्टी ફોર્ટી फिफ्टी ફિફ્ટી सिक्सटी सेवेंटी एटी नाइंटी नाइन्टी".split()
+    " ".join(_NUMBER_VARIANTS[n] for n in range(30, 100, 10)).split() + _NUMBER_VARIANTS[20].split()
 )
 _EN_UNITS_ANY = set(spoken.EN[1:10]) | set(spoken.EN_ORDINALS[:9]) | set(
-    "वन વન टू ટુ ટૂ थ्री થ્રી फोर फ़ोर ફોર फाइव फ़ाइव ફાઇવ ફાઈવ सिक्स સિક્સ सेवन सेवेन સેવન एट ऐट એઇટ એટ "
-    "नाइन નાઇન નાઈન".split()
+    "वन વન टू ટુ ટૂ थ्री थ्रि त्री થ્રી ત્રી फोर फ़ोर ફોર फाइव फ़ाइव फाइव्ह फाईव्ह ફાઇવ ફાઈવ सिक्स સિક્સ सेवन सेवेन "
+    "सेव्हन સેવન एट ऐट एइट એઇટ એટ नाइन નાઇન નાઈન".split()
 )
+
+
+# Other spellings of the month names.
+_MONTH_VARIANTS = {
+    1: "जनुअरी जनवारी जन्वरी जन्वई जमवरी जैनुअरी जॅन्युअरी जान्युअरी जान्युआरी जानुआरी जानुवारी जानेवरी "
+       "જાનુઆરી જાન્યુવારી જાનેવારી જનવરી",
+    2: "फेब्रुअरी फेब्रुआरी फेबुवारी फेब्रुवरी फर्वरी ફેબ્રુઆરી ફેબ્રુવારી ફેબુઆરી ફેબ્રુઅરી ફરવરી",
+    3: "मर्च",
+    4: "अप्रेल ऐप्रिल एप्रैल एप्रेल एपरिल एपरेल અપ્રિલ એપ્રલ",
+    7: "जुलाय जुलय जुले જુલાય",
+    8: "अगस्त आगस्त अगस्ट ऑगष्ट ऑगस्त ओगस्ट ओगस ઓગસ્ટ ઑગષ્ટ ઓગષ્ટ ઑગસ્ત ઓગસ્ત અગસ્ત",
+    9: "सितम्बर सप्टेंबर सेप्टेंबर सप्तंबर सप्टेबर સેપ્ટેમ્બર સપ્ટેબર સપ્ટેમબર સેપ્ટેમબર sept",
+    10: "ऑक्टोबर अक्तूबर अक्टोबर ऑक्टूबर ओक्टोबर ઓક્ટોબર ઓક્ટોમ્બર ઑક્ટોમ્બર ઓકટોબર ઑકટોબર અક્ટોબર",
+    11: "नोवेंबर नवेंबर नोव्हंबर નોવેમ્બર નવંબર",
+    12: "डिसंबर दिसेंबर દિસેમ્બર ડિસમ્બર",
+}
 
 
 def _words(cat: str, val, words: str) -> Iterator[tuple[str, str, object]]:
@@ -179,13 +200,20 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     for n, words in _INDIC_VARIANTS.items():
         entries += _words("unit", n, words)
     entries += [("oh", "unit", 0)]
+    for tens in range(20, 100, 10):  # "twentyseven", "thirtyfirst"
+        for one in range(1, 10):
+            entries.append((f"{spoken.EN[tens]}{spoken.EN[one]}", "unit", tens + one))
+            if tens < 40:
+                entries.append((f"{spoken.EN[tens]}{spoken.EN_ORDINALS[one - 1]}", "ordinal", tens + one))
     for i, (a, b) in enumerate(zip(spoken.MR_HUNDREDS, spoken.GU_HUNDREDS, strict=True), 1):
         entries += [(a, "fused", i * 100), (b, "fused", i * 100)]
     entries += _words("fused", 100, "शंभर")
     for n in range(11, 20):  # years: एकोणीसशे, ઓગણીસસો
         entries += [(f"{spoken.MR[n]}शे", "fused", n * 100), (f"{spoken.GU[n]}સો", "fused", n * 100)]
-    entries += _words("hundred", 100, "सौ शे સો hundred हंड्रेड હંડ્રેડ")
-    entries += _words("scale", 1000, "हज़ार હજાર thousand थाउज़ेंड थाउजंड થાઉઝન્ડ")
+    entries += _words("fused", 500, "પંચસો")
+    entries += _words("fused", 1800, "अट्राशे")
+    entries += _words("hundred", 100, "सौ शे સો hundred हंड्रेड हंड्रेट હંડ્રેડ")
+    entries += _words("scale", 1000, "हज़ार હજાર હાજાર હઝાર thousand थाउज़ेंड थाउजंड थाउसंड થાઉઝન્ડ થાઉસન્ડ")
     entries += _words("scale", 10**5, "लाख લાખ lakh lakhs lac लैक")
     entries += _words("scale", 10**7, "करोड़ कोटी કરોડ crore crores")
     for n, word in enumerate(spoken.MR_HUNDREDS[1:], 2):  # साडेतीनशे is 350
@@ -201,14 +229,13 @@ def _lexicon() -> dict[str, tuple[str, object]]:
         entries.append((f"साडे{word}", "fused_frac", n + Decimal("0.5")))
     entries += _words("repeat", 2, "double डबल ડબલ")
     entries += _words("repeat", 3, "triple ट्रिपल ट्रिप्पल ટ્રિપલ")
-    entries += _words("point", None, "point दशमलव पूर्णांक पॉइंट पॉईंट પોઇન્ટ પોઈન્ટ દશાંશ")
-    entries += _words("and", None, "and एंड એન્ડ")
+    entries += _words("point", None, "point दशमलव दशांश पूर्णांक पॉइंट पॉईंट પોઇન્ટ પોઈન્ટ દશાંશ")
+    entries += _words("and", None, "and एंड अँड अ‍ॅंड ॲंड ऍंड એન્ડ")
     for lang, months in spoken.MONTHS.items():
         entries += [(m, "month", i) for i, m in enumerate(months, 1)]
         if lang == "en":
             entries += [(m[:3], "month", i) for i, m in enumerate(months, 1) if m != "May"]
-    for i, words in ((2, "ફેબ્રુઆરી"), (8, "अगस्त ऑगष्ट ઓગસ્ટ ઑગષ્ટ"), (9, "सितम्बर सप्टेंबर sept"),
-                     (10, "ऑक्टोबर अक्तूबर ઓક્ટોબર")):
+    for i, words in _MONTH_VARIANTS.items():
         entries += _words("month", i, words)
     for n, word in enumerate(spoken.EN_ORDINALS, 1):
         if " " not in word:
@@ -218,9 +245,10 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("ordinal", 3, "तीसरी तीसरा तिसरी ત્રીજી")
     entries += _words("ordinal", 4, "चौथी चौथा ચોથી")
     entries += _words("rupee", None, "रुपये रुपया रुपए रुपयांचे रुपयांची रुपयांचा रु રૂપિયા રૂપિયો રૂ rupees rupee rs inr")
-    entries += _words("rupee", None, "रुपीज़ रुपीस रूपीज़ રુપીઝ રૂપીઝ")
-    entries += _words("paise", None, "पैसे पैसा પૈસા પૈસો paise paisa")
-    entries += _words("percent", None, "प्रतिशत परसेंट फ़ीसदी टक्के टक्का ટકા પર્સન્ટ percent")
+    entries += _words("rupee", None, "रुपीज़ रुपीझ रुपीस रुपी रुपे रुपय रुपई रुपयेस रुपिया "
+                      "રુપીઝ રુપીજ રૂપીસ રૂપી રૂપ્યા રૂપયા")
+    entries += _words("paise", None, "पैसे पैसा पैशे પૈસા પૈસો પઇસા પઈસા paise paisa")
+    entries += _words("percent", None, "प्रतिशत परसेंट फ़ीसदी टक्के टक्का टका ટકા પર્સન્ટ percent")
     entries += _words("part", 0, "सुबह सवेरे सकाळी સવારે morning")
     entries += _words("part", 1, "दोपहर दुपारी બપોરે afternoon")
     entries += _words("part", 2, "शाम संध्याकाळी સાંજે evening")
@@ -229,14 +257,20 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("part", 1, "दुपार બપોર")
     entries += _words("part", 2, "संध्याकाळ सायंकाळ सायंकाळी सांयकाळी સાંજ")
     entries += _words("part", 3, "रात्र રાત")
+    entries += _words("part", 0, "सुबा प्रातः मॉर्निंग मोर्निंग सकाली સાવારે સ્વારે મોર્નિંગ mornings")
+    entries += _words("part", 1, "noon midday आफ्टरनून अफ्टरनून मध्यान्ह दुपरी આફ્ટરનૂન બપૂરે afternoons")
+    entries += _words("part", 2, "इवनिंग इव्हिनिंग संध्याकाली संध्याकारी संध्याकाई ઇવનિંગ evenings")
+    entries += _words("part", 3, "नाइट मध्यरात्रि मध्यरात्र अर्धरात्रि रात्रौ रातरी નાઇટ મધરાત મધ્યરાત્રિ")
+    entries += _words("part", 3, "midnight tonight nights")
     entries += _words("measure", None, "घंटे घंटा सेकंड दिन तास सेकंद दिवस કલાક સેકન્ડ દિવસ hour hours day days "
                       "seconds minute")
     entries += _words("ampm", "am", "am एएम એએમ")
     entries += _words("ampm", "pm", "pm पीएम પીએમ")
-    entries += _words("oclock", None, "बजे वाजता વાગ્યે વાગે o'clock")
-    entries += _words("past", None, "बजकर वाजून વાગીને")
-    entries += _words("minute", None, "मिनट मिनिट मिनिटे मिनिटांनी મિનિટ મિનિટે minutes")
-    entries += _words("sep", None, "plus प्लस પ્લસ dash hyphen slash डैश हाइफन स्लैश ડેશ હાઇફન સ્લેશ")
+    entries += _words("oclock", None, "बजे वाजता वज़ता વાગ્યે વાગે વાગીએ વાગીયે વાગ્ય વાગ્યા o'clock")
+    entries += _words("past", None, "बजकर बचकर वजकर बज बच वाजून वाजन वाजूं वाजुम વાગીને વાગ્યેને વાગીમે બજ બચ")
+    entries += _words("minute", None, "मिनट मिनिट मिनिटे मिनिटांनी मिनित मिनिते मिन्टे "
+                      "મિનિટ મિનિટે મિનટ મિનીત મિન્ટે મિનેટે minutes")
+    entries += _words("sep", None, "plus प्लस પ્લસ dash hyphen slash डैश हाइफन हायफन स्लैश ડેશ હાઇફન સ્લેશ")
     entries += _words("codeword", None, "otp pin cvv ओटीपी पिन ઓટીપી પિન code कोड કોડ")
     for letter, names in _LETTER_NAMES.items():
         entries += _words("letter", letter, names)
@@ -247,6 +281,33 @@ def _lexicon() -> dict[str, tuple[str, object]]:
         if out.setdefault(key, (cat, val)) != (cat, val):
             raise ValueError(f"word list clash on {word!r}: {out[key]} and {(cat, val)}")
     return out
+
+
+# A second consonant of a pair, or its breathed form: सत्ताईस and सताईस, पच्चास and पचास, अट्ठावन and अठावन.
+_PAIR = re.compile("([क-हક-હ])[\u094d\u0acd](?=([क-हક-હ]))")
+_BREATHED = dict(zip("कगचजटडतदपबકગચજટડતદપબ", "खघछझठढथधफभખઘછઝઠઢથધફભ", strict=True))
+
+
+def _rough(key: str) -> str:
+    """Spelling key of a number word without doubled consonants, nasals, or the y of पंच्याहत्तर."""
+    key = _PAIR.sub(lambda m: "" if m[2] in (m[1], _BREATHED.get(m[1])) else m[0], key)
+    key = re.sub("[\u094d\u0acd][यય](?=[\u093e\u0abe])|[\u0902\u0a82]", "", key)
+    return key.translate(str.maketrans("ळणशળણશ", "लनसલનસ"))
+
+
+@lru_cache
+def _rough_numbers() -> dict[str, tuple[str, object]]:
+    """Rough keys of the Indic numbers from 20 up. A key that two numbers share is left out."""
+    out: dict[str, tuple[str, object] | None] = {}
+    for key, entry in _lexicon().items():
+        if entry[0] == "unit" and entry[1] >= 20 and not key.isascii() and len(rough := _rough(key)) >= 4:
+            if out.setdefault(rough, entry) != entry:
+                out[rough] = None
+    return {k: v for k, v in out.items() if v}
+
+
+def _lookup(key: str) -> tuple[str, object] | None:
+    return _lexicon().get(key) or (None if key.isascii() else _rough_numbers().get(_rough(key)))
 
 
 # Marathi and Gujarati case endings and postpositions that are written onto a word.
@@ -264,14 +325,13 @@ _ENDING_CATS = {"month", "scale", "part", "minute", "measure", "rupee", "hundred
 
 def _lookup_stem(word: str, depth: int = 0) -> tuple[str, object] | None:
     """(category, value) of a word that carries a case ending: डिसेंबरला, हजारांची, સવારના."""
-    lex = _lexicon()
     for ending in _ENDINGS:
         if len(word) <= len(ending) or not word.endswith(ending):
             continue
         stem = word[: -len(ending)]
         # the oblique form before an ending: हजारां-ची, लाखा-ला
         for base in (stem, stem.removesuffix("\u093e\u0902"), stem.removesuffix("\u093e")):
-            got = lex.get(base)
+            got = _lookup(base)
             if not got or got[0] not in _ENDING_CATS:
                 continue
             if got[0] in ("unit", "hundred", "fused", "fused_frac") and (len(base) < 3 or ending == "त"):
@@ -322,7 +382,6 @@ class _Item:
 
 
 def _tokens(text: str) -> list[_Token]:
-    lex = _lexicon()
     out = []
     for m in _TOKEN.finditer(text):
         kind = next(k for k in ("date", "time", "num", "ampm", "word", "sym") if m[k] is not None)
@@ -331,7 +390,7 @@ def _tokens(text: str) -> list[_Token]:
             raw = "".join(str(int(c)) if c.isdecimal() else c for c in m["num"] if c != ",")
             t.cat, t.val = "ordinal" if m["suffix"] else "unit", raw
         elif kind == "word":
-            got = lex.get(_fold(m[0]))
+            got = _lookup(_fold(m[0]))
             if got is None and not m[0].isascii() and (got := _lookup_stem(_fold(m[0]))):
                 t.ending = True
             t.cat, t.val = got or ("", None)
@@ -367,6 +426,9 @@ def _en_units() -> frozenset[str]:
     return frozenset(map(_fold, _EN_UNITS_ANY))
 
 
+_HUNDREDS = frozenset(range(100, 1000, 100))
+
+
 def _number(text: str, toks: list[_Token], i: int) -> tuple[Decimal, str, int, str] | None:
     """Read one number starting at token i: (value, characters, next index, "unit" or "ordinal")."""
     total, cur, last_scale = Decimal(0), None, None
@@ -397,6 +459,8 @@ def _number(text: str, toks: list[_Token], i: int) -> tuple[Decimal, str, int, s
                 cur = v
             elif after_hundred and v < 100 and (t.type != "num" or (v == int(v) and t.val[0] != "0")):
                 cur += v
+            elif total and v < 100 and v == int(v) and cur in _HUNDREDS and toks[j - 1].type == "num":
+                cur += v  # दोन हजार 300 चव्वेचाळीस
             elif tens and 0 < v < 10 and _fold(t.text) in _en_units():
                 cur += v
             else:
@@ -474,6 +538,9 @@ _BEFORE_CURRENCY = {
         "का के की चा ची चे च्या ના ની નો નું only more indian सिर्फ़ मात्र और आणखी વધુ अधिक जास्त भारतीय"
     ).split()
 }
+
+
+_AND = {_fold(w) for w in "और तथा आणि व અને".split()}  # between the rupees and the paise
 
 
 @lru_cache
@@ -635,6 +702,8 @@ class _Found:
     start: int
     end: int
     marked: bool = False  # amounts: written as money. times: had a clock cue
+    # times: the hour as said and where, then "am", "pm" or a part of the day beside it and where
+    clock: tuple[int, int, str | int | None, int] | None = None
 
 
 def _joined_amount(text: str, items: list[_Item], k: int) -> tuple[int, Decimal]:
@@ -698,10 +767,16 @@ def _amounts(text: str, items: list[_Item]) -> list[_Found]:
             start, marked = items[first - 1].start, True
         if cat(nxt) == "rupee":
             end, marked, nxt = items[nxt].end, True, nxt + 1
-        if cat(k + 1) == "paise":
-            value, end, marked = it.val / 100, items[k + 1].end, True
+        if cat(k + 1) == "paise":  # "649.90 पैसे" is how 649 rupees 90 paise is written down
+            value = it.val / 100 if it.val == int(it.val) else it.val
+            end, marked = items[k + 1].end, True
+            if cat(k - 1) == "rupee" and cat(k + 2) == "unit" and items[k + 2].val < 100:
+                if cat(k + 3) not in _COUNTED:  # "रुपये 649 पैसे 90"
+                    value, end = it.val + items[k + 2].val / 100, items[k + 2].end
+                    used.add(k + 2)
         elif marked:
-            p = nxt + 1 if cat(nxt) == "and" else nxt
+            joined = nxt < len(items) and (cat(nxt) == "and" or _fold(items[nxt].text) in _AND)
+            p = nxt + 1 if joined else nxt
             if cat(p) == "unit" and cat(p + 1) == "paise" and items[p].val < 100:
                 value, end = value + items[p].val / 100, items[p + 1].end
                 used.add(p)
@@ -735,6 +810,8 @@ def _year_at(text: str, items: list[_Item], k: int) -> tuple[int, int] | None:
     if 1900 <= v <= 2199:
         return int(v), k
     if v in (19, 20) and k + 1 < len(items) and items[k + 1].cat == "unit":
+        if text[items[k].end : items[k + 1].start].strip(" -"):  # "January 19, 20 27"
+            return None
         low, last = items[k + 1].val, k + 1
         if low == 0 and k + 2 < len(items) and items[k + 2].cat == "unit" and items[k + 2].val < 10:
             low, last = items[k + 2].val, k + 2
@@ -895,7 +972,13 @@ def _resolve(hour: int, part: int | None, ampm: str | None) -> int:
     return hour
 
 
-_PART_SKIP = {"in", "the", "at", "को"}
+_PART_SKIP = {"in", "the", "at", "this", "को"}
+_BEFORE_TIME = {"at", "by", "before", "after", "from", "until", "till"}
+
+
+# "9:15", "9.15" and "915". The last two are times only beside a word that says so.
+_WRITTEN_TIME = re.compile(r"(\d{1,2})[:.]?(\d{2})")
+
 
 def _said_as_fraction(it: _Item) -> bool:
     """साढ़े पाँच, सवा दो, डेढ़: how clock times are said. "5.5" is not."""
@@ -936,16 +1019,55 @@ def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
     def gap(k: int) -> str:
         return text[items[k - 1].end : items[k].start].strip()
 
+    def part_after(k: int) -> int | None:
+        """Index of the part of the day that follows item k, over "in the"."""
+        for j in range(k + 1, min(k + 5, n)):
+            if gap(j):
+                return None
+            if cat(j) == "part":
+                return j
+            if word(j) not in _PART_SKIP:
+                return None
+        return None
+
+    def could_be_time(k: int) -> bool:
+        """Whether "9.15" or "915" at item k may be a time, not an amount or a code."""
+        if cat(k + 1) in ("oclock", "ampm") and (loose or "." in items[k].text):
+            return True
+        if not loose or cat(k - 1) == "rupee" or cat(k + 1) in _COUNTED - {"minute"}:
+            return False
+        return "." in items[k].text or part_after(k) is not None
+
+    def counts_from(k: int) -> bool:
+        """Whether item k is the "before" of "पाँच बजे दस मिनट पहले". After a comma it is not."""
+        return k < n and not gap(k) and _fold(items[k].text) in _AFTER_LINK
+
+    def garbled_past(k: int) -> bool:
+        """"સવારે 8 વાડીને 55 મિનિટે": an unknown word where વાગીને belongs, in what can only be a time."""
+        m = whole(k + 2, 1, 59)
+        if cat(k - 1) != "part" or cat(k + 1) or m is None or whole(k, 1, 12) is None:
+            return False
+        if cat(k + 3) != "minute" and not (cat(k + 3) == "oclock" and m > 12):
+            return False
+        link = _fold(items[k + 1].text)
+        if len(link) < 3 or link in _AFTER_MOMENT | _LINKS | _AFTER_LINK:
+            return False
+        if any(map(gap, range(k + 1, k + 4))):
+            return False
+        return not counts_from(k + 4)
+
     k = 0
     while k < n:
         it = items[k]
         hour = minute = None
         first, last, cue = k, k, False
-        if it.cat == "time" or (it.cat == "unit" and re.fullmatch(r"\d{1,2}\.\d{2}", it.text)
-                                and cat(k + 1) in ("oclock", "ampm")):
-            h, m = (int(x) for x in re.split("[:.]", it.text))
-            if h < 24 and m < 60:
-                hour, minute, cue = h, m, True
+        written = _WRITTEN_TIME.fullmatch(it.text) if it.cat in ("time", "unit") else None
+        if written and (it.cat == "time" or could_be_time(k)):
+            h, m = int(written[1]), int(written[2])
+            if h < 24 and m < 60 and (h < 13 or not it.text.isdecimal()):  # 2027 is a year
+                hour, minute = h, m
+                cue = it.cat == "time" or cat(k + 1) in ("oclock", "ampm") or word(k - 1) in _BEFORE_TIME
+                cue = cue or (it.text.count(".") == 1 and _after_moment(text, items, k) == "word")
         elif word(k) in ("half", "quarter") and word(k + 1) in ("past", "to"):
             h = whole(k + 2, 1, 12)
             if h is not None:
@@ -962,16 +1084,24 @@ def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
                     minute, last, cue = int((it.val % 1) * 60), k + clock, clock or loose
             elif cat(k + 1) == "past" and whole(k + 2, 0, 59) is not None:
                 hour, minute, last, cue = int(it.val), whole(k + 2, 0, 59), k + 2, True
+            elif loose and garbled_past(k):
+                hour, minute, last, cue = int(it.val), int(items[k + 2].val), k + 2, True
             elif cat(k + 1) == "oclock":
                 hour, minute, last, cue = int(it.val), 0, k + 1, True
                 # "बारह बजे पचपन मिनट": the minutes after the clock word, unless they count from that hour
                 m = whole(k + 2, 0, 59)
-                if m is not None and cat(k + 3) == "minute" and not gap(k + 2) and not gap(k + 3):
-                    if k + 4 >= n or _fold(items[k + 4].text) not in _AFTER_LINK:
+                ends = ("minute", "oclock") if loose and m is not None and m > 12 else ("minute",)
+                if m is not None and cat(k + 3) in ends and not gap(k + 2) and not gap(k + 3):
+                    if not counts_from(k + 4):
                         minute, last = m, k + 3
             else:
                 m = whole(k + 1, 0, 59)
-                if m is not None and m < 10:
+                zero = m is not None and items[k + 1].text[:1] in "0०૦" and len(items[k + 1].text) == 2
+                # "9-15 p.m." is a time; "10-12 बजे" is two
+                dash = loose and m is not None and gap(k + 1) == "-" and (m == 0 or m > 12 or zero)
+                if zero:
+                    last = k + 1
+                elif m is not None and m < 10:
                     # "five oh five": the zero is said
                     if m == 0 and whole(k + 2, 1, 9) is not None:
                         m, last = whole(k + 2, 1, 9), k + 2
@@ -979,9 +1109,9 @@ def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
                         m = None
                 elif m is not None:
                     last = k + 1
-                if m is not None and not gap(k + 1):
+                if m is not None and (dash or not gap(k + 1)):
                     hour, minute = int(it.val), m
-                    cue = loose or word(k - 1) in ("at", "by", "before", "after", "from")
+                    cue = (loose and not dash) or word(k - 1) in _BEFORE_TIME
                     cue = cue or cat(last + 1) in ("oclock", "ampm")
                 else:
                     hour, minute, last = int(it.val), 0, k
@@ -994,28 +1124,27 @@ def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
         if cat(last + 1) == "minute":
             last += 1
         ampm = part = None
+        part_at = -1
         start, end = items[first].start, items[last].end
         if cat(last + 1) == "ampm":
             ampm, end, cue = items[last + 1].val, items[last + 1].end, True
+            part_at = items[last + 1].start
         else:
             for j in range(first - 1, max(first - 4, -1), -1):
                 if cat(j) == "part":
                     part, start = items[j].val, items[j].start
+                    part_at = start
                     break
                 if cat(j) in ("unit", "oclock", "time"):
                     break
-            if part is None:
-                for j in range(last + 1, min(last + 5, n)):
-                    if gap(j):
-                        break
-                    if cat(j) == "part":
-                        part, end = items[j].val, items[j].end
-                        break
-                    if word(j) not in _PART_SKIP:
-                        break
+            if part is None and (j := part_after(last)) is not None:
+                part, end = items[j].val, items[j].end
+                part_at = items[j].start
         if cue or part is not None:
             known = bool(ampm) or part is not None or hour >= 13 or hour == 0
-            out.append(_Found((_resolve(hour, part, ampm), minute, known), start, end, True))
+            value = (_resolve(hour, part, ampm), minute, known)
+            clock = (hour, items[first].start, ampm or part, part_at)
+            out.append(_Found(value, start, end, True, clock))
             k = last + 1
         else:
             k += 1
@@ -1221,6 +1350,28 @@ _NAME_WORD = re.compile(
 )
 
 
+# A transcript often joins the honorific after a name to it: "सोनटक्केजी". Needs native review.
+_HONORIFICS = ("जी", "જી", "ji", "jee", "साहब", "साहेब", "સાહેબ", "sahab", "saheb")
+# Names that end in those letters themselves: taking them off would turn Shivaji into Shiva.
+# Compared without their a's, since रामजी may be read Ramji or Ramaji.
+_NOT_HONORIFIC = frozenset(
+    _keys(n)[0].replace("a", "") for n in (
+        "Shivaji Balaji Sambhaji Tanaji Netaji Santaji Banerji Bannerji Mukherji Chatterji Ramji "
+        "Lalji Kanji Devji Premji Velji Hirji Ravji Dhanji Khimji Nanji Morarji Framji Jamshedji Pherozji "
+        "Shamji Shyamji Bhimji Karamji Valji Naji Raji Haji Gurji"
+    ).split()
+)
+
+
+def _without_honorific(word: str) -> str | None:
+    """The word less an honorific written onto its end, or None if it has none or is a name as it stands."""
+    low = word.casefold()
+    end = next((h for h in _HONORIFICS if low.endswith(h)), None)
+    if end is None or len(word) < len(end) + 2 or _keys(word)[0].replace("a", "") in _NOT_HONORIFIC:
+        return None
+    return word[: -len(end)]
+
+
 def _match_name(value: str, heard: str) -> Match:
     want = _NAME_WORD.findall(value)
     got = list(_NAME_WORD.finditer(heard))
@@ -1235,7 +1386,10 @@ def _match_name(value: str, heard: str) -> Match:
         top = (0.0, j)
         for a, b in ((1, 1), (1, 2), (2, 1)):
             if i + a <= len(want) and j + b <= len(got):
-                s = name_similarity("".join(want[i : i + a]), "".join(g[0] for g in got[j : j + b]))
+                wanted, words = "".join(want[i : i + a]), [g[0] for g in got[j : j + b]]
+                s = name_similarity(wanted, "".join(words))
+                if i + a == len(want) and (bare := _without_honorific(words[-1])):  # after the last word only
+                    s = max(s, name_similarity(wanted, "".join([*words[:-1], bare])))
                 if s > top[0]:
                     rest, end = best(i + a, j + b)
                     if min(s, rest) > top[0]:
@@ -1335,6 +1489,11 @@ def _match_address(value: str, heard: str) -> Match:
     # "Flat 12, 2nd floor": saying the floor as well does not make it another flat
     floors = set() if any(map(is_floor, want)) else {i for i, p in enumerate(got[1:]) if is_floor(p)}
     places = [_heard_at(w, got) for w in want]
+    for i, (a, b) in enumerate(zip(want, want[1:], strict=False)):  # बाजार पेठ heard as बाजारपेठ
+        if not a.number and not b.number and not (places[i] and places[i + 1]):
+            one = [k for k, g in enumerate(got) if not g.number]
+            one = [k for k in one if name_similarity(a.text + b.text, got[k].text) >= NAME_THRESHOLD]
+            places[i], places[i + 1] = places[i] + one, places[i + 1] + one
 
     def around(center: int) -> tuple[int, int, bool]:
         """(parts heard, numbers that do not belong, no number missing), with each part nearest to center."""
@@ -1363,7 +1522,7 @@ def _match_address(value: str, heard: str) -> Match:
     return Match(found, heard if hits else None, round(hits / (len(want) + extra), 3), how)
 
 
-# ---------------------------------------------------------------- match
+# ---------------------------------------------------------------- one matcher for each kind
 
 
 def _closest(want: str, options: list[tuple[str, str]], how: str) -> Match:
@@ -1473,12 +1632,12 @@ def _match_date(value: str, heard: str) -> Match:
 
 def _match_time(value: str, heard: str) -> Match:
     hour, minute = (int(x) for x in value.split(":"))
-    items = _items(heard)
+    text = _time_text(heard)
     best = Match(False, None, 0.0, "no time")
     loose = None
-    for f in _times(heard, items, loose=True):
+    for f in _times(text, _items(text), loose=True):
         h, mi, known = f.value
-        said = heard[f.start : f.end]
+        said = _original(heard, text, f.start, f.end)
         if (h, mi) == (hour, minute):
             return Match(True, said, 1.0, "24h" if known else "same clock reading")
         if not known and mi == minute and h % 12 == hour % 12:
@@ -1488,17 +1647,227 @@ def _match_time(value: str, heard: str) -> Match:
     return loose or best
 
 
-def match(kind: str, value: str, heard_text: str, language: str) -> Match:
-    """Does the transcript `heard_text` carry `value` (canonical, as SpanKind defines it)?"""
+# ---------------------------------------------------------------- strict matching
+
+# How strict mode reports a value whose vital half was not said, so that these can be counted.
+HALF_OF_DAY_MISSING = "half of day missing"
+OTHER_HALF_OF_DAY = "other half of day"
+MONTH_NOT_NAMED = "month not named"
+DAY_MONTH_SWAPPED = "day and month swapped"
+OTHER_CURRENCY = "other currency"
+
+_GREETINGS = _word_set("good happy गुड शुभ ગુડ શુભ")  # "Good evening" does not say when a delivery comes
+_INDIC_WORD = re.compile(
+    r"[\u0900-\u0963\u0970-\u097f\u200c\u200d]+|[\u0a80-\u0ae5\u0af0-\u0aff\u200c\u200d]+"
+)
+
+
+@lru_cache
+def _letter_names() -> dict[str, str]:
+    return {_fold(w): letter for letter, names in _LETTER_NAMES.items() for w in names.split()}
+
+
+def _letters_joined(key: str) -> str | None:
+    """"KB" for केबी: a word made of nothing but letter names."""
+    if not key:
+        return ""
+    for name, letter in _letter_names().items():
+        if key.startswith(name) and (rest := _letters_joined(key[len(name) :])) is not None:
+            return letter + rest
+    return None
+
+
+def _code_text(text: str) -> str:
+    """`text` with केबी written as KB, padded to the same length so that offsets hold for the original."""
+
+    def new(m: re.Match) -> str:
+        key = _fold(m[0])
+        letters = None if _lookup(key) else _letters_joined(key)
+        return letters.ljust(len(m[0])) if letters and len(letters) > 1 else m[0]
+
+    return _INDIC_WORD.sub(new, text)
+
+
+def _original(heard: str, respelled: str, start: int, end: int) -> str:
+    """The transcript's own words at start to end of a respelled copy, with the whole of the last one."""
+    padding = len(respelled) - len(respelled[end:].lstrip(" "))
+    return heard[start:end] + heard[end:padding].rstrip()
+
+
+def _as_written(found: Match, respelled: str, heard: str) -> Match:
+    """The match with the words of the transcript itself in place of the respelled ones."""
+    at = respelled.find(found.heard) if found.heard else -1
+    if at < 0:
+        return found
+    said = _original(heard, respelled, at, at + len(found.heard))
+    return Match(found.found, said, found.score, found.how)
+
+
+_ENDING_AFTER_PM = "(?:ला|च्या|पर्यंत|नंतर|को|તક|સુધી|ના|થી|ને|એ|ે)?"
+_AMPM_FORMS = [
+    re.compile(r"(?<![A-Za-z])(?P<half>[AaPp])(?:\.\s?[Mm]\b\.?|\s?[Mm](?![A-Za-z]))"),
+    re.compile(rf"(?<![\u0900-\u0aff])(?P<half>ए|पी|पि|એ|પી|પિ)[\s.]*(?:एम|એમ)\.?{_ENDING_AFTER_PM}(?![\u0900-\u0aff])"),
+]
+# The hours each word for a half or a part of the day can go with. No set holds an hour and the one 12 later.
+_HOURS_OF: dict[object, frozenset[int]] = {
+    "am": frozenset(range(12)),
+    "pm": frozenset(range(12, 24)),
+    0: frozenset(range(12)),  # morning
+    1: frozenset(range(11, 19)),  # afternoon
+    2: frozenset(range(15, 24)),  # evening
+    3: frozenset([*range(18, 24), *range(6)]),  # night
+}
+
+
+def _time_text(heard: str) -> str:
+    """The transcript respelled for times, at the same length: AM and PM as "am" and "pm", no greetings."""
+    text = heard
+    for form in _AMPM_FORMS:
+        text = form.sub(lambda m: ("am" if m["half"] in "Aaएએ" else "pm").ljust(len(m[0])), text)
+    text = re.sub(r"\b[Oo] (?=[Cc]lock\b)", "o'", text)
+    text = re.sub(r"(?<![A-Za-z'\u2019])[Oo](?![A-Za-z'\u2019])", "0", text)  # four o five
+    apart = r"(?<![\u0900-\u097f])(?:बज़?|वज़?) कर(?![\u0900-\u097f])"
+    text = re.sub(apart, lambda m: "बजकर".ljust(len(m[0])), text)
+    toks = _tokens(text)
+    for a, b in zip(toks, toks[1:], strict=False):
+        if b.cat == "part" and _fold(a.text) in _GREETINGS and not text[a.end : b.start].strip(" -"):
+            text = text[: a.start] + " " * (b.end - a.start) + text[b.end :]
+    return text
+
+
+def _match_time_strict(value: str, heard: str) -> Match:
+    """The clock time and its half of the day must both be said.
+
+    The half is known from a 24-hour form, from AM or PM or a part of the day beside the time, or else from
+    the nearest one in the same sentence, first of those that do not stand beside another time.
+    """
+    hour, minute = (int(x) for x in value.split(":"))
+    text = _time_text(heard)
+    items = _items(text)
+    times = _times(text, items, loose=True)
+    ends = [m.end() for m in _SENTENCE.finditer(text)]
+
+    def sentence(at: int) -> int:
+        return bisect_right(ends, at)
+
+    taken = {f.clock[3] for f in times if f.clock[2] is not None}
+    parts = [(it.start, it.val) for it in items if it.cat == "part" or it.start in taken]
+    misses = [Match(False, None, 0.0, "no time")]
+    for f in times:
+        said, (h, at, own, own_at) = _original(heard, text, f.start, f.end), f.clock
+        if f.value[1] != minute or h % 12 != hour % 12:
+            near = f.value[1] == minute or h % 12 == hour % 12
+            misses.append(Match(False, said, 0.4 if near else 0.0, "different time"))
+            continue
+        if h >= 13 or h == 0:
+            if h == hour:
+                return Match(True, said, 1.0, "24h")
+            misses.append(Match(False, said, 0.5, OTHER_HALF_OF_DAY))
+            continue
+        if own is None or sentence(own_at) != sentence(at):
+            here = [p for p in parts if sentence(p[0]) == sentence(at)]
+            here = [p for p in here if p[0] not in taken] or here
+            own = min(here, key=lambda p: abs(p[0] - at))[1] if here else None
+        if own is None:
+            misses.append(Match(False, said, 0.9, HALF_OF_DAY_MISSING))
+        elif hour in _HOURS_OF[own]:
+            return Match(True, said, 1.0, "half of day said")
+        else:
+            misses.append(Match(False, said, 0.5, OTHER_HALF_OF_DAY))
+    return max(misses, key=lambda m: m.score)
+
+
+def _match_date_strict(value: str, heard: str) -> Match:
+    """The month must be named, beside the right day. Digits alone (नौ एक दो हज़ार सत्ताईस, 09/01/2027) do not
+    count.
+
+    A year in `value` must be said, as in the default mode: "nine January" for 2027-01-09 is "year missing".
+    """
+    y, m, d = (int(x) for x in value.split("-"))
+    items = _items(heard)
+    months = [it.start for it in items if it.cat == "month"]
+    best = Match(False, None, 0.0, "no date")
+    for f in _dates(heard, items, loose=True):
+        hy, hm, hd = f.value
+        said = heard[f.start : f.end]
+        named = any(f.start <= at < f.end for at in months)
+        parts = [(m, hm)] + ([(d, hd)] if d else []) + ([(y, hy)] if y else [])
+        score = sum(a == b for a, b in parts) / len(parts)
+        if score == 1 and named:
+            return Match(True, said, 1.0, "month named")
+        if score == 1:
+            score, how = 0.9, MONTH_NOT_NAMED
+        elif d and (hm, hd) == (d, m) and m != d:
+            how = DAY_MONTH_SWAPPED
+        else:
+            how = "year missing" if y and not hy else "day missing" if d and not hd else "different date"
+        if score >= best.score:
+            best = Match(False, said, round(score, 3), how)
+    return best
+
+
+_OTHER_CURRENCY = (
+    r"(?:(?:u\.?s\.?|american|यूएस|अमेरिकी|યુએસ|અમેરિકન)\s*)?"
+    r"(?:[$€£]|dollar|usd|euros?\b|pounds?\b|cents?\b|डॉलर|डालर|डोलर|यूरो|युरो|पाउंड|पाउंड्स|पौंड|सेंट"
+    r"|ડોલર|ડૉલર|યુરો|પાઉન્ડ|સેન્ટ)"
+)
+_CURRENCY_AFTER = re.compile(rf"[\s\-]*{_OTHER_CURRENCY}", re.I)
+_CURRENCY_BEFORE = re.compile(r"(?:[$€£]|\b(?:usd|dollars?|euros?))\s*$", re.I)
+
+
+def _match_amount_strict(value: str, heard: str) -> Match:
+    """As the default mode, but an amount said in dollars is not one in rupees."""
+    text = heard
+    foreign = [
+        f for f in _amounts(text, _items(text))
+        if _CURRENCY_AFTER.match(text, f.end) or _CURRENCY_BEFORE.search(text[: f.start])
+    ]
+    for f in foreign:
+        text = text[: f.start] + "x" * (f.end - f.start) + text[f.end :]
+    found = _match_number("amount", value, text)
+    if not found.found and any(f.value == Decimal(value.replace(",", "")) for f in foreign):
+        f = next(f for f in foreign if f.value == Decimal(value.replace(",", "")))
+        return Match(False, heard[f.start : f.end], 0.9, OTHER_CURRENCY)
+    return found
+
+
+def _match_code(want: str, heard: str, phone: bool) -> Match:
+    """A phone number or code, whose letters may be written as one word and whose zeros as the letter O."""
+    text = heard if phone else _code_text(heard)
+    found = _match_chars(want, text, phone)
+    if not found.found and "0" in want:
+        alone = r"(?<![A-Za-z'\u2019])[Oo]+(?![A-Za-z'\u2019])"
+        zeros = re.sub(rf"{alone}|[Oo]+(?=\d)|(?<=\d)[Oo]+(?![a-z])", lambda m: "0" * len(m[0]), text)
+        if zeros != text and (again := _match_chars(want, zeros, phone)).found:
+            return _as_written(again, zeros, heard)
+    return _as_written(found, text, heard)
+
+
+# ---------------------------------------------------------------- match
+
+
+def match(kind: str, value: str, heard_text: str, language: str, *, strict: bool = False) -> Match:
+    """Does the transcript `heard_text` carry `value` (canonical, as SpanKind defines it)?
+
+    strict=True asks what a listener could recover, by the rule in data/probe/findings.md. It is for scoring.
+    - time: the half of the day must be said too: AM or PM, a part of the day in the same sentence, or a
+      24-hour form. Otherwise `how` is "half of day missing", or "other half of day" for the wrong one.
+    - date: the month must be named. Digits without it are "month not named"; a month-first reading that
+      gives another date is "day and month swapped"; a year that is wanted but not said is "year missing".
+    - amount: an amount in another currency is "other currency".
+    - quantity, phone, code, name, address: no difference.
+    """
     kind = str(kind)
+    if kind == "amount" and strict:
+        return _match_amount_strict(value, heard_text)
     if kind in ("amount", "quantity"):
         return _match_number(kind, value, heard_text)
     if kind in ("phone", "code"):
-        return _match_chars(value.upper(), heard_text, kind == "phone")
+        return _match_code(value.upper(), heard_text, kind == "phone")
     if kind == "date":
-        return _match_date(value, heard_text)
+        return (_match_date_strict if strict else _match_date)(value, heard_text)
     if kind == "time":
-        return _match_time(value, heard_text)
+        return (_match_time_strict if strict else _match_time)(value, heard_text)
     if kind == "name":
         return _match_name(value, heard_text)
     if kind == "address":

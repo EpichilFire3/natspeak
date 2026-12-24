@@ -1,7 +1,16 @@
+import csv
+import json
 import random
+import re
+from collections import Counter
+from pathlib import Path
 
 import pytest
 
+from voice_ai.adapt.capabilities import load_capabilities
+from voice_ai.adapt.models import ListenerContext
+from voice_ai.adapt.policy import make_plan
+from voice_ai.contracts.models import Utterance
 from voice_ai.text import spoken
 from voice_ai.text.entities import Entity, find_entities, match, name_similarity
 from voice_ai.text.normalize import normalize
@@ -622,3 +631,433 @@ def test_hindi_six_in_its_spellings(six):
 def test_nine_by_ten_is_not_a_date(value, heard):
     """A vendor's misreading of a slash date: a listener would hear no date in it, so it stays a miss."""
     assert not match("date", value, heard, "gu-IN").found
+
+
+@pytest.mark.parametrize(
+    "value, heard, language",
+    [
+        ("स्वाती सोनटक्के", "स्वाती सोनटक्केजी सोसायटीचे देखभाल शुल्क थकले आहे", "mr-IN"),  # seen on dev clips
+        ("ભાવેશ અંતાણી", "ભાવેશ અંતાણીજી ગયા માલના", "gu-IN"),  # seen on dev clips
+        ("प्रकाश वर्मा", "नमस्ते प्रकाश वर्माजी, आपके खाते में", "hi-IN"),
+        ("Rohit Sharma", "Hello Rohit Sharmaji, your order", "en-IN"),
+        ("प्रिया शर्मा", "Priya Sharmaji", "hi-IN"),
+        ("Rohit Sharma", "Rohit Sharma ji", "en-IN"),
+        ("Anil Banerji", "Anil Banerji", "en-IN"),
+        ("शिवाजी", "शिवाजी आले", "mr-IN"),
+        ("अनिल बनर्जी", "अनिल बनर्जीजी नमस्ते", "hi-IN"),
+    ],
+)
+def test_an_honorific_written_onto_a_name_does_not_hide_it(value, heard, language):
+    assert match("name", value, heard, language).found
+
+
+@pytest.mark.parametrize(
+    "value, heard, language",
+    [
+        ("Shiva", "Shivaji", "en-IN"),  # names that end in the letters are other people's names
+        ("शिवा", "शिवाजी", "mr-IN"),
+        ("Bala", "Balaji", "en-IN"),
+        ("राम", "रामजी", "hi-IN"),
+        ("કાન", "કાનજી", "gu-IN"),
+        ("Anil Baner", "Anil Banerji", "en-IN"),
+        ("प्रकाश वर्मा", "प्रकाश शर्माजी", "hi-IN"),  # the rest of the name must still match
+        ("સ્વાતિ અંતાણી", "ભાવેશ અંતાણીજી", "gu-IN"),
+        ("Shiva Kumar", "Shivaji Kumar", "en-IN"),  # only after the whole name
+        ("Sharma Joshi", "Sharmaji Joshi", "en-IN"),
+    ],
+)
+def test_taking_an_honorific_off_never_finds_another_name(value, heard, language):
+    assert not match("name", value, heard, language).found
+
+
+# ---- strict mode: what a listener could recover (the rule in data/probe/findings.md)
+
+PROBE = Path(__file__).parents[2] / "data" / "probe"
+READING_KINDS = {
+    "amount": "amount", "paise": "amount", "time": "time", "clock": "time", "phone": "phone",
+    "tollfree": "phone", "otp": "code", "pin": "code", "code": "code",
+    "date": "date", "date2": "date", "date3": "date", "date4": "date", "date5": "date",
+}  # fmt: skip
+READING_TIMES = {
+    "6:30 PM": "18:30", "11:45 AM": "11:45", "4:05 PM": "16:05", "સાંજે 7:45 વાગ્યે": "19:45",
+    "शाम 5:55 बजे": "17:55", "रात्री 9:05 वाजता": "21:05",
+}  # fmt: skip
+
+
+def graded_readings():
+    """(kind, canonical value, transcript, language, hand grade) of every one-value reading of the probe."""
+    out = []
+    for name, heard in (("readings.csv", "heard_by_saaras_verbatim"), ("readings_more.csv", "heard")):
+        with open(PROBE / name, encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                kind, value = READING_KINDS.get(r["kind"]), r["written"]
+                if kind is None:  # whole call lines, with several values
+                    continue
+                if kind == "time":
+                    value = READING_TIMES[value]
+                elif kind == "date":
+                    value = "-".join(reversed(value[:10].split("/")))
+                else:
+                    value = re.sub("[₹, -]", "", value)
+                rewrite = (r.get("rewrite_heard"), r.get("rewrite_verdict"))
+                for text, grade in ((r[heard], r["verdict"]), rewrite):
+                    if grade in ("wrong", "odd", "correct"):
+                        out.append((kind, value, text, r["language"], grade))
+    return out
+
+
+def test_strict_mode_agrees_with_the_hand_grades():
+    readings = graded_readings()
+    count = Counter((kind, grade == "wrong") for kind, *_, grade in readings)
+    assert count == {
+        ("amount", True): 2, ("amount", False): 52, ("date", True): 20, ("date", False): 40,
+        ("time", True): 18, ("time", False): 38, ("phone", False): 36, ("code", True): 3, ("code", False): 72,
+    }  # fmt: skip
+    wrong = [r for r in readings if match(*r[:4], strict=True).found is (r[4] == "wrong")]
+    assert not wrong, (len(wrong), wrong[:5])
+
+
+def test_strict_mode_says_which_half_was_lost():
+    wrong = [r for r in graded_readings() if r[4] == "wrong"]
+    how = Counter(match(*r[:4], strict=True).how for r in wrong if r[0] == "time")
+    assert how == {"half of day missing": 18}
+    how = Counter(match(*r[:4], strict=True).how for r in wrong if r[0] == "date")
+    assert how["month not named"] == 3 and how["day and month swapped"] == 11
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_strict_mode_hears_every_time_we_say_and_never_the_other_half(language):
+    for hour in range(24):
+        for minute in (0, 5, 15, 30, 45, 52):
+            for style in ("plain", "colloquial", "short"):
+                said = spoken.clock(f"{hour:02d}:{minute:02d}", language, style=style)
+                assert match("time", f"{hour:02d}:{minute:02d}", said, language, strict=True).found, said
+                other = f"{(hour + 12) % 24:02d}:{minute:02d}"
+                assert not match("time", other, said, language, strict=True).found, said
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_strict_mode_hears_every_date_we_say(language):
+    r = random.Random(f"{language}-strict")
+    for _ in range(300):
+        value = value_of("date", r)
+        said = spoken.say("date", value, language)
+        assert match("date", value, said, language, strict=True).found, (value, said)
+
+
+@pytest.mark.parametrize("value,heard,how", [
+    ("18:30", "साढ़े छह बजे", "half of day missing"),
+    ("18:30", "six thirty", "half of day missing"),
+    ("06:30", "six thirty", "half of day missing"),
+    ("18:30", "I am calling about your delivery at six thirty", "half of day missing"),
+    ("18:30", "Good evening, your delivery is at six thirty.", "half of day missing"),
+    ("18:30", "शाम को आइए। साढ़े छह बजे", "half of day missing"),  # another sentence
+    ("06:30", "शाम को आपकी डिलीवरी घर पर साढ़े छह बजे होगी", "other half of day"),
+    ("18:30", "six thirty in the morning", "other half of day"),
+    ("06:00", "सुबह दस बजे से शाम छह बजे तक", "other half of day"),
+    ("12:30", "रात साढ़े बारह बजे", "other half of day"),
+    ("06:30", "18:30", "other half of day"),
+    ("18:30", "शाम साढ़े पाँच बजे", "different time"),
+])  # fmt: skip
+def test_strict_time_needs_its_half_of_the_day(value, heard, how):
+    got = match("time", value, heard, "hi-IN", strict=True)
+    assert (got.found, got.how) == (False, how)
+
+
+@pytest.mark.parametrize("value,phrases", [
+    ("18:30", "शाम को आपकी डिलीवरी घर पर साढ़े छह बजे होगी|साढ़े छह बजे आइए शाम को|18:30|eighteen thirty|"
+              "अठारह बजकर तीस मिनट|6:30 PM on Monday|6:30 PM 25 December|at 630 PM|six thirty P M|6.30 p.m.|"
+              "साढ़े छह बजे पीएम|छह तीस पी.एम. है|છ વાગીને ત્રીસ મિનિટ પી એમ છે|इवनिंग में साढ़े छह बजे|"
+              "સાંજના સાડા છ વાગ્યે|शाम 6.30 तक|शाम साढ़े छह बजे। साढ़े छह बजे।"),
+    ("18:00", "सुबह दस बजे से शाम छह बजे तक"), ("10:00", "सुबह दस बजे से शाम छह बजे तक"),
+    ("19:00", "शाम छह से सात बजे"),
+    ("04:00", "रात चार बजे"), ("00:30", "रात साढ़े बारह बजे"), ("12:30", "दोपहर साढ़े बारह बजे"),
+    ("12:00", "12 noon"), ("00:00", "12:00 midnight"), ("21:00", "nine o clock tonight"),
+    ("11:45", "समय ग्यारह बजकर पैंतालीस मिनट ए एम है"), ("16:05", "four o five p.m."),
+])  # fmt: skip
+def test_strict_time_forms_that_say_the_half(value, phrases):
+    for heard in phrases.split("|"):
+        assert match("time", value, heard, "hi-IN", strict=True).found, heard
+
+
+@pytest.mark.parametrize("heard,how", [
+    ("नौ एक दो हज़ार सत्ताईस", "month not named"), ("09/01/2027", "month not named"),
+    ("शून्य नौ बाय एक बाय दो हज़ार सत्ताईस", "no date"),
+    ("September first, twenty twenty seven", "day and month swapped"),
+    ("नौ जनवरी", "year missing"), ("नौ जनवरी दो हज़ार छब्बीस", "different date"),
+])  # fmt: skip
+def test_strict_date_needs_the_month_by_name(heard, how):
+    got = match("date", "2027-01-09", heard, "hi-IN", strict=True)
+    assert (got.found, got.how) == (False, how)
+
+
+@pytest.mark.parametrize("value,phrases", [
+    ("2027-01-09", "9 जनवरी 2027|the ninth of January twenty twentyseven|January 9, 2027|"
+                   "नौ जनुअरी दो हज़ार सत्ताईस"),
+    ("2027-10-09", "નવ ઓક્ટોમ્બર બે હજાર સત્તાવીસના રોજ|નવ ઓક્ટોમ્બરે બે હજાર સત્તાવીસ"),
+    ("2027-08-03", "तीन आगस्त दो हज़ार सत्ताईस"),
+    ("0000-01-09", "नौ जनवरी|नौ जनवरी दो हज़ार सत्ताईस"),  # no year wanted: one that is said does not matter
+])  # fmt: skip
+def test_strict_date_with_a_named_month(value, phrases):
+    for heard in phrases.split("|"):
+        assert match("date", value, heard, "hi-IN", strict=True).found, heard
+
+
+@pytest.mark.parametrize("heard,found", [
+    ("twelve thousand four hundred fifty dollars", False), ("$12,450", False), ("12,450 US dollars", False),
+    ("बारह हज़ार चार सौ पचास डॉलर", False), ("બાર હજાર ચારસો પચાસ ડોલર", False),
+    ("12,450 dollars, sorry, 12,450 rupees", True), ("બાર હજાર ચારસો પચાસ", True), ("₹12,450", True),
+])  # fmt: skip
+def test_strict_amount_is_not_in_another_currency(heard, found):
+    got = match("amount", "12450", heard, "hi-IN", strict=True)
+    assert got.found is found and (found or got.how == "other currency")
+
+
+@pytest.mark.parametrize("value,heard,found", [
+    ("MH12PN0086", "कोड एम एच वन टू पी एन झिरो झिरो एट सिक्स आहे", True),
+    ("KB47D9", "केबी फोर्टी सेवन डी नाइन", True),
+    ("MH12PN0086", "M H one two dash P N dash O O eight six", True), ("MH12PN0086", "MH12PNO086", True),
+    ("MH12PN0086", "MH12PN086", False), ("KB47D9", "કેબી ફોર સેવન સેવન ડી નાઇન", False),
+])  # fmt: skip
+def test_strict_code_spellings(value, heard, found):
+    assert match("code", value, heard, "mr-IN", strict=True).found is found
+
+
+def test_the_default_mode_is_still_loose():
+    """The adaptive loop uses it to decide whether to say a value again, not to score."""
+    assert match("time", "18:30", "साढ़े छह बजे", "hi-IN").found
+    assert match("date", "2027-01-09", "नौ एक दो हज़ार सत्ताईस", "hi-IN").found
+    assert match("amount", "12450", "twelve thousand four hundred fifty dollars", "en-IN").found
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("value,heard", [
+    ("स्वाती सोनटक्के", "स्वाती सोनटक्केजी"), ("ભાવેશ અંતાણી", "ભાવેશ અંતાણીજી"), ("Rohit Sharma", "Rohit Sharmaji"),
+])  # fmt: skip
+def test_honorifics_in_both_modes(value, heard, strict):
+    assert match("name", value, heard, "hi-IN", strict=strict).found
+
+
+# ---- every shape a recogniser gives a value that the kit had said in words
+#
+# These look at texts, never at scores: what the kit sends must match itself, the shapes a recogniser writes
+# it in must match too, and the same shapes of another value must not.
+
+BENCH_LINES = [
+    Utterance.model_validate({k: v for k, v in json.loads(line).items() if k != "tags"})
+    for file in sorted((PROBE.parent / "bench").glob("*.jsonl"))
+    for line in file.read_text(encoding="utf-8").splitlines()
+]
+CLOCK = {
+    "hi": ("बजे", "बजकर", "मिनट"), "mr": ("वाजता", "वाजून", "मिनिटे"), "gu": ("વાગ્યે", "વાગીને", "મિનિટે"),
+}  # fmt: skip
+LETTERS_SAID = {
+    lang: dict(zip(LETTERS, names.split(), strict=True)) for lang, names in {
+        "hi": "ए बी सी डी ई एफ जी एच आई जे के एल एम एन ओ पी क्यू आर एस टी यू वी डब्ल्यू एक्स वाई ज़ेड",
+        "mr": "ए बी सी डी ई एफ जी एच आय जे के एल एम एन ओ पी क्यू आर एस टी यू व्ही डब्ल्यू एक्स वाय झेड",
+        "gu": "એ બી સી ડી ઈ એફ જી એચ આઈ જે કે એલ એમ એન ઓ પી ક્યુ આર એસ ટી યુ વી ડબલ્યુ એક્સ વાય ઝેડ",
+    }.items()
+}  # fmt: skip
+# After "10 वाजता 10 मिनिटे" these make the minutes a span of time, not a part of the clock time.
+BEFORE_OR_AFTER = ("आधी", "पूर्वी", "पहले", "बाद", "नंतर", "પછી", "પહેલાં")
+
+
+def sent_texts(form: int):
+    """(utterance, level 1 text, [(kind, value, start, end)]) of every benchmark line, from the policy."""
+    caps, context = load_capabilities(), ListenerContext(channel="phone")
+    for u in BENCH_LINES:
+        forms = dict.fromkeys(range(len(u.spans)), form)
+        plan = make_plan(u, context, 1, caps, "sarvam", "bulbul:v3", forms=forms)
+        spans = [(u.spans[s.span_index], s) for s in plan.spans if s.handled]
+        yield u, plan.text, [(str(c.kind), c.value, s.char_start, s.char_end) for c, s in spans]
+
+
+def native(text: str, lang: str) -> str:
+    return text.translate(NATIVE_DIGITS[f"{lang}-IN"])
+
+
+def time_shapes(value: str, lang: str) -> list[str]:
+    hour, minute = (int(x) for x in value.split(":"))
+    h, mm, part = hour % 12 or 12, f"{minute:02d}", spoken.day_part(hour, lang)
+    cores = [f"{h}:{mm}", f"{h}.{mm}", f"{h} {mm}", f"{h:02d}:{mm}"]
+    out = [value] if hour > 12 or hour == 0 else []
+    if lang == "en":
+        halves = [part, *(("AM", "am", "a.m.") if hour < 12 else ("PM", "pm", "p.m."))]
+        cores += [f"{h}{mm}"] + ([f"{h}-{mm}"] if minute > 12 else []) + ([] if minute else [str(h)])
+        cores += [f"{h} oh {minute}", f"{h} o {spoken.EN[minute]}"] if 0 < minute < 10 else []
+        said = {15: f"quarter past {h}", 30: f"half past {h}", 45: f"quarter to {h % 12 + 1}"}
+        cores += [said[minute]] if minute in said else []
+        return out + [f"{c} {half}" for c in cores for half in halves]
+    at, past, minutes = CLOCK[lang]
+    full = [f"{c} {at}" for c in (cores if minute else [*cores[:2], h])]
+    if minute:
+        table = spoken.TABLES[lang]
+        full += cores[:2]
+        full += [f"{h} {past} {minute} {minutes}", f"{h} {at} {minute} {minutes}"]
+        full += [f"{h} {past} {minute} {minutes} {at}", f"{h} {past} {table[minute]} {minutes}"]
+        full += [f"{table[h]} {past} {minute} {minutes}"]
+    full += [native(c, lang) for c in full]
+    return out + [f"{part} {c}" for c in full] + [f"{c} {part}" for c in full]
+
+
+def date_shapes(value: str, lang: str) -> list[str]:
+    y, m, d = (int(x) for x in value.split("-"))
+    own, english = spoken.MONTHS[lang][m - 1], spoken.MONTHS["en"][m - 1]
+    years = [f" {y}", f", {y}", f" {y // 100} {y % 100}"] if y else [""]
+    if not d:
+        return [f"{name}{year}" for name in (own, english) for year in years[:2]]
+    nth = f"{d}" + ("th" if 10 < d < 20 else {1: "st", 2: "nd", 3: "rd"}.get(d % 10, "th"))
+    days = [f"{d} {own}", f"{d:02d} {own}", f"{d} {english}", f"{nth} {english}", f"{nth} of {english}"]
+    out = [f"{day}{year}" for day in [*days, f"{d} {english[:3]}", f"{english} {nth}"] for year in years]
+    out.append(f"{english} {d}, {y}" if y else f"{english} {d}")
+    if y and lang != "en":
+        out.append(f"{d} {own} {y // 1000} {spoken.WORDS[lang]['thousand']} {y % 1000}")
+    return out + [native(x, lang) for x in out[:4]]
+
+
+def amount_shapes(value: str, lang: str) -> list[str]:
+    whole, _, paise = value.partition(".")
+    paise = paise.ljust(2, "0") if int(paise or 0) else ""
+    rs, ps = spoken.WORDS[lang]["₹"], spoken.WORDS[lang]["paise"]
+    out = []
+    for n in dict.fromkeys((indian(int(whole)), whole)):
+        if not paise:
+            out += [f"{n} {rs}", f"₹{n}", f"₹ {n}", f"Rs. {n}", f"{rs} {n}", f"{n} rupees", f"₹{n} {rs}"]
+            continue
+        p = int(paise)
+        out += [f"{n} {rs} {p} {ps}", f"{n} {rs}, {paise} {ps}", f"{n} rupees and {p} paise"]
+        out += [f"{n}.{paise} {rs}", f"{n}.{paise} {ps}", f"₹{n}.{paise}", f"₹{n}.{paise} {ps}"]
+        out += [f"Rs. {n}.{paise}", f"₹{n} {p} {ps}", f"{rs} {n}.{paise}", f"{rs} {n} {ps} {p}"]
+    for size, key in ((10**7, "crore"), (10**5, "lakh")):
+        if not paise and int(whole) >= size and int(whole) % (size // 100) == 0:
+            short = f"{int(whole) / size:g} {spoken.WORDS[lang][key]}"
+            out += [f"{short} {rs}", f"₹{short}"]
+            break
+    return out + [native(x, lang) for x in out]
+
+
+def character_shapes(value: str, lang: str) -> list[str]:
+    runs = re.findall(r"[A-Z]+|\d+", value)
+    out = [value, " ".join(value), "-".join(value), " ".join(runs), "-".join(runs), native(value, lang)]
+    out += [" ".join(re.findall("..?", value)), " ".join(re.findall("..?.?", value))]
+    out += [spoken.digits(value, said) for said in (lang, "en")] + [spoken.digits(value, "en", doubles=True)]
+    if lang != "en" and not value.isdigit():
+        say, table = LETTERS_SAID[lang], spoken.TABLES[lang]
+        apart = [say.get(c) or table[int(c)] for c in value]
+        joined = ["".join(say[c] for c in run) if run.isalpha() else run for run in runs]
+        out += [" ".join(apart), " ".join(say.get(c, c) for c in value), " ".join(joined)]
+    return out
+
+
+SHAPES = {
+    "time": time_shapes, "date": date_shapes, "amount": amount_shapes, "phone": character_shapes,
+    "code": character_shapes, "quantity": lambda v, lang: [v, native(v, lang), spoken.number(v, "en-IN")],
+}  # fmt: skip
+
+
+def other_values(kind: str, value: str) -> set[str]:
+    """Values one digit, half a day, a month or a swap away."""
+    if kind == "time":
+        h, m = (int(x) for x in value.split(":"))
+        near = [((h + 12) % 24, m), (h // 12 * 12 + (h + 1) % 12, m)]
+        near += [(h, (m + 10) % 60), (h, m // 10 * 10 + (m + 1) % 10)]
+        out = {f"{a:02d}:{b:02d}" for a, b in near}
+    elif kind == "date":
+        y, m, d = (int(x) for x in value.split("-"))
+        near = [(y, m % 12 + 1, d)] + ([(y, m, d % 28 + 1)] if d else []) + ([(y + 1, m, d)] if y else [])
+        near += [(y, d, m)] if 0 < d <= 12 else []
+        out = {f"{a:04d}-{b:02d}-{c:02d}" for a, b, c in near}
+    elif kind in ("phone", "code"):
+        out = {value[:-1]}
+        for i in (0, len(value) // 2, len(value) - 1):
+            c = value[i]
+            new = str((int(c) + 1) % 10) if c.isdigit() else LETTERS[(LETTERS.index(c) + 1) % 26]
+            out.add(value[:i] + new + value[i + 1 :])
+    else:
+        whole, dot, rest = value.partition(".")
+        out = {f"{whole[:i]}{int(whole[i]) % 9 + 1}{whole[i + 1 :]}{dot}{rest}" for i in (0, len(whole) - 1)}
+        out.add(f"{whole}0{dot}{rest}")
+        if kind == "amount" and int(rest or 0):
+            out |= {whole, f"{int(rest)}.{whole[-2:].zfill(2)}", f"{whole}.{(int(rest) + 10) % 99 + 1:02d}"}
+    return out - {value}
+
+
+@pytest.mark.parametrize("form", [0, 1, 2])
+def test_every_text_the_kit_sends_matches_its_own_values(form):
+    missed = [
+        (u.id, strict, kind, value)
+        for u, text, spans in sent_texts(form)
+        for kind, value, _, _ in spans
+        for strict in (False, True)
+        if not match(kind, value, text, u.language, strict=strict).found
+    ]
+    assert len(BENCH_LINES) == 120 and not missed
+
+
+def test_shapes_of_the_right_value_match_and_of_another_do_not():
+    missed, false, tried = [], [], Counter()
+    for u, text, spans in sent_texts(0):
+        lang = u.language[:2]
+        for kind, value, start, end in spans:
+            if kind not in SHAPES:
+                continue
+            head, tail = text[:start], text[end:]
+            skip = CLOCK[lang][0] if lang in CLOCK and tail.lstrip().startswith(BEFORE_OR_AFTER) else None
+            for shape in dict.fromkeys(SHAPES[kind](value, lang)):
+                if kind == "time" and skip and re.search(rf"{skip} [\d०-९૦-૯]+ ", shape):
+                    continue
+                for strict in (False, True):
+                    tried["right"] += 1
+                    if not match(kind, value, head + shape + tail, u.language, strict=strict).found:
+                        missed.append((u.id, strict, kind, value, shape))
+            if match(kind, value, f"{head}-{tail}", u.language, strict=True).found:
+                continue  # the line says the same value elsewhere
+            for other in other_values(kind, value):
+                for shape in dict.fromkeys(SHAPES[kind](other, lang)):
+                    if kind == "time" and skip and re.search(rf"{skip} [\d०-९૦-૯]+ ", shape):
+                        continue
+                    tried["wrong"] += 1
+                    if match(kind, value, head + shape + tail, u.language, strict=True).found:
+                        false.append((u.id, kind, value, other, shape))
+    assert not missed, (len(missed), missed[:5])
+    assert not false, (len(false), false[:5])
+    assert tried["right"] > 5000 and tried["wrong"] > 10000
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("kind,value,phrases", [
+    ("time", "09:15", "9.15 in the morning|9 15 in the morning|915 in the morning|"
+                      "9.15 this morning|9-15 a.m."),
+    ("time", "16:05", "at 4.05 in the evening|4-0-5 p.m.|at four o five in the evening|4 05 PM"),
+    ("time", "18:30", "शाम 6 बचकर 30 मिनट|शाम 6 बज़ कर 30 मिनट|शाम 6.30 तक|शाम साड़े छै बजे तक"),
+    ("time", "08:55", "સવારે 8 વાગીએ 55 મિનીટ વાગીએ|સવારે 8 બજ 55 વાગે|સવારે 8 વાડીને 55 મિનીટે આવજો"),
+    ("time", "21:05", "रातरी 9 वाजुन 5 मिनिटे"),
+    ("amount", "649.90", "649.90 पैसे|₹649.90 पैसे|रुपये 649 पैसे 90|649 रुपये और 90 पैसे|649.9 रुपे"),
+    ("amount", "2344.75", "दोन हजार तीनशे चव्वेचाळीस रुपये पंचाहत्तर पैसे|दोन हजार ३०० चव्वेचाळीस रुपये ७५ पैसे|"
+                          "टू थाउजंड थ्री हंड्रेड अँड फोर्टी फोर रुपीज अँड सेव्हेंटी फाइव्ह पैसे"),
+    ("amount", "99884.87", "नव्व्याण्णव हजार आठशे चौऱ्याऐंशी रुपये सत्त्याऐंशी पैसे|९९,८८४ रुपये ८७ पैसे"),
+    ("date", "2027-01-19", "January 19, 20 27|19 जन्वरी दो हज़ार सताईस|19 जानेवरी दोन हजार सतावीस"),
+    ("code", "KV9D9S1100", "के व्ही नऊ डी नऊ एस एक एक शून्य शून्य|केव्ही नाईन डी नाईन एस वन वन झिरो झिरो"),
+    ("code", "RC55108", "સંદર્ભ આરસી પાંચ પાંચ એક શૂન્ય આઠ"),
+    ("address", "फलाट 3, जुने बस स्थानक, हरिपूर",
+     "तीस मिनिटे आधी फलाट तीन जुने बसस्थानक हरिपूर येथे पोहोचा"),
+    ("address", "पहिला मजला, समर्थ संकुल, बाजार पेठ", "पहिला मजला समर्थ संकुल बाजारपेठ येथे या"),
+])  # fmt: skip
+def test_shapes_seen_in_pilot_and_loop_transcripts(kind, value, phrases, strict):
+    for heard in phrases.split("|"):
+        assert match(kind, value, heard, "mr-IN", strict=strict).found, heard
+
+
+@pytest.mark.parametrize("kind,value,heard", [
+    ("time", "10:12", "सुबह 10-12 बजे"), ("time", "09:10", "सुबह 9 से 10 बजे"),  # two hours, not hour and minutes
+    ("time", "09:10", "सुबह 9 बजे 10 मिनट पहले"), ("time", "08:55", "સવારે 8 લોકો 55 રૂપિયા"),
+    ("time", "09:15", "9.15 lakh in the morning"), ("time", "09:15", "Rs 9.15 in the morning"),
+    ("time", "09:15", "9.15 rupees this morning"), ("time", "20:27", "in 2027 in the evening"),
+    ("amount", "6.49", "649.90 पैसे"), ("amount", "90.64", "90 रुपये 649 पैसे"),
+    ("amount", "649.90", "90 रुपये 649 पैसे"), ("amount", "649.90", "649 रुपये 9 पैसे"),
+    ("amount", "0.90", "649.90 पैसे"), ("amount", "90", "649.90 पैसे"),
+    ("address", "पहिला मजला, बाजार पेठ", "पहिला मजला, बाजार रस्ता"),
+])  # fmt: skip
+def test_new_shapes_do_not_reach_too_far(kind, value, heard):
+    for strict in (False, True):
+        assert not match(kind, value, heard, "hi-IN", strict=strict).found

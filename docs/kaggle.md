@@ -56,8 +56,8 @@ How numbers are written (reference digit tokens reproduced as the same digits: h
   Marathi: mixes words and Devanagari digits, with errors (40 as ४४, 19,500 as १९०५०, 14 as ४).
 
 So **neither model alone is a reliable judge of a spoken value in Marathi or Gujarati**. Score values only after
-normalising digits and number words to one form, count a value as heard if either model has it, report each model
-separately, and listen to the disagreements.
+normalising digits and number words to one form, count a value as heard if two of the three recognisers have it,
+report each model separately, and listen to the disagreements.
 
 - The private dataset `va-judge-audio` is created on first use and versioned after that (old versions deleted).
   Run one judge at a time, or pass `--dataset` with another slug. Two runs also share the kernel slug.
