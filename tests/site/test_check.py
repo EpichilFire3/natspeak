@@ -339,6 +339,59 @@ def test_the_scorer_counts(tmp_path):
     assert cells(text, "panel missed both", "All") == "2 1 1 1".split()
 
 
+def test_ticks_and_notes_are_counted_and_change_no_other_number(tmp_path):
+    key, answers = key_and_answers(VALUES)
+    plain = scorer.report(*scorer.load([results(tmp_path / "a.json", answers)], key), key)
+    assert "Ticks:" not in plain  # a file made before the ticks existed prints as it did
+    said = [dict(a) for a in answers]
+    said[0] |= {"marks": ["pauses", "fast", "made-up"], "note": " too quick "}  # adaptive, yes
+    said[1] |= {"marks": ["wrong"], "note": ""}  # level0, no
+    said[2] |= {"marks": [], "note": "fine"}
+    rows, notes = scorer.load([results(tmp_path / "b.json", said)], key)
+    text = scorer.report(rows, notes, key)
+    assert text.startswith(plain) and not notes
+    # clips, any tick, too fast, pauses, wording, different value, with a note
+    assert cells(text, "Ticks:", "All") == "25 2 1 1 0 1 2".split()
+    assert cells(text, "Ticks:", "adaptive") == "13 1 1 1 0 0 2".split()
+    assert cells(text, "Ticks:", "level0") == "11 1 0 0 0 1 0".split()
+    assert "Hindi 1 | adaptive |  | yes | too fast, pauses | \"too quick\"" in text
+    assert "Hindi 2 | level0 |  | no | different value" in text
+    assert "Hindi 3 | adaptive |  | yes | no tick | \"fine\"" in text
+
+
+def test_the_page_asks_for_ticks_but_never_needs_them():
+    page = (SITE / "index.html").read_text(encoding="utf-8")
+    code = (SITE / "app.js").read_text(encoding="utf-8")
+    assert [m for m in scorer.MARKS if f'data-mark="{m}"' in page] == list(scorer.MARKS)
+    assert page.index('id="marks"') < page.index('id="answers"')  # ticked before the answer, which moves on
+    assert "marks: here.marks || []" in code and 'e.target === $("note")' in code
+    for name in build.PAGE:  # the second page is the same page
+        other = ROOT / "site/check-eleven-v3" / name
+        assert not other.exists() or other.read_bytes() == (SITE / name).read_bytes(), name
+
+
+def test_without_a_key_each_file_goes_to_the_page_it_was_made_on(tmp_path):
+    key, answers = key_and_answers(VALUES)
+    for folder, name in (("check", "abc"), ("check-other", "xyz"), ("listen", "abc")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "key.json").write_text(json.dumps(key | {"build": name}))
+    (tmp_path / "bad.json").write_text("[]")
+    files = [
+        results(tmp_path / "a.json", answers[:3]),
+        results(tmp_path / "b.json", answers[3:], build="xyz"),
+        results(tmp_path / "c.json", answers, build="old"),
+        tmp_path / "bad.json",
+    ]
+    pages, notes = scorer.by_page(files, tmp_path)
+    assert [(folder.name, k["build"], [f.name for f in mine]) for folder, k, mine in pages] == [
+        ("check", "abc", ["a.json"]),
+        ("check-other", "xyz", ["b.json"]),
+    ]
+    assert len(notes) == 2 and "c.json: made on build old" in notes[0]
+    assert "bad.json: not a results" in notes[1]
+    assert scorer.by_page(files[2:], tmp_path)[0] == []
+
+
 def test_the_scorer_says_what_it_leaves_out(tmp_path):
     key, answers = key_and_answers(VALUES)
     first, rest = answers[:4], answers[4:]
