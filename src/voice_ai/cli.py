@@ -137,11 +137,6 @@ def doctor() -> None:
                         ("GROQ_API_KEY", s.groq_api_key), ("GEMINI_API_KEY", s.gemini_api_key)):
         line("ok" if value else "missing", name, "present" if value else "absent",
              "" if value else f"add {name} to .env (only live calls need it)")
-    creds = s.google_application_credentials
-    good = bool(creds and creds.is_file())
-    line("ok" if good else "missing", "GOOGLE_APPLICATION_CREDENTIALS",
-         "present" if good else "set, but the file does not exist" if creds else "absent",
-         "" if good else "set it in .env to a service-account JSON file (only Chirp needs it)")
     notes = {"replay": "cached responses only, no network", "record": "calls vendors on a cache miss",
              "live": "calls vendors every time"}
     line("ok", "cache", f"{s.kit_cache_mode} ({notes[s.kit_cache_mode]}), in {s.cache_dir}")
@@ -439,6 +434,16 @@ def sing(
 
 # ---------------------------------------------------------------- say
 
+def _in_order(span: Any, text: str, language: str, order: str | None) -> Any:
+    """The span with its date read again in the order asked for, where the figures leave it open."""
+    from .text.style_v3 import read_date
+
+    if span.kind != "date":
+        return span
+    value = read_date(text[span.char_start : span.char_end], language, order)
+    return span.model_copy(update={"value": value}) if value else span
+
+
 @app.command()
 def say(
     text: Annotated[str, typer.Argument(help="Text to say, a text file, or a bench utterance id (hi-b01).")],
@@ -449,11 +454,29 @@ def say(
     channel: Annotated[str, typer.Option(help="wideband, phone or phone_noisy")] = "phone",
     repeats: Annotated[int, typer.Option(help="Times the listener has asked again.")] = 0,
     slow_pace: Annotated[bool, typer.Option("--slow-pace")] = False,
+    style: Annotated[
+        str, typer.Option(help="How values are said: v3 (the house style, docs/house-style.md), v2 or v1.")
+    ] = "v3",
+    number_system: Annotated[
+        str, typer.Option(help="v3, English: auto (currency, then commas), lakh or million.")
+    ] = "auto",
+    date_order: Annotated[
+        str | None, typer.Option(help="v3: DMY, MDY or YMD for a date its own figures do not settle.")
+    ] = None,
+    clock: Annotated[
+        str, typer.Option(help="v3: numbers, or colloquial (quarter past, half past).")
+    ] = "numbers",
+    repeat: Annotated[
+        bool, typer.Option(help="v3: say each phone number and code again after its sentence.")
+    ] = True,
     recogniser: Annotated[str, typer.Option(help="mock (SIMULATED, free) or sarvam[:model] (paid)")] = "mock",
     out: Annotated[Path, typer.Option("--out", "-o")] = Path("out/say"),
     yes: YesOpt = False,
 ) -> None:
-    """Say critical information so that it survives the line: audio, scorecard and trace."""
+    """Say critical information so that it survives the line: audio, scorecard and trace.
+
+    Style v3 is put to the recogniser first; v1 and v2 only rewrite a plain reading that failed.
+    """
     with _friendly(), _waiver(yes):
         import hashlib
 
@@ -463,8 +486,16 @@ def say(
         from .bench.data import LANGUAGES, load
         from .contracts import CriticalSpan, Utterance
         from .providers.registry import get_provider
+        from .text import style_v3
         from .text.entities import find_entities
 
+        if style not in ("v1", "v2", "v3"):
+            raise ValueError(f"style is v1, v2 or v3, not {style!r}")
+        options = {"number_system": number_system, "date_order": date_order, "clock": clock, "repeat": repeat}
+        given_options = {k: v for k, v in options.items() if v != getattr(style_v3.DEFAULT, k)}
+        if given_options and style != "v3":
+            raise ValueError(f"{', '.join(given_options)}: only style v3 has this option")
+        style_v3.Options(**options)  # refuses an unknown value before anything is made
         if recogniser.partition(":")[0] == "groq":
             raise ValueError("groq allows about 100 calls a day, too few for the loop; use sarvam or mock")
         given = _text_arg(text)
@@ -476,13 +507,24 @@ def say(
                 CriticalSpan(kind=e.kind, value=e.value, char_start=e.char_start, char_end=e.char_end)
                 for e in find_entities(given, language)
             ]
+            if style == "v3":  # the finder reads every date day first
+                spans = [_in_order(s, given, language, date_order) for s in spans]
             uid = f"say-{hashlib.sha256(given.encode()).hexdigest()[:8]}"
             utterance = Utterance(id=uid, language=language, text=given, spans=spans)
             if not spans:
                 typer.echo("warning: no amount, date, time, number or code found; only the signal is checked")
         speaker = get_provider(provider)
+        context = ListenerContext(channel=channel, repeat_requests=repeats, slow_pace=slow_pace)
+        if style == "v3":
+            # `slow_pace` is the loop's way to start at level 1, where the style is; it changes no words. A
+            # value said twice in a short sentence can pass three times the plain length, the usual top cap.
+            cap = context.max_length_ratio_repeat * (2 if repeat else 1)
+            context = context.model_copy(update={
+                "slow_pace": slow_pace or not repeats,
+                "max_length_ratio": cap, "max_length_ratio_repeat": cap,
+            })  # fmt: skip
         result = adapt(
-            utterance, ListenerContext(channel=channel, repeat_requests=repeats, slow_pace=slow_pace),
+            utterance, context, style=style, style_options=given_options or None,
             provider=speaker.name, model=model or speaker.models[0], voice=voice, caps=load_capabilities(),
             recogniser=_recogniser(recogniser), out_dir=out,
         )

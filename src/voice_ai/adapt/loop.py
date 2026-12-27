@@ -120,6 +120,7 @@ def adapt(
     max_level: Level | None = None,
     when_no_rephrase: WhenNoRephrase = "stop",
     style: Style = "v1",
+    style_options: dict[str, Any] | None = None,
 ) -> AdaptResult:
     """Say one utterance, doing as little as the checks allow.
 
@@ -128,7 +129,8 @@ def adapt(
     the attempts, as the length reference. `on_readback_miss` overrides the config's setting (see
     `adapt.policy`); the one used is written in the trace. No plan above `max_level` is made: `Level.text`
     keeps every delivery lever off, whichever gate fails. `when_no_rephrase`: see the top of this file.
-    `style`: the words and groups of level 1 and above (see `adapt.policy`).
+    `style`: the words and groups of level 1 and above (see `adapt.policy`). `style_options`: the options of
+    style v3 (`text.style_v3.Options`), for that style only.
     """
     if when_no_rephrase not in get_args(WhenNoRephrase):
         raise ValueError(f"when_no_rephrase is 'stop' or 'redraw', not {when_no_rephrase!r}")
@@ -170,7 +172,8 @@ def adapt(
     while True:
         plan = _plan_for(
             utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss,
-            {} if style == "v1" else {"style": style},
+            ({} if style == "v1" else {"style": style})
+            | ({"style_options": style_options} if style_options else {}),
         )
         if plan is not None and max_level is not None and plan.level > max_level:
             plan = None

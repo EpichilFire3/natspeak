@@ -276,20 +276,19 @@ def test_a_clip_that_dies_away_is_left_alone(tmp_path, caps):
 
 
 def test_a_kept_unreadable_answer_stays_in_its_own_store(tmp_path, monkeypatch):
-    from voice_ai.providers import gemini_tts
+    from voice_ai.providers import sarvam
 
     sent = []
-    monkeypatch.setattr(gemini_tts, "require_key", lambda *a: "k")
-    monkeypatch.setattr(gemini_tts, "post_interaction", lambda *a: sent.append(1) or '{"steps": []}')
-    provider = gemini_tts.GeminiTtsProvider(out_dir=tmp_path / "out")
-    request = SynthRequest(provider="gemini", model="gemini-3.8-flash-tts", voice="default", text="hello",
+    monkeypatch.setattr(sarvam.SarvamProvider, "_call", lambda *a: sent.append(1) or '{"unexpected": true}')
+    provider = sarvam.SarvamProvider(out_dir=tmp_path / "out")
+    request = SynthRequest(provider="sarvam", model="bulbul:v3", voice="default", text="hello",
                            language="en-IN", params={})  # fmt: skip
     first, redraw = CacheStore(tmp_path / "c", "record"), CacheStore(tmp_path / "c" / "draw1", "record")
     for store in (first, first, redraw):
         assert cached_synth(provider, request, store).status is SynthStatus.error
     assert len(sent) == 2  # the same store reads its kept answer; the redraw asks the vendor
     for store in (first, redraw):
-        assert len(list(store.root.glob("gemini/*.unreadable.json"))) == 1
+        assert len(list(store.root.glob("sarvam/*.unreadable.json"))) == 1
 
 
 BENCH_PHONES = [

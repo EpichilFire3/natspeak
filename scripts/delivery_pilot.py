@@ -2,7 +2,7 @@
 
 Run as `uv run --no-sync python scripts/delivery_pilot.py <command>`:
 
-    show hi-b30 --style v2     the text a style sends (free)
+    show hi-b30 --style v3     the text a style sends (free)
     check                      the new lines against older sets (free)
     make --work <scratch>      clips, manifest.json and measurements.json (paid)
     signal                     the table of signal.md from measurements.json (free)
@@ -352,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="do", required=True)
     show = sub.add_parser("show")
     show.add_argument("ids", nargs="+")
-    show.add_argument("--style", choices=("v1", "v2"), default="v1")
+    show.add_argument("--style", choices=("v1", "v2", "v3"), default="v1")
     show.add_argument("--level", type=int, default=1)
     sub.add_parser("check")
     mk = sub.add_parser("make")

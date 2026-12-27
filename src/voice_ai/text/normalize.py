@@ -1,6 +1,8 @@
 """Read numbers, dates, times, money, phone numbers and abbreviations as words, in hi, mr, gu and en.
 
-This module finds the values in running text; spoken.py knows how to say them.
+This module finds the values in running text; spoken.py knows how to say them. `normalize(style="v3")` finds
+and says them by the house style (docs/house-style.md): `_find` lists the values, `style_v3` has the words.
+Style v1 stays the default: the aligners, the segmenter and the stored benchmark runs depend on its words.
 """
 
 from __future__ import annotations
@@ -8,10 +10,11 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from typing import Any, Literal
 
-from . import spoken
+from . import spoken, style_v3
 from .spoken import GU, HI, MR, WORDS  # noqa: F401  (the tables are part of this module's interface)
-from .tokens import DEVA, TOKEN_RE, is_latin
+from .tokens import DEVA, GUJR, TOKEN_RE, is_latin
 
 NEEDS_NATIVE_REVIEW = True
 
@@ -316,8 +319,19 @@ def spoken_tokens(text: str, language: str) -> list[SpokenToken]:
     return out
 
 
-def normalize(text: str, language: str) -> NormalizedText:
-    """Expand numbers and abbreviations. Latin words are kept and listed in latin_words."""
+def normalize(
+    text: str, language: str, style: Literal["v1", "v3"] = "v1", **options: Any
+) -> NormalizedText:
+    """Expand numbers and abbreviations. Latin words are kept and listed in latin_words.
+
+    style="v3" is the house style; `options` are the fields of `style_v3.Options` (number_system, date_order,
+    clock, repeat).
+    """
+    if style == "v3":
+        out = _house_style(text, language, style_v3.Options(**options))
+        return NormalizedText(out, [m[0] for m in TOKEN_RE.finditer(out) if is_latin(m[0])])
+    if style != "v1" or options:
+        raise ValueError(f"style {style!r} is not known here, or takes no options")
     out, pos = "", 0
     plus = WORDS[spoken.lang_code(language)]["plus"]
     for t in spoken_tokens(text, language):
@@ -337,3 +351,233 @@ def normalize(text: str, language: str) -> NormalizedText:
         pos = t.resume
     out += text[pos:]
     return NormalizedText(out, [m[0] for m in TOKEN_RE.finditer(out) if is_latin(m[0])])
+
+
+# ---------------------------------------------------------------- style v3: the house style
+
+
+@dataclass(frozen=True)
+class _Value:
+    """A value found in the text. `said` is set where the words do not depend on the text around it."""
+
+    start: int
+    end: int
+    kind: str
+    value: str = ""
+    said: str = ""
+    repeat: bool = False
+
+
+_INDIC = f"{DEVA}{GUJR}"
+_UNITS = "KG|KM|CM|MM|GB|MB|TB|KB|ML|KW|KWH"
+_A_TIME = re.compile(r"(?<![\d:.,/₹$])(\d{1,2})(?:([:.])(\d{2}))?(?![\d:/%]|[.,]\d)")
+_A_DATE = re.compile(
+    r"(?<![\w/.,\-])(?:\d{4}([/.\-])\d{1,2}\1\d{1,2}|\d{1,2}([/.\-])\d{1,2}\2\d{4}|\d{1,2}/\d{1,2}/\d{2})"
+    r"(?![\d/\-]|\.\d)"
+)
+_A_OF_B = re.compile(r"(?<![\w/.,₹$\-])(\d{1,4})/(\d{1,4})(?![A-Za-z\d/]|[.,]\d)")
+_PLATE = re.compile(rf"(?<![A-Za-z\d])[A-Z]{{2}}[ -]\d{{1,2}}[ -][A-Z]{{1,3}}[ -]\d{{4}}(?![{_LATIN}\d])")
+_A_CODE = re.compile(rf"(?<![{_LATIN}\d/.@_\-])[A-Z\d]+(?:[-/_.][A-Z\d]+)*(?![{_LATIN}\d@]|[-/_.][a-z])")
+# "10KG", "24X7", "COVID-19", "INR500", and A4 or 5G, which everybody says in English.
+_NOT_A_CODE = re.compile(
+    rf"\d+(?:{_UNITS})|\d+X\d+|[A-Z]{{4,}}-\d{{1,2}}|(?:INR|USD|RS)\.?\d.*|[A-Z]\d{{1,2}}|\d{{1,2}}[A-Z]"
+)
+_KEYED = re.compile(
+    rf"(?<![{_LATIN}{_INDIC}])(?:otp|pin|cvv|code|password|ओटीपी|पिन|सीवीवी|कोड|ઓટીપી|પિન|કોડ)(?![{_LATIN}{_INDIC}])"
+    r"\s*(?:(?:is|no\.?|number|नंबर|क्रमांक|નંબર)\s*){0,2}[:\-]?\s*(\d[\d\-]+\d)(?![\d%/:]|[.,]\d)",
+    re.I,
+)
+_PHONE_334 = re.compile(r"(?<![\d₹$.,/:])(?:\+\s?91[\s-]?)?[6-9]\d{2}[\s-]\d{3}[\s-]\d{4}(?![\d/:]|[.,]\d)")
+_A_NUMBER = re.compile(
+    rf"(?:(?P<sign>{style_v3.SIGN})\s*(?P<money>\d+(?:,\d+)*(?:\.\d+)?|\.\d+)|(?<![{_LATIN}\d])(?<!\d[.,])"
+    rf"(?P<bare>\d+(?:,\d+)*(?:\.\d+)?))(?!\d)",
+    re.I,
+)
+# A bare 3/4 is a date only beside one of these.
+_DATE_WORD_BEFORE = re.compile(
+    rf"(?<![{_LATIN}{_INDIC}])(?:on|by|dated?|due|before|after|from|till|until|तारीख|दिनांक|તારીખ|દિનાંક)"
+    r"\s*:?\s*$",
+    re.I,
+)
+_DATE_WORD_AFTER = re.compile(
+    rf"\s*(?:तक|को|तारीख|ला|पर्यंत|रोजी|पूर्वी|तारखेला|तारखेपर्यंत|(?:ના|ની)\s+રોજ|સુધી|તારીખે|તારીખ)(?![{_INDIC}])"
+)
+_HOUSE_WORD = re.compile(
+    r"(?:flat|house|plot|block|no\.?|number|फ्लैट|फ्लॅट|मकान|घर|प्लॉट|नंबर|ફ્લેટ|ઘર|મકાન|પ્લોટ|નંબર)\s*$", re.I
+)
+
+
+def _month_words(lang: str) -> dict[str, int]:
+    """Month names as a text may write them: the language's own, and English ones with their short forms."""
+    out = {}
+    for n, name in enumerate(spoken.MONTHS["en"], 1):
+        out |= {name: n, name[:3]: n}
+    for n, name in enumerate(spoken.MONTHS[lang], 1):
+        out |= {_nfc(name): n, _nfc(name).replace("\u093c", ""): n}
+    return out
+
+
+def _named_dates(text: str, lang: str) -> list[_Value]:
+    """9 January 2027, 9 जनवरी, January 9, 2027 and January 2027."""
+    months = _month_words(lang)
+    name = "|".join(sorted(map(re.escape, months), key=len, reverse=True))
+    end = rf"(?![{_LATIN}{_INDIC}])"
+    found = []
+    for pattern in (
+        rf"(?<![\d/.,:\-])(?P<d>\d{{1,2}})\s+(?P<m>{name}){end}(?:,?\s+(?P<y>\d{{4}})(?!\d|[.,]\d))?",
+        rf"(?<![{_LATIN}{_INDIC}])(?P<m>{name})\s+(?P<d>\d{{1,2}}),?\s+(?P<y>\d{{4}})(?!\d|[.,]\d)",
+        rf"(?<![{_LATIN}{_INDIC}])(?P<m>{name})(?P<d>),?\s+(?P<y>[12]\d{{3}})(?!\d|[.,]\d)",
+    ):
+        for m in re.finditer(pattern, text):
+            day = int(m["d"] or 0)
+            if day <= 31 and (day or not m["d"]):
+                value = f"{int(m['y'] or 0):04d}-{months[m['m']]:02d}-{day:02d}"
+                found.append(_Value(m.start(), m.end(), "date", value))
+    return found
+
+
+def _times_in(text: str, language: str, options: style_v3.Options) -> list[_Value]:
+    found = []
+    for m in _A_TIME.finditer(text):
+        after = text[m.end() :]
+        clock_word = style_v3.CLOCK_AFTER.match(after)
+        marked = _AMPM.match(after) or clock_word or style_v3.CLOCK_BENT.match(after)
+        if m[2] != ":" and not marked:  # 9.30 and 9 are times only before AM, PM or बजे
+            continue
+        hour, minute = int(m[1]), int(m[3] or 0)
+        if hour > 23 or minute > 59:
+            said = " ".join(style_v3.whole(n, language) for n in (hour, minute))
+            found.append(_Value(m.start(), m.end(), "", said=said))
+            continue
+        ampm = _AMPM.match(after)
+        _, eaten = style_v3.time_beside("", after, language)
+        part, _, _ = style_v3.part_beside(text[: m.start()], after, language)
+        if part is None and eaten:  # "5 बजे शाम को"
+            rest = after[clock_word.end() :] if clock_word else after
+            part, _, _ = style_v3.part_beside("", rest, language)
+        known = style_v3.to_24h(hour, ampm[1] if ampm else None, part)
+        if known is None:  # nothing says which half of the day: no part of the day is made up
+            said = style_v3.time_forms(f"{hour:02d}:{minute:02d}", language, options, False, after)[0]
+            found.append(_Value(m.start(), m.end() + eaten, "", said=said))
+        else:
+            found.append(_Value(m.start(), m.end(), "time", f"{known:02d}:{minute:02d}"))
+    return found
+
+
+def _numbers_in(text: str, lang: str) -> list[_Value]:
+    found = []
+    for m in _A_NUMBER.finditer(text):
+        figures, after = m["money"] or m["bare"], text[m.end() :]
+        value, whole = _ascii(figures).replace(",", ""), "." not in figures
+        if m["sign"]:
+            found.append(_Value(m.start(), m.end(), "amount", value))
+        elif _ORDINAL_SUFFIX.match(after) or re.match(rf"(?!(?:{_UNITS})(?![A-Z]))[A-Z]", after):
+            continue  # "2nd" and "5G" stay with the older reading
+        elif whole and "," not in figures and (len(value) > 9 or (value[0] == "0" and len(value) > 3)):
+            found.append(_Value(m.start(), m.end(), "code", value, repeat=True))
+        elif whole and value[0] == "0" and len(value) > 1:
+            said = " ".join(spoken.TABLES[lang][int(d)] for d in value)
+            found.append(_Value(m.start(), m.end(), "", said=said))
+        elif style_v3.kind_of("quantity", "", "", after) == "amount":
+            found.append(_Value(m.start(), m.end(), "amount", value))
+        elif whole and re.match(f"[{_INDIC}]", after) and not style_v3.SCALE.match(after):
+            continue  # 10वीं, 25ला: the ending joins the plain number
+        elif lang != "en" and re.fullmatch(r"1[89]\d\d", value) and "," not in figures and not (
+            style_v3.SCALE.match(after) or style_v3.PERCENT.match(after)
+        ):
+            found.append(_Value(m.start(), m.end(), "", said=spoken.cardinal(int(value), lang, year=True)))
+        else:
+            found.append(_Value(m.start(), m.end(), "quantity", value))
+    return found
+
+
+def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
+    """The values in the text, in order. Where two readings overlap, the earlier rule here wins."""
+    lang = spoken.lang_code(language)
+    found: list[_Value] = []
+
+    def add(v: _Value) -> None:
+        if all(v.end <= o.start or v.start >= o.end for o in found):
+            found.append(v)
+
+    for m in _PLATE.finditer(text):
+        add(_Value(m.start(), m.end(), "code", re.sub("[ -]", "", _ascii(m[0])), repeat=True))
+    for m in _A_CODE.finditer(text):
+        value = re.sub(r"[^A-Z\d]", "", _ascii(m[0]))
+        if re.search("[A-Z]", value) and re.search(r"\d", value) and not _NOT_A_CODE.fullmatch(m[0]):
+            if not _AMPM.fullmatch(re.sub(r"^[\d.:]+", "", m[0])):  # 6PM
+                add(_Value(m.start(), m.end(), "code", value, repeat=len(value) > 3))
+    for m in _A_DATE.finditer(text):
+        if value := style_v3.read_date(m[0], language, options.date_order):
+            add(_Value(m.start(), m.end(), "date", value))
+        else:
+            link = f" {style_v3.BY[lang]} " if "/" in m[0] else " "
+            said = link.join(style_v3.whole(int(n), language) for n in re.split("[/.-]", m[0]))
+            add(_Value(m.start(), m.end(), "", said=said))
+    for pattern in (_PHONE_RE, _PHONE_334, _SERVICE_PHONE_RE):
+        for m in pattern.finditer(text):
+            digits = "".join(c for c in _ascii(m[0]) if c.isdigit())
+            add(_Value(m.start(), m.end(), "phone", digits, repeat=True))
+    for m in _KEYED.finditer(text):
+        value = re.sub(r"\D", "", _ascii(m[1]))
+        if 3 <= len(value) <= 12 and style_v3.kind_of("quantity", "", "", text[m.end() :]) != "amount":
+            add(_Value(m.start(1), m.end(1), "code", value, repeat=True))
+    for v in _times_in(text, language, options):
+        add(v)
+    for v in _named_dates(text, lang):
+        add(v)
+    for m in _A_OF_B.finditer(text):
+        before, after = text[: m.start()], text[m.end() :]
+        near = _DATE_WORD_BEFORE.search(before) or _DATE_WORD_AFTER.match(after)
+        value = style_v3.read_date(m[0], language, options.date_order)
+        if near and value and not _HOUSE_WORD.search(before):
+            add(_Value(m.start(), m.end(), "date", value))
+        else:
+            said = f" {style_v3.BY[lang]} ".join(style_v3.whole(int(n), language) for n in (m[1], m[2]))
+            add(_Value(m.start(), m.end(), "", said=said))
+    for v in _numbers_in(text, lang):
+        add(v)
+    return sorted(found, key=lambda v: v.start)
+
+
+def _house_style(text: str, language: str, options: style_v3.Options) -> str:
+    values = _find(text, language, options)
+    taken = [(v.start, v.end) for v in values]
+    repeats: dict[int, list[str]] = {}
+    out, pos = "", 0
+
+    def copy(end: int) -> None:
+        """The text up to `end`, its abbreviations read out, with what is said again after its sentence."""
+        nonlocal out, pos
+        for at in sorted(x for x in repeats if pos <= x <= end):
+            out += normalize(text[pos:at], language).text
+            for said in repeats.pop(at):
+                out += style_v3.again(said, language, out)
+            pos = at
+        out += normalize(text[pos:end], language).text
+        pos = end
+
+    for i, v in enumerate(values):
+        start, end, said = v.start, v.end, v.said
+        if not said:
+            before = text[pos:start]
+            after = text[end : values[i + 1].start if i + 1 < len(values) else None]
+            surface = text[start:end]
+            try:
+                said = style_v3.running(v.kind, v.value, language, surface, before, after, options)
+                ahead, behind = style_v3.beside(v.kind, v.value, language, surface, before, after, options)
+                start, end = start - ahead, end + behind
+            except (ValueError, ArithmeticError):  # too large to say: digit by digit
+                said = spoken.digits(_ascii(surface), language)
+        copy(start)
+        if out and re.match(f"[{_LATIN}{_INDIC}]", out[-1]):
+            out += " "
+        out += said
+        pos = end
+        spelled = v.kind in ("phone", "code")
+        if re.match(f"[{_LATIN}{_INDIC if spelled else ''}]", text[end : end + 1]):
+            out += " "
+        if spelled and v.repeat and options.repeat:
+            repeats.setdefault(style_v3.sentence_end(text, v.end, taken), []).append(said)
+    copy(len(text))
+    return out

@@ -322,8 +322,15 @@ def _time_parts(t: str | _dt.time) -> tuple[int, int]:
     return int(m[1]), int(m[2])
 
 
-def day_part(hour: int, language: str) -> str:
+def day_part(hour: int, language: str, style: str = "v1") -> str:
+    """The word for the part of the day. Style v3 has its own hours (docs/house-style.md, "Settled")."""
     morning, afternoon, evening, night = DAY_PARTS[lang_code(language)]
+    if style == "v3":
+        if 5 <= hour < 12:
+            return morning
+        if 12 <= hour < 17:
+            return afternoon
+        return evening if 17 <= hour < 20 else night
     if 4 <= hour < 12:
         return morning
     if 12 <= hour < 16:
@@ -350,19 +357,19 @@ def clock_reading(hour: int, minute: int, language: str) -> tuple[str, str]:
     return f"{table[hour]} {past} {table[minute]}", minutes
 
 
-def clock(t: str | _dt.time, language: str, style: str = "plain") -> str:
+def clock(t: str | _dt.time, language: str, style: str = "plain", parts: str = "v1") -> str:
     """24h in; 12h phrasing out with the part of day.
 
     style="plain" says hours and minutes. style="colloquial" uses the quarter and half words
     (साढ़े पाँच, "half past five") where they apply. style="short" says hour then minutes with no word
-    between (पाँच तीस बजे, "five thirty PM").
+    between (पाँच तीस बजे, "five thirty PM"). `parts` picks the hours of the parts of the day.
     """
     if style not in ("plain", "colloquial", "short"):
         raise ValueError(f"unknown clock style {style!r}")
     lang = lang_code(language)
     hour, minute = _time_parts(t)
     h12 = hour % 12 or 12
-    part = day_part(hour, language)
+    part = day_part(hour, language, parts)
     table = TABLES[lang]
     nxt = h12 % 12 + 1
     core = None

@@ -22,3 +22,35 @@ def test_say_writes_audio_scorecard_and_trace(tmp_path):
 def test_say_refuses_groq_in_the_loop(tmp_path):
     done = CliRunner().invoke(app, ["say", "hi-b01", "--recogniser", "groq", "--out", str(tmp_path)])
     assert done.exit_code == 1 and "groq" in done.output
+
+
+def test_say_uses_the_house_style_unless_told_otherwise(tmp_path):
+    text = "Your code is KE-2F2L. Pay on 03/04/2027."
+    said = {}
+    ways = {"v3": [], "MDY": ["--date-order", "MDY", "--no-repeat"], "v1": ["--style", "v1"]}
+    for name, more in ways.items():
+        out = tmp_path / name
+        done = CliRunner().invoke(app, ["say", text, "-l", "en-IN", "--out", str(out), *more])
+        assert done.exit_code == 0, done.output
+        trace = Trace.model_validate_json(next(out.glob("*/trace.json")).read_text("utf-8"))
+        said[name] = " ".join(trace.attempts[trace.chosen].plan.text.split())
+    assert said["v3"].count("K E dash, two F two L") == 2 and "third, April" in said["v3"]
+    assert said["MDY"].count("K E dash") == 1 and "fourth, March" in said["MDY"]
+    assert "dash" not in said["v1"]
+
+
+def test_say_keeps_the_house_style_when_asked_again(tmp_path):
+    for repeats in ("0", "1", "2"):
+        out = tmp_path / repeats
+        done = CliRunner().invoke(
+            app, ["say", "आपका कोड KE-2F2L-0077 है।", "--repeats", repeats, "--out", str(out)]
+        )
+        assert done.exit_code == 0, done.output
+        trace = Trace.model_validate_json(next(out.glob("*/trace.json")).read_text("utf-8"))
+        assert trace.attempts[trace.chosen].plan.text.count("K E डैश") == 2
+
+
+def test_say_refuses_an_option_the_style_does_not_have(tmp_path):
+    for more in (["--style", "v4"], ["--style", "v1", "--no-repeat"], ["--clock", "quarters"]):
+        done = CliRunner().invoke(app, ["say", "Code 4554.", "--out", str(tmp_path), *more])
+        assert done.exit_code == 1 and "error:" in done.output

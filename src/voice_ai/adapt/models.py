@@ -80,7 +80,7 @@ RateUnit = Literal["digits_s", "syllables_s"]
 TEXT_LEVERS = frozenset(
     {Lever.spoken_forms, Lever.grouping, Lever.punctuation, Lever.say_twice, Lever.rephrase}
 )
-Style = Literal["v1", "v2"]  # how level 1 words and groups a value; v2 is `text.style_v2`
+Style = Literal["v1", "v2", "v3"]  # how level 1 words and groups a value: `text.style_v2`, `text.style_v3`
 OnMiss = Literal["rephrase", "slow"]  # what a recogniser miss leads to (design section 5)
 
 

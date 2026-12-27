@@ -1,15 +1,7 @@
 """The realiser, on the synthetic voice. Plans and capability rows are built by hand; no vendor is called."""
 
-import base64
-import html
-import io
-import json
-import re
-
-import httpx
 import numpy as np
 import pytest
-import soundfile as sf
 
 from voice_ai.adapt import friction
 from voice_ai.adapt.models import (
@@ -38,7 +30,6 @@ from voice_ai.contracts import (
     Verdict,
 )
 from voice_ai.cost.guard import CostGuard
-from voice_ai.providers.google_chirp import GoogleChirpProvider
 from voice_ai.providers.synthetic import SyntheticProvider
 from voice_ai.quality.clicks import detect_clicks
 from voice_ai.text.spoken import say
@@ -370,73 +361,30 @@ def test_the_policys_own_plans_are_realised(run):
             previous = (attempt, timing) if level is Level.text else previous
 
 
-def chirp(tmp_path):
-    """The real Chirp adapter on a fake transport that answers with the synthetic voice; bodies are kept."""
-    voice, sent = SyntheticProvider(tmp_path / "fake"), []
-
-    def speak(text):
-        req = SynthRequest(provider="google_chirp", model="synthetic-v1", text=text, language="hi-IN")
-        return voice.render(req)
-
-    def handle(request):
-        body = json.loads(request.content)["input"]
-        sent.append(body)
-        spoken = body.get("text") or html.unescape(re.sub(r"<[^>]+>", "", body["ssml"]))
-        r, buffer = speak(spoken), io.BytesIO()
-        sf.write(buffer, r.audio, r.sr, format="WAV", subtype="PCM_16")
-        return httpx.Response(200, json={"audioContent": base64.b64encode(buffer.getvalue()).decode()})
-
-    client = httpx.Client(transport=httpx.MockTransport(handle))
-    provider = GoogleChirpProvider(tmp_path / "vendor", client=client, token="t")
-    prices = {"usd_inr": {"rate": 85}, "providers": {"google_chirp": {
-        "currency": "INR", "default": {"price": 1, "per_chars": 10_000}, "models": {}}}}  # fmt: skip
-    kw = dict(
-        provider=provider, store=CacheStore(tmp_path / "cache", "record"),
-        guard=CostGuard(tmp_path / "cache" / "ledger.jsonl", 100, prices=prices),
-        aligner=lambda path, text, language: speak(text).timing.model_copy(update={"source": "test"}),
-    )  # fmt: skip
-    return kw, sent
-
-
 @pytest.mark.parametrize("text", [f"{HEAD} {PHONE} {TAIL}", f"{PHONE} {HEAD} {TAIL}"])
 def test_stitched_pieces_get_only_their_own_breaks(run, tmp_path, text):
     from voice_ai.adapt.models import ListenerContext
     from voice_ai.adapt.policy import make_plan
 
-    kw, sent = chirp(tmp_path)
+    sent = []
+
+    class TakesBreaks(SyntheticProvider):
+        """A voice with an exact-pause parameter. No vendor in the kit has one today."""
+
+        def synth(self, req):
+            sent.append((req.text, req.params.get("breaks", [])))
+            rest = {k: v for k, v in req.params.items() if k != "breaks"}
+            return super().synth(req.model_copy(update={"params": rest}))
+
     caps, utt = Caps(request_pace="pace", exact_pause="breaks"), utterance(text)
-    p = make_plan(utt, ListenerContext(), Level.native, caps, "google_chirp", "chirp3-hd")
+    p = make_plan(utt, ListenerContext(), Level.native, caps, "synthetic", "synthetic-v1")
     assert p.params["breaks"] and any(u.lever is Lever.stitch_span for u in p.levers)
-    attempt, timing, _ = run(p, caps, utt=utt, **kw)
+    attempt, timing, _ = run(p, caps, utt=utt, provider=TakesBreaks(tmp_path / "vendor"))
     assert attempt.status is SynthStatus.ok, attempt.error
-    breaks = 0
-    for body in sent:
-        ssml = body.get("ssml", "")
-        for left, right in re.findall(r"(.)<break[^>]*/>(.)", ssml):
-            assert left.isspace() or right.isspace(), f"a break inside a word: {ssml}"
-            breaks += 1
-    assert breaks == 2  # the two pauses between digit groups; the outer two are the joins
+    at = [(piece, k) for piece, breaks in sent for k, _ in breaks]
+    assert all(piece[k - 1].isspace() or piece[k].isspace() for piece, k in at), at  # none inside a word
+    assert len(at) == 2  # the two pauses between digit groups; the outer two are the joins
     check_offsets(attempt, timing)
-
-
-def test_stitching_keeps_the_span_pace_of_another_span_on_chirp(run, tmp_path):
-    kw, sent = chirp(tmp_path)
-    text = f"{TEXT} दूसरा नंबर {GROUPS} है।"
-    second = shaped(text, at=len(TEXT)).model_copy(update={"span_index": 1})
-    levers = [
-        LeverUse(lever=Lever.stitch_span, span_index=0),
-        LeverUse(lever=Lever.pace_request, span_index=1, param="ssml", value=0.8),
-    ]
-    p = plan(Level.native, *levers, text=text, spans=[shaped(text), second])
-    spoken = f"{HEAD} {PHONE} {TAIL}"
-    once = utterance(spoken)
-    again = f"{spoken} दूसरा नंबर {PHONE} है।"
-    a = again.rindex(PHONE)
-    other = CriticalSpan(kind="phone", char_start=a, char_end=a + len(PHONE), value=PHONE)
-    utt = Utterance(id="u/2", language="hi-IN", text=again, spans=[*once.spans, other])
-    attempt, _, _ = run(p, Caps(span_pace="ssml"), utt=utt, **kw)
-    assert attempt.status is SynthStatus.ok, attempt.error
-    assert [b for b in sent if f'<prosody rate="80%">{GROUPS}</prosody>' in b.get("ssml", "")]
 
 
 class Refusing(Paid):

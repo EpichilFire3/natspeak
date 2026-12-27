@@ -30,7 +30,7 @@ CONTEXTS = [
     ListenerContext(channel="phone_noisy", repeat_requests=1, slow_pace=True),
     ListenerContext(channel="phone_noisy", repeat_requests=2),
 ]
-VENDORS = [("sarvam", "bulbul:v3"), ("synthetic", "synthetic-v1"), ("google_chirp", "chirp3-hd")]
+VENDORS = [("sarvam", "bulbul:v3"), ("synthetic", "synthetic-v1"), ("elevenlabs", "eleven_v3")]
 
 
 @pytest.fixture(autouse=True)
@@ -328,9 +328,9 @@ def test_groups_follow_the_printed_parts(kind, surface, value, sizes, caps):
 
 @pytest.mark.parametrize("need", [Need.request_pace, Need.span_pace])
 def test_a_speed_is_never_written_into_a_free_text_parameter(need):
-    style = Capabilities([_working("gemini", "m", need, "style", ["hi-IN"])])
+    style = Capabilities([_working("sarvam", "m", need, "style", ["hi-IN"])])
     for context in CONTEXTS:
-        plan = make_plan(CODE, context, 2, style, "gemini", "m")
+        plan = make_plan(CODE, context, 2, style, "sarvam", "m")
         assert not plan.params and not _natives(plan)
 
 

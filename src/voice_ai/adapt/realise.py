@@ -2,8 +2,7 @@
 
 Three ways, chosen by the plan's levers:
 
-- **request**: the whole text in one request, with `plan.params` (on Chirp, `breaks` and a span-level pace
-  become SSML).
+- **request**: the whole text in one request, with `plan.params`.
 - **stitched** (`Lever.stitch_span`): the span is its own request at `LeverUse.value` pace, joined to its
   neighbours with the target pause. `value=None` means an exact pause only.
 - **warp** (any `warp_*` lever): the kit's warp on the earlier default-pace audio of the same text, else on a
@@ -27,7 +26,6 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from xml.sax.saxutils import escape
 
 import numpy as np
 
@@ -241,7 +239,7 @@ def realise(
     try:
         if warped:
             audio, sr, timing, joins = _warp(run, plan, previous)
-        elif any(u.lever is Lever.stitch_span or _is_span_pace(run, u) for u in plan.levers):
+        elif any(u.lever is Lever.stitch_span or _is_span_pace(u) for u in plan.levers):
             audio, sr, timing, joins = _stitch(run, plan)
         else:
             result = run.synth(plan.text, _request_params(run, plan))
@@ -290,13 +288,9 @@ def _kind(utterance: Utterance, plan: Plan, span_index: int | None):
     return None if span_index is None else utterance.spans[span_index].kind
 
 
-def _is_span_pace(run: _Run, use: LeverUse) -> bool:
-    """A span-level pace that this adapter cannot send, so the span has to be stitched."""
-    return (
-        use.lever is Lever.pace_request
-        and use.span_index is not None
-        and run.provider.name != "google_chirp"
-    )
+def _is_span_pace(use: LeverUse) -> bool:
+    """A span-level pace: no adapter here can send one, so the span has to be stitched."""
+    return use.lever is Lever.pace_request and use.span_index is not None
 
 
 def _note_needs(run: _Run, plan: Plan, utterance: Utterance) -> None:
@@ -322,20 +316,15 @@ def _note_needs(run: _Run, plan: Plan, utterance: Utterance) -> None:
         elif use.lever is Lever.pace_request:
             if use.span_index is None:
                 log.want(Need.request_pace, "sent anyway; its effect is not established", span_kind=kind)
-            elif _is_span_pace(run, use):
+            else:
                 log.want(Need.span_pace, "span sent as its own request and stitched", via="stitched",
                          span_kind=kind, reason=FrictionReason.missing,
                          offered="nothing this adapter can send")  # fmt: skip
                 _note_stitched_pause(run, plan, use, kind)
-            else:
-                log.want(Need.span_pace, "sent anyway; its effect is not established", span_kind=kind)
         elif use.lever is Lever.pause_markup:
-            if run.provider.name == "google_chirp":
-                log.want(Need.exact_pause, "sent anyway; its effect is not established", span_kind=kind)
-            else:
-                log.want(Need.exact_pause, "punctuation in the text only", via="punctuation", span_kind=kind,
-                         reason=None if not log.row(Need.exact_pause).usable_for(run.language)
-                         else FrictionReason.missing)  # fmt: skip
+            log.want(Need.exact_pause, "punctuation in the text only", via="punctuation", span_kind=kind,
+                     reason=None if not log.row(Need.exact_pause).usable_for(run.language)
+                     else FrictionReason.missing)  # fmt: skip
 
 
 def _note_stitched_pause(run: _Run, plan: Plan, use: LeverUse, kind) -> None:
@@ -355,16 +344,14 @@ def _note_rejection(run: _Run, plan: Plan, refusal: _Failed) -> None:
     """Blame a control only if the refused request carried it and the refusal is about the request."""
     if refusal.code not in _PARAM_REFUSED_CODES:
         return
-    sent, ssml = refusal.sent, str(refusal.sent.get("ssml", ""))
+    sent = refusal.sent
     for use in plan.levers:
         need = None
         if use.lever in (Lever.pace_request, Lever.stitch_span) and use.value is not None:
             name = use.param or run.friction.row(Need.request_pace).native or "pace"
-            if use.lever is Lever.pace_request and use.span_index is not None and "<prosody" in ssml:
-                need = Need.span_pace
-            elif name in sent:  # a stitched piece is slowed through request pace
+            if name in sent:  # a stitched piece is slowed through request pace
                 need = Need.request_pace
-        elif use.lever is Lever.pause_markup and ("breaks" in sent or "<break" in ssml):
+        elif use.lever is Lever.pause_markup and "breaks" in sent:
             need = Need.exact_pause
         if need:
             run.friction.want(need, "none; the attempt failed", reason=FrictionReason.rejected)
@@ -414,8 +401,7 @@ def _spans_for(plan: Plan, span_index: int | None) -> list[ShapedSpan]:
 
 
 def _request_params(run: _Run, plan: Plan, start: int = 0, end: int | None = None) -> dict[str, Any]:
-    """`plan.params` for the request that says plan.text[start:end]; on Chirp a span-level pace, with any
-    breaks, is written as SSML.
+    """`plan.params` for the request that says plan.text[start:end].
 
     For a piece, breaks are moved to its offsets and only those between two of its words are kept: one at
     an edge belongs to the join.
@@ -430,23 +416,6 @@ def _request_params(run: _Run, plan: Plan, start: int = 0, end: int | None = Non
         ]
         if breaks:
             params["breaks"] = breaks
-    rates = {
-        u.span_index: float(u.value)
-        for u in plan.levers
-        if u.lever is Lever.pace_request and u.span_index is not None and u.value is not None
-    }
-    spans = [s for s in plan.spans if s.span_index in rates and start <= s.char_start and s.char_end <= end]
-    if run.provider.name != "google_chirp" or not spans:
-        return params
-    marks = [(at, 1, f'<break time="{int(ms)}ms"/>') for at, ms in params.pop("breaks", [])]
-    for s in spans:
-        marks.append((s.char_start - start, 2, f'<prosody rate="{round(rates[s.span_index] * 100)}%">'))
-        marks.append((s.char_end - start, 0, "</prosody>"))
-    out, pos = [], 0
-    for at, _, tag in sorted(marks):
-        out += [escape(text[pos:at]), tag]
-        pos = at
-    params["ssml"] = f"<speak>{''.join(out)}{escape(text[pos:])}</speak>"
     return params
 
 
@@ -464,8 +433,8 @@ class _Piece:
 def _pieces(plan: Plan, uses: dict[int, LeverUse]) -> list[_Piece]:
     """Cut the text around the stitched spans, only ever at white space.
 
-    In style v2 a value that runs on into its next words ("साढ़े चार घंटे लगेंगे।") is not cut from them: its piece
-    goes on to the next punctuation mark or the next stitched span.
+    From style v2 on, a value that runs on into its next words ("साढ़े चार घंटे लगेंगे।") is not cut from them: its
+    piece goes on to the next punctuation mark or the next stitched span.
     """
     text = plan.text
     cut: list[_Piece] = []
@@ -479,7 +448,7 @@ def _pieces(plan: Plan, uses: dict[int, LeverUse]) -> list[_Piece]:
             b += 1
         while (m := re.match(r"\s+[^\w\s]+(?=\s|$)", text[b:])) is not None:  # a spaced danda or dash
             b += m.end()
-        if plan.style == "v2" and not s.target.pause_after_ms and text[b - 1] not in _MARKS:
+        if plan.style != "v1" and not s.target.pause_after_ms and text[b - 1] not in _MARKS:
             later = [x.char_start for x in plan.spans if x.span_index in uses and x.char_start >= b]
             end = min(later, default=len(text))
             mark = re.search(rf"[{_MARKS}]+(?=\s|$)", text[b:end])
@@ -609,7 +578,7 @@ def _stitch(run: _Run, plan: Plan) -> tuple[np.ndarray, int, Timing | None, list
     uses = {
         u.span_index: u
         for u in plan.levers
-        if u.span_index is not None and (u.lever is Lever.stitch_span or _is_span_pace(run, u))
+        if u.span_index is not None and (u.lever is Lever.stitch_span or _is_span_pace(u))
     }
     pieces = _pieces(plan, uses) or [_Piece(0, len(plan.text))]
     context = run.provider.name == "elevenlabs" and run.friction.row(Need.continuity).usable_for(run.language)
