@@ -478,12 +478,12 @@ def _numbers_in(text: str, lang: str) -> list[_Value]:
         elif whole and value[0] == "0" and len(value) > 1:
             said = " ".join(spoken.TABLES[lang][int(d)] for d in value)
             found.append(_Value(m.start(), m.end(), "", said=said))
-        elif style_v3.kind_of("quantity", "", "", after) == "amount":
+        elif style_v3.kind_of("quantity", "", "", after, lang) == "amount":
             found.append(_Value(m.start(), m.end(), "amount", value))
-        elif whole and re.match(f"[{_INDIC}]", after) and not style_v3.SCALE.match(after):
+        elif whole and re.match(f"[{_INDIC}]", after) and not style_v3.scale_at(after, lang)[0]:
             continue  # 10वीं, 25ला: the ending joins the plain number
         elif lang != "en" and re.fullmatch(r"1[89]\d\d", value) and "," not in figures and not (
-            style_v3.SCALE.match(after) or style_v3.PERCENT.match(after)
+            style_v3.scale_at(after, lang)[0] or style_v3.PERCENT.match(after)
         ):
             found.append(_Value(m.start(), m.end(), "", said=spoken.cardinal(int(value), lang, year=True)))
         else:
@@ -520,7 +520,7 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
             add(_Value(m.start(), m.end(), "phone", digits, repeat=True))
     for m in _KEYED.finditer(text):
         value = re.sub(r"\D", "", _ascii(m[1]))
-        if 3 <= len(value) <= 12 and style_v3.kind_of("quantity", "", "", text[m.end() :]) != "amount":
+        if 3 <= len(value) <= 12 and style_v3.kind_of("quantity", "", "", text[m.end() :], lang) != "amount":
             add(_Value(m.start(1), m.end(1), "code", value, repeat=True))
     for v in _times_in(text, language, options):
         add(v)

@@ -100,6 +100,37 @@ def test_amount_with_a_magnitude_is_expanded(language, written, value, said):
     assert tagged("amount", written, value, language) == said
 
 
+# The same when the magnitude word carries a case ending: the ending moves to the rupee word.
+@pytest.mark.parametrize("language, written, value, said", [
+    (MR, "₹6.25 लाखांचे", "625000", "सहा लाख पंचवीस हजार रुपयांचे"),
+    (MR, "₹6.25 लाखाचे", "625000", "सहा लाख पंचवीस हजार रुपयांचे"),
+    (MR, "₹6.25 लाखांची", "625000", "सहा लाख पंचवीस हजार रुपयांची"),
+    (MR, "₹6.25 लाखांचा", "625000", "सहा लाख पंचवीस हजार रुपयांचा"),
+    (MR, "₹1.2 कोटींचे", "12000000", "एक कोटी वीस लाख रुपयांचे"),
+    (MR, "₹1.2 कोटीचे", "12000000", "एक कोटी वीस लाख रुपयांचे"),
+    (MR, "₹2 कोटींची", "20000000", "दोन कोटी रुपयांची"),
+    (MR, "₹7.5 हजारांचे", "7500", "सात हजार पाचशे रुपयांचे"),
+    (MR, "₹1.5 लाखांपर्यंत", "150000", "एक लाख पन्नास हजार रुपयांपर्यंत"),
+    (MR, "$1.5 लाखांचे", "150000", "एक लाख पन्नास हजार डॉलरचे"),
+    (HI, "₹6.25 लाख का", "625000", "छह लाख पच्चीस हज़ार रुपये का"),
+    (HI, "₹6.25 लाखका", "625000", "छह लाख पच्चीस हज़ार रुपये का"),
+    (HI, "₹1.2 करोड़ों का", "12000000", "एक करोड़ बीस लाख रुपयों का"),
+    (GU, "₹6.25 લાખના", "625000", "છ લાખ પચ્ચીસ હજાર રૂપિયાના"),
+    (GU, "₹6.25 લાખનું", "625000", "છ લાખ પચ્ચીસ હજાર રૂપિયાનું"),
+    (GU, "₹1.2 કરોડની", "12000000", "એક કરોડ વીસ લાખ રૂપિયાની"),
+])  # fmt: skip
+def test_amount_magnitude_with_an_ending(language, written, value, said):
+    assert free(written, language) == said
+    number, word = written.split(" ", 1)
+    # Tagged, the application may mark the figures only, or the magnitude word with them.
+    start = len(number)
+    for end in (start, start + 1 + len(word)):
+        span = CriticalSpan(kind="amount", value=value, char_start=0, char_end=end)
+        line = Utterance(id="r", language=language, text=written, spans=[span])
+        voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
+        assert make_plan(line, ListenerContext(), 1, *voice, style="v3").text == said
+
+
 # ======================================================================================== AMOUNT, decimal
 
 
@@ -239,6 +270,18 @@ def test_time_numbers_and_a_word_for_the_part_of_the_day(language, written, valu
     assert tagged("time", written, value, language) == said
 
 
+# Marathi: "11:20 वाजता" means "at 11:20", so the minutes take the ending of "at": मिनिटांनी, not मिनिटे.
+@pytest.mark.parametrize("written, said", [
+    ("भेट 11:20 AM वाजता आहे", "भेट सकाळी अकरा वाजून वीस मिनिटांनी आहे"),
+    ("संध्याकाळी 6:45 वाजता या", "संध्याकाळी सहा वाजून पंचेचाळीस मिनिटांनी या"),
+    ("सकाळी 11:00 वाजता या", "सकाळी अकरा वाजता या"),
+    ("सकाळी 10:20 वाजता नंतर", "सकाळी दहा वाजून वीस मिनिटे नंतर"),
+    ("वेळ 6:45 PM", "वेळ संध्याकाळी सहा वाजून पंचेचाळीस मिनिटे"),  # no "at" in the text
+])  # fmt: skip
+def test_time_marathi_at(written, said):
+    assert free(written, MR) == said
+
+
 # "05:00 to 11:59 morning, 12:00 to 16:59 afternoon, 17:00 to 19:59 evening, 20:00 to 04:59 night."
 @pytest.mark.parametrize("value, hi, mr, gu, en", [
     ("04:59", "रात", "रात्री", "રાત્રે", "at night"),
@@ -288,7 +331,6 @@ def test_time_an_unknown_half_of_the_day_is_not_made_up(language, written, said)
     (GU, "સાંજે 5:30 વાગ્યાથી", "સાંજે પાંચ ત્રીસ વાગ્યાથી"),
     (HI, "500 रुपयों का", "पाँच सौ रुपयों का"),
     (MR, "500 रुपयांची", "पाचशे रुपयांची"),
-    (MR, "₹2 कोटींची", "दोन कोटींची"),
     (GU, "₹3.45 લાખનો", "ત્રણ લાખ પિસ્તાલીસ હજાર રૂપિયાનો"),
 ])  # fmt: skip
 def test_words_with_an_ending_of_their_own(language, written, said):
@@ -438,6 +480,23 @@ def test_repeat_off(language, written, said):
 def test_quantity_half_words_with_a_magnitude(language, written, value, said):
     assert free(written, language) == said
     assert tagged("quantity", written, value, language) == said
+
+
+# The same with a case ending on the magnitude word.
+@pytest.mark.parametrize("language, written, said", [
+    (MR, "6.25 लाखांचे", "सव्वा सहा लाखांचे"),
+    (MR, "1.5 लाखाचे", "दीड लाखाचे"),
+    (MR, "3.45 लाखांचे", "तीन लाख पंचेचाळीस हजारांचे"),
+    (MR, "1.2 कोटींचे", "एक कोटी वीस लाखांचे"),
+    (MR, "2.5 कोटीचे", "अडीच कोटीचे"),
+    (MR, "5 लाखांचे", "पाच लाखांचे"),
+    (HI, "6.25 लाख का", "सवा छह लाख का"),
+    (HI, "3.45 करोड़ों", "तीन करोड़ पैंतालीस लाख"),
+    (GU, "6.25 લાખનું", "સવા છ લાખનું"),
+    (GU, "3.45 કરોડની", "ત્રણ કરોડ પિસ્તાલીસ લાખની"),
+])  # fmt: skip
+def test_quantity_magnitude_with_an_ending(language, written, said):
+    assert free(written, language) == said
 
 
 # The rule as given: always डेढ़ लाख गाड़ी, but एक लाख पचास हज़ार रुपये.
