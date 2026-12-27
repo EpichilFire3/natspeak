@@ -214,6 +214,8 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("fused", 1800, "अट्राशे")
     entries += _words("hundred", 100, "सौ शे સો hundred हंड्रेड हंड्रेट હંડ્રેડ")
     entries += _words("scale", 1000, "हज़ार હજાર હાજાર હઝાર thousand थाउज़ेंड थाउजंड थाउसंड થાઉઝન્ડ થાઉસન્ડ")
+    entries += _words("scale", 10**6, "million millions मिलियन મિલિયન")
+    entries += _words("scale", 10**9, "billion billions बिलियन બિલિયન")
     entries += _words("scale", 10**5, "लाख લાખ lakh lakhs lac लैक")
     entries += _words("scale", 10**7, "करोड़ कोटी કરોડ crore crores")
     for n, word in enumerate(spoken.MR_HUNDREDS[1:], 2):  # साडेतीनशे is 350
@@ -224,12 +226,29 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("frac", Decimal("2.5"), "ढाई अढ़ाई अडीच અઢી")
     entries += _words("mod", Decimal("0.25"), "सवा सव्वा સવા")
     entries += _words("mod", Decimal("0.5"), "साढ़े साडे સાડા")
-    entries += _words("mod", Decimal("-0.25"), "पौने पावणे પોણા પોણો")
+    entries += _words("mod", Decimal("-0.25"), "पौने पावणे પોણા પોણો पौणे पावने")
     for n, word in enumerate(spoken.MR[1:], 1):  # Marathi writes साडेपाच as one word
         entries.append((f"साडे{word}", "fused_frac", n + Decimal("0.5")))
+        entries.append((f"सव्वा{word}", "fused_frac", n + Decimal("0.25")))
+        entries.append((f"पावणे{word}", "fused_frac", n - Decimal("0.25")))
+    for n, word in enumerate(spoken.HI[1:], 1):  # some write साढ़ेसात, સાડાસાત
+        entries.append((f"साढ़े{word}", "fused_frac", n + Decimal("0.5")))
+        entries.append((f"सवा{word}", "fused_frac", n + Decimal("0.25")))
+        entries.append((f"पौने{word}", "fused_frac", n - Decimal("0.25")))
+    for n, word in enumerate(spoken.GU[1:], 1):
+        entries.append((f"સાડા{word}", "fused_frac", n + Decimal("0.5")))
+        entries.append((f"સવા{word}", "fused_frac", n + Decimal("0.25")))
+        entries.append((f"પોણા{word}", "fused_frac", n - Decimal("0.25")))
+    entries += _words("fused", 125, "सव्वाशे સવાસો")
+    entries += _words("fused", 75, "पाऊणशे પોણોસો")
+    for n, (a, b) in enumerate(zip(spoken.MR_HUNDREDS[1:], spoken.GU_HUNDREDS[1:], strict=True), 2):
+        entries += [(f"सव्वा{a}", "fused", n * 100 + 25), (f"સવા{b}", "fused", n * 100 + 25)]
+        entries += [(f"पावणे{a}", "fused", n * 100 - 25), (f"પોણા{b}", "fused", n * 100 - 25)]
+        entries.append((f"સાડા{b}", "fused", n * 100 + 50))
     entries += _words("repeat", 2, "double डबल ડબલ")
     entries += _words("repeat", 3, "triple ट्रिपल ट्रिप्पल ટ્રિપલ")
     entries += _words("point", None, "point दशमलव दशांश पूर्णांक पॉइंट पॉईंट પોઇન્ટ પોઈન્ટ દશાંશ")
+    entries += _words("point", None, "पोइंट पाइंट प्वाइंट प्वॉइंट पॉइट પૉઇન્ટ પોઇટ પોયન્ટ પ્વાઇન્ટ દશાંસ દશમલવ")
     entries += _words("and", None, "and एंड अँड अ‍ॅंड ॲंड ऍंड એન્ડ")
     for lang, months in spoken.MONTHS.items():
         entries += [(m, "month", i) for i, m in enumerate(months, 1)]
@@ -271,6 +290,8 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("minute", None, "मिनट मिनिट मिनिटे मिनिटांनी मिनित मिनिते मिन्टे "
                       "મિનિટ મિનિટે મિનટ મિનીત મિન્ટે મિનેટે minutes")
     entries += _words("sep", None, "plus प्लस પ્લસ dash hyphen slash डैश हाइफन हायफन स्लैश ડેશ હાઇફન સ્લેશ")
+    entries += _words("sep", None, "dashes underscore dot डॅश डेश हायफ़न हैफन स्लॅश अंडरस्कोर अंडरस्कोअर डॉट "
+                      "ડૅશ ડૈશ હાયફન સ્લૅશ અંડરસ્કોર ડોટ ડૉટ")
     entries += _words("codeword", None, "otp pin cvv ओटीपी पिन ઓટીપી પિન code कोड કોડ")
     for letter, names in _LETTER_NAMES.items():
         entries += _words("letter", letter, names)
@@ -390,7 +411,7 @@ def _tokens(text: str) -> list[_Token]:
             raw = "".join(str(int(c)) if c.isdecimal() else c for c in m["num"] if c != ",")
             t.cat, t.val = "ordinal" if m["suffix"] else "unit", raw
         elif kind == "word":
-            got = _lookup(_fold(m[0]))
+            got = None if m[0] == "DOT" else _lookup(_fold(m[0]))  # "DOT 4821" is a code
             if got is None and not m[0].isascii() and (got := _lookup_stem(_fold(m[0]))):
                 t.ending = True
             t.cat, t.val = got or ("", None)
@@ -485,8 +506,16 @@ def _number(text: str, toks: list[_Token], i: int) -> tuple[Decimal, str, int, s
                 j += 1
             elif nxt.cat in ("hundred", "scale"):
                 cur = 1 + t.val
+            elif nxt.cat == "fused" and nxt.val % 100 == 0 and joined(j + 1):  # सव्वा तीनशे, સાડા ચારસો
+                cur, after_hundred, tens = nxt.val + 100 * t.val, True, False
+                j += 2
+                continue
             else:
                 break
+        elif cat == "plus":  # "and a half", from _with_parts
+            if cur is None or cur != int(cur):
+                break
+            cur += t.val
         elif cat == "hundred":
             if cur is None:
                 cur = Decimal(100)
@@ -529,6 +558,59 @@ def _number(text: str, toks: list[_Token], i: int) -> tuple[Decimal, str, int, s
     else:
         chars = format(value, "f")
     return value, chars, j, kind
+
+
+# Parts of one that stand alone. They are read for amounts and quantities only: "आधी" is also Marathi for
+# "before", so it is left out, and "सवा" beside a clock word belongs to the time. Needs native review.
+_PARTS_OF_ONE = {
+    _fold(w): Decimal(val)
+    for val, words in {
+        "0.5": "आधा आधे अर्धा अर्धे अर्धी अर्ध्या અડધો અડધી અડધું અડધા અર્ધો અર્ધી અર્ધું અર્ધા",
+        "0.25": "पाव चौथाई પા પાવ",
+        "0.75": "पौन पौना पौने पाऊण પોણો પોણી પોણું પોણા",
+        "1.25": "सवा सव्वा સવા",
+    }.items()
+    for w in words.split()
+}
+_BILLION = {_fold(w) for w in "अरब अब्ज અબજ".split()}  # only after a number: "अरब" is also Arab
+_WRITTEN_PARTS = {"\u00bd": Decimal("0.5"), "\u00bc": Decimal("0.25"), "\u00be": Decimal("0.75")}  # ½ ¼ ¾
+_AND_A_PART = re.compile(r"and\s+(?:(?:a|one)\s+(?P<one>half|quarter)|(?P<three>three\s+quarters))\b", re.I)
+_HALF_A = re.compile(r"half\s+an?\b", re.I)
+
+
+def _with_parts(text: str, toks: list[_Token]) -> list[_Token]:
+    """The tokens with "आधा", a lone "सवा", "7½" and "four and a half" made into numbers."""
+    out: list[_Token] = []
+    marks = [_Token("word", m[0], m.start(), m.end(), "frac", _WRITTEN_PARTS[m[0]])
+             for m in re.finditer("[\u00bc-\u00be]", text)]  # fmt: skip
+    toks = sorted([*toks, *marks], key=lambda t: t.start)
+    for k, t in enumerate(toks):
+        if out and t.start < out[-1].end:
+            continue  # inside "and a half"
+        before = out[-1] if out and not text[out[-1].end : t.start].strip() else None
+        after = toks[k + 1] if k + 1 < len(toks) and not text[t.end : toks[k + 1].start].strip() else None
+        counted = before is not None and _is_number_word(before)
+        part = _PARTS_OF_ONE.get(_fold(t.text)) if t.type == "word" else None
+        if t in marks and counted:
+            t = _Token("word", t.text, t.start, t.end, "plus", t.val)
+        elif counted and t.cat == "and" and (m := _AND_A_PART.match(text, t.start)):
+            val = Decimal("0.75") if m["three"] else Decimal("0.5" if m["one"].lower() == "half" else "0.25")
+            t = _Token("word", m[0], m.start(), m.end(), "plus", val)
+        elif t.type == "word" and (m := _HALF_A.match(text, t.start)) and k + 2 < len(toks):
+            if toks[k + 2].cat in ("hundred", "scale"):  # half a million
+                t = _Token("word", m[0], m.start(), m.end(), "frac", Decimal("0.5"))
+        elif counted and t.type == "word" and _fold(t.text) in _BILLION:
+            t = _Token("word", t.text, t.start, t.end, "scale", 10**9)
+        elif part is not None and not counted:  # "दो पाव" is not a quarter
+            goes_on = after is not None and (
+                after.cat == "oclock"
+                or (t.cat == "mod" and _is_number_word(after))
+                or (after.type == "word" and not after.cat and _like_a_number(after.text))
+            )
+            if not goes_on:
+                t = _Token("word", t.text, t.start, t.end, "frac", part)
+        out.append(t)
+    return out
 
 
 # Words that may stand between an amount and "रुपये" without being part of the number.
@@ -595,9 +677,10 @@ def _cut_short(text: str, toks: list[_Token], j: int) -> bool:
     return _fold(t.text) not in _BEFORE_CURRENCY and not text[t.end : toks[j + 1].start].strip()
 
 
-def _items(text: str, spelled_out: bool = False) -> list[_Item]:
-    """spelled_out: the wanted value has letters, so lower and title case words may spell them."""
-    toks = _tokens(text)
+def _items(text: str, spelled_out: bool = False, parts: bool = False) -> list[_Item]:
+    """spelled_out: the wanted value has letters, so lower and title case words may spell them.
+    parts: read a lone "आधा" or "सवा" and "four and a half" as numbers (amounts and quantities)."""
+    toks = _with_parts(text, _tokens(text)) if parts else _tokens(text)
     out: list[_Item] = []
     i, repeat = 0, None
     broken = -1  # the token at which a number goes on after a word we could not read
@@ -968,7 +1051,7 @@ def _resolve(hour: int, part: int | None, ampm: str | None) -> int:
     if part == 2:
         return hour % 12 + 12
     if part == 3:
-        return 0 if hour == 12 else hour if hour <= 3 else hour + 12
+        return 0 if hour == 12 else hour if hour <= 4 else hour + 12  # रात चार बजे is 04:00
     return hour
 
 
@@ -1572,6 +1655,9 @@ def _match_sequence(want: str, heard: str, phone: bool) -> Match:
     runs = _runs(heard, items)
     longest = max(map(len, forms))
     for run in runs:
+        whole = "".join(i.chars for i in run)
+        # the value said twice with nothing between: both sayings are whole and alike
+        twice = len(want) >= 4 and any(whole == a + b for a in forms for b in forms)
         for p in range(len(run)):
             got = ""
             for q in range(p, len(run)):
@@ -1581,7 +1667,7 @@ def _match_sequence(want: str, heard: str, phone: bool) -> Match:
                 if got not in forms:
                     continue
                 around = [run[x] for x in (p - 1, q + 1) if 0 <= x < len(run)]
-                extends = any(
+                extends = not twice and any(
                     not a.soft and (a.chars.isdigit() or (not phone and len(a.chars) == 1)) for a in around
                 )
                 if not extends:
@@ -1592,7 +1678,7 @@ def _match_sequence(want: str, heard: str, phone: bool) -> Match:
 
 def _match_number(kind: str, value: str, heard: str) -> Match:
     want = Decimal(value.replace(",", ""))
-    items = _items(heard)
+    items = _items(heard, parts=True)
     found = _amounts(heard, items)
     if kind == "amount":
         marked = [f for f in found if f.marked]
@@ -1655,6 +1741,7 @@ OTHER_HALF_OF_DAY = "other half of day"
 MONTH_NOT_NAMED = "month not named"
 DAY_MONTH_SWAPPED = "day and month swapped"
 OTHER_CURRENCY = "other currency"
+SAID_TWO_WAYS = "first saying differs"  # both modes: a phone number or code repeated with another character
 
 _GREETINGS = _word_set("good happy गुड शुभ ગુડ શુભ")  # "Good evening" does not say when a delivery comes
 _INDIC_WORD = re.compile(
@@ -1815,6 +1902,60 @@ _CURRENCY_AFTER = re.compile(rf"[\s\-]*{_OTHER_CURRENCY}", re.I)
 _CURRENCY_BEFORE = re.compile(r"(?:[$€£]|\b(?:usd|dollars?|euros?))\s*$", re.I)
 
 
+_COUNTRY = r"(?:(?:\bu\.?s\.?|\bamerican|यूएस|अमेरिकी|अमेरिकन|યુએસ|અમેરિકન)\s*)?"
+_DOLLAR = re.compile(
+    rf"{_COUNTRY}(?:\$|\bdollars?\b|\busd(?![a-z])"
+    r"|(?:डॉलर|डालर|डोलर|ડોલર|ડૉલર)[\u0900-\u0963\u0a80-\u0ae5]*)",
+    re.I,
+)
+_CENT = re.compile(
+    r"\bcents?\b|(?<![\u0900-\u0aff])(?:सेंट्स|सेंट|सेन्ट्स|सेन्ट|સેન્ટ્સ|સેન્ટ|સેંટ્સ|સેંટ)(?![\u0900-\u0aff])", re.I
+)
+_IN_DOLLARS = re.compile(r"\s*(?:US\s*)?(?:\$|USD\b)\s*", re.I)
+
+
+def _dollars_as_rupees(text: str) -> str:
+    """`text` with dollars and cents written as rupees and paise, at the same length, so that they are read
+    by the same rules."""
+    text = _DOLLAR.sub(lambda m: ("₹" if m[0].endswith("$") else "रु").ljust(len(m[0])), text)
+    return _CENT.sub(lambda m: "पैसे".ljust(len(m[0])), text)
+
+
+def _match_dollars(value: str, heard: str) -> Match:
+    """The amount in dollars and cents, or with no currency said."""
+    respelled = _dollars_as_rupees(heard)
+    return _as_written(_match_number("amount", value, respelled), respelled, heard)
+
+
+def _match_amount(value: str, heard: str, strict: bool) -> Match:
+    """`value` is in rupees, or in dollars when it starts with "$" or "USD". Only strict mode tells the two
+    apart."""
+    wanted = _IN_DOLLARS.match(value)
+    number = value[wanted.end() :] if wanted else value
+    # "60 rupees 15 cents" is not dollars, and stays the miss it has always been
+    rupees = [f for f in _amounts(heard, _items(heard, parts=True)) if f.marked]
+    if not strict:
+        if rupees and not wanted:
+            return _match_number("amount", number, heard)
+        return _match_dollars(number, heard)
+    if not wanted:
+        found = _match_amount_strict(number, heard)
+        if not found.found and not rupees and _CENT.search(heard):
+            other = _match_dollars(number, heard)
+            if other.found:
+                return Match(False, other.heard, 0.9, OTHER_CURRENCY)
+        return found
+    text = heard
+    for f in rupees:
+        text = text[: f.start] + "x" * (f.end - f.start) + text[f.end :]
+    found = _match_dollars(number, text)
+    if not found.found:
+        for f in rupees:
+            if f.value == Decimal(number.replace(",", "")):
+                return Match(False, heard[f.start : f.end], 0.9, OTHER_CURRENCY)
+    return found
+
+
 def _match_amount_strict(value: str, heard: str) -> Match:
     """As the default mode, but an amount said in dollars is not one in rupees."""
     text = heard
@@ -1831,7 +1972,7 @@ def _match_amount_strict(value: str, heard: str) -> Match:
     return found
 
 
-def _match_code(want: str, heard: str, phone: bool) -> Match:
+def _match_said(want: str, heard: str, phone: bool) -> Match:
     """A phone number or code, whose letters may be written as one word and whose zeros as the letter O."""
     text = heard if phone else _code_text(heard)
     found = _match_chars(want, text, phone)
@@ -1841,6 +1982,35 @@ def _match_code(want: str, heard: str, phone: bool) -> Match:
         if zeros != text and (again := _match_chars(want, zeros, phone)).found:
             return _as_written(again, zeros, heard)
     return _as_written(found, text, heard)
+
+
+# What introduces the second saying of a phone number or code. Needs native review.
+_AGAIN = re.compile(
+    r"(?<![A-Za-z])(?:(?:I|I['\u2019]ll|let me|I will)\s+)?repeat(?:ing)?(?![A-Za-z])|\bonce (?:more|again)\b"
+    r"|(?<![\u0900-\u0aff])(?:फिर\s?से|दोबारा|दुबारा|पुन्हा(?:\s?एकदा)?|परत\s?एकदा|ફરી\s?થી|ફરી(?:\s?એક\s?વાર)?)"
+    r"(?![\u0900-\u0aff])",
+    re.I,
+)
+
+
+def _match_code(value: str, heard: str, phone: bool) -> Match:
+    """A phone number or code. Written separators in `value` do not count, and saying it twice is saying it.
+
+    When it is said twice the first saying decides: a right one is enough, and a first saying of the same
+    length with some characters wrong is a contradiction, not a match. One that is cut short is not.
+    """
+    want = "".join(c for c in value if c.isalnum()) or value
+    text = _AGAIN.sub(lambda m: "से".ljust(len(m[0])), heard)  # an ordinary word: the "I" is not a letter
+    found = _as_written(_match_said(want, text, phone), text, heard)
+    again = _AGAIN.search(heard) if found.found else None
+    if again and not _match_said(want, (first := text[: again.start()]), phone).found:
+        for run in _runs(first, _items(first, spelled_out=any(c.isalpha() for c in want))):
+            got = "".join(i.chars for i in run)
+            got = (_as_phone(got) or got) if phone else got
+            alike = sum(a == b for a, b in zip(got, want, strict=False))
+            if len(got) == len(want) and 2 * alike >= len(want):
+                return Match(False, heard[run[0].start : run[-1].end], 0.9, SAID_TWO_WAYS)
+    return found
 
 
 # ---------------------------------------------------------------- match
@@ -1856,11 +2026,13 @@ def match(kind: str, value: str, heard_text: str, language: str, *, strict: bool
       gives another date is "day and month swapped"; a year that is wanted but not said is "year missing".
     - amount: an amount in another currency is "other currency".
     - quantity, phone, code, name, address: no difference.
+
+    An amount is in rupees unless `value` starts with "$" or "USD". Separators in a code are ignored.
     """
     kind = str(kind)
-    if kind == "amount" and strict:
-        return _match_amount_strict(value, heard_text)
-    if kind in ("amount", "quantity"):
+    if kind == "amount":
+        return _match_amount(value, heard_text, strict)
+    if kind == "quantity":
         return _match_number(kind, value, heard_text)
     if kind in ("phone", "code"):
         return _match_code(value.upper(), heard_text, kind == "phone")
