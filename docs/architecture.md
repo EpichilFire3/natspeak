@@ -6,7 +6,7 @@ voice-ai takes speech from any text-to-speech vendor, finds where each word and 
 flowchart LR
   M["Marked-up text"] --> P["warp.markup<br/>plain text + tags"]
   P -->|plain text| C{"cache<br/>replay / record / live"}
-  C <--> V["providers<br/>Sarvam, ElevenLabs, Chirp,<br/>espeak, synthetic"]
+  C <--> V["providers<br/>Sarvam, ElevenLabs,<br/>espeak, synthetic"]
   C -->|WAV| T["timing<br/>words, syllables, nuclei"]
   P -->|plain text| T
   C -->|WAV| W["warp.apply<br/>WORLD or PSOLA"]

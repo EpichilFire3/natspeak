@@ -103,8 +103,8 @@ def gemini(key: str) -> str:
     if r.status_code != 200:
         return "FAIL " + _short(r)
     names = [m["name"].removeprefix("models/") for m in r.json().get("models", [])]
-    tts = [n for n in names if "tts" in n]
-    return f"OK   {len(names)} models; speech models: {', '.join(tts) or 'none listed'}"
+    stt = [n for n in names if "transcribe" in n]
+    return f"OK   {len(names)} models; speech-to-text: {', '.join(stt) or 'none listed'}"
 
 
 def huggingface(key: str) -> str:

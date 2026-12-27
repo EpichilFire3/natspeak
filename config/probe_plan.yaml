@@ -37,21 +37,6 @@ targets:
     sweeps:
       - {param: speed, values: [0.8, 1.2], items: sweep, expect: rate, neutral: 1, requested: ratio}
 
-  - provider: google_chirp
-    model: chirp3-hd
-    defaults: {items: all}
-    repeats: {runs: 3, items: 5}
-    sweeps:
-      # The adapter inserts <break time="Nms"/> at a word boundary. 0 ms sends the same SSML with an empty
-      # break, so comparing with it leaves out any effect of switching from plain text to SSML.
-      - param: break_ms
-        values: [0, 300, 800]
-        items: sweep
-        expect: pause
-        neutral: 0
-        requested: ms
-        against: control
-
 # Used only with --provider <name>; never part of the default plan or its cost.
 offline_targets:
   - provider: synthetic
@@ -160,13 +145,3 @@ study:
       seed_sentences: 2
       seed_params: {seed: 7}
       context: true # only the hi-IN pair was recorded before the cap
-    - provider: gemini
-      model: gemini-3.8-flash-tts
-      pace_param: style
-      pace_values: ["speak slowly", "speak fast"]
-      pace_sentences: 1
-      punct_sentences: {hi-IN: 1, en-IN: 1, mr-IN: 1, gu-IN: 1}
-      extra_variants: {short_pause: " <short pause> ", long_pause: " <long pause> "}
-      value_sentences: 1
-      repeat_sentences: 2
-      repeat_takes: 2

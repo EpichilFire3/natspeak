@@ -72,13 +72,12 @@ def test_plan_covers_the_brief():
     calls = expand_plan(plan, ITEMS)
     assert {(c.request.provider, c.request.model) for c in calls} == {
         ("sarvam", "bulbul:v3"), ("sarvam", "bulbul:v4-flash"),
-        ("elevenlabs", "eleven_v3"), ("google_chirp", "chirp3-hd"),
+        ("elevenlabs", "eleven_v3"),
     }
     sent = {(c.request.provider, p, v) for c in calls for p, v in c.request.params.items()}
     assert {("sarvam", "pitch", v) for v in (-0.5, 0, 0.5)} <= sent
     assert {("sarvam", "pace", v) for v in (0.75, 1.25)} <= sent
     assert {("elevenlabs", "speed", v) for v in (0.8, 1.2)} <= sent
-    assert {("google_chirp", "break_ms", v) for v in (0, 300, 800)} <= sent
     assert {("sarvam", "loudness", v) for v in (0.5, 1.5)} <= sent
 
 
@@ -103,11 +102,11 @@ def test_dry_run_counts_what_the_adapters_bill(tmp_path):
     from voice_ai.providers.registry import get_provider
 
     summary = run_probe(PLAN, tmp_path, dry_run=True, items=ITEMS)
-    calls = [c.request for c in expand_plan(load_plan(PLAN), ITEMS) if c.request.provider == "google_chirp"]
-    chirp = get_provider("google_chirp")
-    assert summary.chars["google_chirp"] == sum(chirp.billed_chars(r) for r in calls)
-    assert summary.chars["google_chirp"] > sum(len(r.text) for r in calls)  # the SSML tags are billed
-    assert summary.cost_inr["google_chirp"] == pytest.approx(sum(chirp.estimate_cost(r) for r in calls))
+    for name in ("sarvam", "elevenlabs"):
+        calls = [c.request for c in expand_plan(load_plan(PLAN), ITEMS) if c.request.provider == name]
+        price = get_provider(name).estimate_cost
+        assert summary.chars[name] == sum(len(r.text) for r in calls) > 0
+        assert summary.cost_inr[name] == pytest.approx(sum(price(r) for r in calls))
 
 
 def test_dry_run_stays_within_the_sarvam_budget(tmp_path):
@@ -487,7 +486,7 @@ def test_synthetic_probe(tmp_path):
 def test_nothing_cached_is_untested_and_finishes(tmp_path):
     summary = run_probe(PLAN, tmp_path / "out", items=ITEMS, store=CacheStore(tmp_path / "cache", "replay"))
     assert {c.verdict for c in summary.capabilities} == {Verdict.untested}
-    assert len(summary.capabilities) == 8
+    assert len(summary.capabilities) == 7
     assert summary.csv_path.exists() and summary.statuses == {"no clip": summary.n_requests}
 
 
@@ -628,6 +627,24 @@ def test_collect_measures_pauses_pace_and_writes_results(tmp_path):
     with (tmp_path / "out" / "probe.csv").open(encoding="utf-8") as f:
         written = list(csv.DictReader(f))
     assert {r["measure"] for r in written} >= {"duration_s", "pause_s"}
+
+
+def test_rows_of_a_vendor_no_longer_used_survive_a_rebuild(tmp_path):
+    old = ProbeRow(provider="gone", model="m", voice="v", item_id="i", language="hi-IN", status="ok",
+                   measure="duration_s", measured=1.5, unit="s")
+    with (tmp_path / "probe.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, list(ProbeRow.model_fields))
+        writer.writeheader()
+        writer.writerow(old.model_dump(mode="json"))
+    gone = {"provider": "gone", "model": "m", "need": "seed", "evidence": "kept"}
+    (tmp_path / "capabilities.json").write_text(json.dumps([gone]), "utf-8")
+    for _ in range(2):  # the second run replaces the measured rows and keeps the old ones once
+        write_results(_pace_clips({0.7: 0.7, 1.3: 1.3}), tmp_path, "2026-12-24")
+        rows = json.loads((tmp_path / "capabilities.json").read_text("utf-8"))
+        assert len(rows) == len(Need) + 1 and rows[-1] == gone
+        with (tmp_path / "probe.csv").open(encoding="utf-8") as f:
+            kept = [r for r in csv.DictReader(f) if r["provider"] == "gone"]
+        assert [r["measured"] for r in kept] == ["1.5"]
 
 
 @pytest.mark.parametrize("factors, verdict", [

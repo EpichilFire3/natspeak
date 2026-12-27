@@ -6,7 +6,7 @@ All paths are under `src/voice_ai/`. Audio arrays are mono float32 in [-1, 1].
 | Module | Owner | Public API |
 | --- | --- | --- |
 | `audio.py` | A | `read_wav(path) -> (np.ndarray, int)`, `write_wav(path, audio, sr)` (float32 WAV, atomic), `sha256_file(path) -> str` |
-| `config.py` | A | `Settings` (fields `sarvam_api_key`, `elevenlabs_api_key` as `SecretStr \| None`, `google_application_credentials`, `kit_cache_mode`, `kit_max_spend_inr`, `kit_max_chars_sarvam`, `kit_max_chars_elevenlabs`, `cache_dir`), `get_settings()` |
+| `config.py` | A | `Settings` (fields `sarvam_api_key`, `elevenlabs_api_key` as `SecretStr \| None`, `kit_cache_mode`, `kit_max_spend_inr`, `kit_max_chars_sarvam`, `kit_max_chars_elevenlabs`, `cache_dir`), `get_settings()` |
 | `cache/store.py` | A | `request_hash(req: SynthRequest, adapter_version: str) -> str`; `CacheMiss`; `CacheStore(root, mode)`; `cached_synth(provider, req, store) -> SynthResult` |
 | `cost/guard.py` | A | `load_prices()`, `estimate_inr(provider, model, n_chars) -> float`, `CostGuard`, `OverBudget` |
 | `cli.py` | A | Typer `app`; imports other modules lazily inside each command |

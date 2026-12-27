@@ -158,16 +158,16 @@ counted English digits inside an Indic sentence as a misreading when the vendor 
 
 From `docs/vendors/*.md` and the API pages (all vendor behaviour unverified until a live call).
 
-| Need | Sarvam Bulbul v3 / v4-flash | ElevenLabs v3 | Chirp 3 HD | synthetic |
-| --- | --- | --- | --- | --- |
-| hi / mr / gu / en-IN | all four documented | all four listed; our live calls were on v4 (hi) and v4 turbo (gu) | hi, mr in our notes; gu, en-IN not recorded | all four (not a real voice) |
-| Request pace | `pace` 0.5 to 2.0 | `speed`, unconfirmed on v3; v4 has none | `speakingRate` | `pace` |
-| Span pace | none: stitch or warp | none: stitch or warp | SSML `<prosody>`, synchronous only | none (only `pitch_spans`) |
-| Pause | punctuation only | punctuation; no `<break>` | SSML `<break>`, or `[pause]` of no fixed length | punctuation |
-| Continuity for a stitched span | **none** (13 body fields, read 2026-12-24) | `previous_text`, `next_text` listed; request stitching is documented as unavailable on v3 | none | not needed |
-| Seed | none | `seed`, best effort | none found | deterministic |
-| Pronunciation | `dict_id`, `enable_preprocessing` | pronunciation dictionaries | SSML `phoneme`, `sub` | none |
-| Word timings | **none**: neural aligner or Saaras | character times | **none**: neural aligner | exact |
+| Need | Sarvam Bulbul v3 / v4-flash | ElevenLabs v3 | synthetic |
+| --- | --- | --- | --- |
+| hi / mr / gu / en-IN | all four documented | all four listed; our live calls were on v4 (hi) and v4 turbo (gu) | all four (not a real voice) |
+| Request pace | `pace` 0.5 to 2.0 | `speed`, unconfirmed on v3; v4 has none | `pace` |
+| Span pace | none: stitch or warp | none: stitch or warp | none (only `pitch_spans`) |
+| Pause | punctuation only | punctuation; no `<break>` | punctuation |
+| Continuity for a stitched span | **none** (13 body fields, read 2026-12-24) | `previous_text`, `next_text` listed; request stitching is documented as unavailable on v3 | not needed |
+| Seed | none | `seed`, best effort | deterministic |
+| Pronunciation | `dict_id`, `enable_preprocessing` | pronunciation dictionaries | none |
+| Word timings | **none**: neural aligner or Saaras | character times | exact |
 
 - **Native pace** applies to the whole request. It is right when most of the utterance is critical, or after a
   repeat request. It costs length everywhere, so the length cap limits it.

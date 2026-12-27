@@ -21,7 +21,6 @@ class Settings(BaseSettings):
     elevenlabs_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
-    google_application_credentials: Path | None = None
     kit_cache_mode: CacheMode = "replay"
     kit_max_spend_inr: float = Field(default=100.0, ge=0, allow_inf_nan=False)
     kit_max_chars_sarvam: int = Field(default=30_000, ge=0)

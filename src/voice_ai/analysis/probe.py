@@ -1083,7 +1083,6 @@ _NATIVE = {
     "elevenlabs": {"request_pace": "speed", "punctuation_pause": "punctuation", "seed": "seed",
                    "continuity": "previous_text,next_text", "word_timings": "with-timestamps",
                    "span_emphasis": "audio tags", "pronunciation": "pronunciation_dictionary_locators"},
-    "gemini": {"request_pace": "style", "punctuation_pause": "punctuation"},
 }
 PAUSE_EFFECT_S = 0.08  # a mark "draws a pause" when it adds this much over the unmarked sentence
 
@@ -1292,8 +1291,6 @@ def capability_rows(records: Sequence[dict[str, Any]], probed_on: str) -> list[A
                 evidence = f"{timed} of {len(ok)} answers carried timings."
                 if native and ok and timed == len(ok):
                     verdict, languages = Verdict.works, sorted({r["language"] for r in ok})
-            elif need is Need.exact_pause and provider == "gemini":
-                evidence = "Only <short pause> and <long pause>, with no stated length."
             rows.append(CapabilityRow(
                 provider=provider, model=model, need=need, native=native, verdict=verdict, lo=lo, hi=hi,
                 evidence=evidence, probed_on=probed_on if ok else None, languages=languages))
@@ -1301,10 +1298,22 @@ def capability_rows(records: Sequence[dict[str, Any]], probed_on: str) -> list[A
 
 
 def write_results(records: Sequence[dict[str, Any]], out: Path, probed_on: str) -> None:
+    """Write probe.csv and capabilities.json. Rows already there for a provider outside `records` stay as
+    they are: they record calls to a vendor that the project no longer uses."""
     out.mkdir(parents=True, exist_ok=True)
-    _write_csv(study_rows(records), out / "probe.csv")
-    rows = [r.model_dump(mode="json") for r in capability_rows(records, probed_on)]
-    (out / "capabilities.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", "utf-8")
+    clips, table = out / "probe.csv", out / "capabilities.json"
+    measured = {r["provider"] for r in records}
+    old_clips, old_rows = [], []
+    if clips.exists():
+        with clips.open(encoding="utf-8", newline="") as f:
+            old_clips = [r for r in csv.DictReader(f) if r["provider"] not in measured]
+    if table.exists():
+        old_rows = [r for r in json.loads(table.read_text("utf-8")) if r["provider"] not in measured]
+    _write_csv(study_rows(records), clips)
+    with clips.open("a", encoding="utf-8", newline="") as f:
+        csv.DictWriter(f, fieldnames=list(ProbeRow.model_fields)).writerows(old_clips)
+    rows = [r.model_dump(mode="json") for r in capability_rows(records, probed_on)] + old_rows
+    table.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", "utf-8")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -1317,7 +1326,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     from ..stt.registry import get_transcriber
 
     parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("provider", choices=["sarvam", "elevenlabs", "gemini", "report"],
+    parser.add_argument("provider", choices=["sarvam", "elevenlabs", "report"],
                         help="report: rebuild the result files from the cache, sending nothing")
     parser.add_argument("--plan", default="config/probe_plan.yaml")
     parser.add_argument("--limit", type=int, help="pilot: only the first N calls")
@@ -1330,7 +1339,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         store = CacheStore(mode="replay")
         guard = StudyGuard(out / "ledger.jsonl", CostGuard.from_settings(), {}, {})
         records = []
-        for name in ("sarvam", "elevenlabs", "gemini"):
+        for name in ("sarvam", "elevenlabs"):
             records += collect(ordered_calls(study, name), {name: get_provider(name)}, store, guard,
                                get_transcriber("sarvam", store=store, guard=guard), log=lambda m: None)
         last = max(json.loads(line)["time"] for line in
@@ -1352,8 +1361,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     guard = StudyGuard(out / "ledger.jsonl", CostGuard.from_settings(),
                        {"sarvam": 100.0, "sarvam_stt": 15.0}, {"elevenlabs": 6000})
-    if args.provider == "gemini":
-        provider.http.max_attempts = 1  # the free tier: stop at the first 429, without retrying
     records = collect(calls, {args.provider: provider}, store, guard,
                       get_transcriber("sarvam", guard=guard))
     print(Counter(r["status"] for r in records), guard.spent())

@@ -16,9 +16,9 @@ from voice_ai.cache.store import CacheDamaged, CacheMiss, CacheStore
 from voice_ai.config import get_settings
 from voice_ai.cost.guard import CostGuard, OverBudget, load_prices
 from voice_ai.providers._http import MissingKey, VendorError
-from voice_ai.providers.gemini_tts import URL as GEMINI_URL
 from voice_ai.providers.sarvam_stt import URL as SARVAM_URL
 from voice_ai.stt import Transcriber, Transcript, Word, available, get_transcriber
+from voice_ai.stt.gemini import URL as GEMINI_URL
 from voice_ai.stt.groq import URL as GROQ_URL
 
 from .conftest import KEY
@@ -201,6 +201,18 @@ def test_wrong_key(clip, tmp_path, name):
     assert e.value.code == (401 if name == "gemini" else code)
     assert route.call_count == 1
     assert ledger(tmp_path)[-1]["status"] == "rejected" and ledger(tmp_path)[-1]["cost_inr"] == 0
+
+
+@respx.mock
+@pytest.mark.parametrize("body", [
+    {"error": {"code": "failed_precondition", "message": "Enable billing for this project."}},
+    [{"error": {"code": 400, "message": "Enable billing.", "status": "FAILED_PRECONDITION"}}],
+])
+def test_gemini_account_problem_is_not_reported_as_a_bad_request(clip, body):
+    respx.post(GEMINI_URL).respond(400, json=body)
+    with pytest.raises(VendorError, match="billing") as e:
+        get_transcriber("gemini").transcribe(clip, "hi-IN")
+    assert e.value.code == 402
 
 
 @respx.mock

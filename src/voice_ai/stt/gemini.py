@@ -1,4 +1,4 @@
-"""Google Gemini as a Transcriber, through the Interactions API. Schema: docs/vendors/gemini.md."""
+"""Google Gemini as a Transcriber, through the Interactions API. Schema: docs/vendors/gemini_stt.md."""
 
 from __future__ import annotations
 
@@ -9,17 +9,56 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from voice_ai.config import get_settings
-from voice_ai.providers._http import require_key
-from voice_ai.providers.gemini_tts import content_blocks, post_interaction
+from voice_ai.providers._http import Http, VendorError, require_key
 
 from .base import HttpTranscriber, Word, stt_price
 
+URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 _LANGUAGE = {"hi-IN": "Hindi", "mr-IN": "Marathi", "gu-IN": "Gujarati", "en-IN": "Indian English"}
 _PROMPT = (
     "Transcribe this {language} audio word for word. Write only what you hear, in the language's own script. "
     "Do not correct, complete or guess: if part of it is unclear, write what it sounds like. "
     "If there is no speech, return an empty transcript."
 )
+
+
+def post_interaction(http: Http, key: str, body: dict[str, Any]) -> str:
+    """POST to the Interactions API.
+
+    Google answers 400, the code for a bad request, to a wrong key and to an account that cannot be used
+    (billing, region). The cache keeps 400s for good as refusals of the request, and both can be corrected,
+    so we report them as 401 and 402.
+    """
+    try:
+        return http.post(URL, secret=key, json=body, headers={"x-goog-api-key": key})
+    except VendorError as e:
+        if e.code == 400 and ("API_KEY_INVALID" in e.detail or "API key not valid" in e.detail):
+            raise VendorError(e.detail, 401) from None
+        if e.code == 400 and _failed_precondition(e.detail):
+            raise VendorError(e.detail, 402) from None
+        raise
+
+
+def _failed_precondition(detail: str) -> bool:
+    try:
+        body = json.loads(detail)
+        errors = [part["error"] for part in (body if isinstance(body, list) else [body])]
+        marks = [str(e.get(field)).casefold() for e in errors for field in ("code", "status")]
+    except (ValueError, TypeError, LookupError, AttributeError):
+        return "FAILED_PRECONDITION" in detail
+    return "failed_precondition" in marks
+
+
+def content_blocks(body: Any, kind: str = "text") -> list[dict[str, Any]]:
+    """The model's output blocks of one kind. Raises ValueError if it did not finish."""
+    status = body.get("status", "completed")
+    if status != "completed":
+        raise ValueError(f"the interaction ended as {status!r}: {body.get('error')}")
+    steps = [s for s in body["steps"] if s.get("type") == "model_output"]
+    blocks = [c for s in steps for c in s.get("content") or [] if c.get("type") == kind]
+    if not blocks:
+        raise ValueError(f"the answer has no {kind}")
+    return blocks
 
 
 class _Answer(BaseModel):
@@ -64,7 +103,7 @@ class GeminiTranscriber(HttpTranscriber):
         return post_interaction(self.http, key, body)
 
     def _read(self, body: Any, model: str) -> tuple[str, list[Word]]:
-        blocks = content_blocks(body, "text")
+        blocks = content_blocks(body)
         text = "".join(b["text"] for b in blocks)
         if "transcribe" not in model:
             return _transcript(text), []

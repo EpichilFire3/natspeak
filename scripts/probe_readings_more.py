@@ -1,10 +1,10 @@
-"""How the vendors' current models read values: eleven_v4, bulbul:v4-flash and Gemini speech.
+"""How the vendors' current models read values: eleven_v4 and bulbul:v4-flash.
 
     uv run --no-sync python scripts/probe_readings_more.py plan
     KIT_CACHE_MODE=record uv run --no-sync python scripts/probe_readings_more.py pilot|default|rewrite MODEL
     uv run --no-sync python scripts/probe_readings_more.py csv     # free: from the cache, with the verdicts
 
-MODEL is eleven_v4, bulbul:v4-flash or gemini-3.8-flash-tts. Items come in sets:
+MODEL is eleven_v4 or bulbul:v4-flash. Items come in sets:
 - A, B: the probe's first and second value of each kind (config/probe_plan.yaml). eleven_v4 has A already and
   bulbul:v4-flash has both, in data/probe/readings.csv; those are not asked for again.
 - C: values that went wrong on the older models in longer lines, now in one-value sentences.
@@ -15,7 +15,8 @@ is kept in data/probe/readings_more.csv and reused, so a later change to that mo
 
 Verdicts are by hand from Saaras v4 verbatim transcripts, with the probe's rule. Wrong: the value is changed
 or part of it is lost. Odd: recoverable, but not how a person would say it in that language. An item with no
-verdict yet is "unjudged", never "correct".
+verdict yet is "unjudged", never "correct". Rows of any other model in the CSV
+record earlier calls and are kept as they are.
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ import json
 import shutil
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import soundfile as sf
@@ -43,8 +43,7 @@ LEDGER = ROOT / "out/readings_more_ledger.jsonl"
 MAX_INR = {"sarvam": 6.0, "sarvam_stt": 10.0}
 MAX_CHARS = {"elevenlabs": 3500}
 MAX_NEW_MB = 59
-MODELS = {"eleven_v4": "elevenlabs", "bulbul:v4-flash": "sarvam", "gemini-3.8-flash-tts": "gemini"}
-GEMINI_GAP_S = 22.0  # 3 requests a minute, with a margin
+MODELS = {"eleven_v4": "elevenlabs", "bulbul:v4-flash": "sarvam"}
 
 # Set C: kind -> language -> (value as written, canonical value, kind for say()).
 HARD = {
@@ -91,7 +90,6 @@ CORRECT = {
         hi-pin mr-pin gu-pin en-pin gu-b01 mr-b03 gu-b03 mr-b07 mr-b06""",
     "bulbul:v4-flash": """hi-clock en-clock hi-date2 mr-date2 en-date2 en-date3 en-date4 hi-tollfree
         mr-tollfree gu-tollfree en-tollfree hi-pin mr-pin gu-pin en-pin""",
-    "gemini-3.8-flash-tts": "hi-amount0 mr-amount0 gu-amount0 en-amount0",
 }
 REWRITES_CORRECT = {
     "eleven_v4": """en-date0 en-date1 en-date2 en-date3 en-date4 en-date5 en-amount1 hi-clock mr-clock
@@ -103,7 +101,6 @@ REWRITES_CORRECT = {
 _DOUBLED = "clock word doubled"
 _PAISE = "paise read as decimals"
 _US = "US order: month first"
-_NO_MONTH = "month not named: the three numbers are read out, day first"
 _TN = "apply_text_normalization on: the same reading"
 JUDGED = {
     "eleven_v4": {
@@ -123,10 +120,6 @@ JUDGED = {
         "gu-date2": ("odd", "'zero nine by ten by': month not named"),
         "en-date5": ("correct", "heard 'eight September', not 'eighth': may be the recogniser"),
         "mr-amount0 rewrite": ("correct", "heard रुपया for रुपये; two other modes give the right amount"),
-    },
-    "gemini-3.8-flash-tts": {
-        **{f"{k}-date0": ("odd", _NO_MONTH) for k in ("hi", "mr", "gu")},
-        "en-date0": ("odd", "month not named; heard 'O nine of one of', which may be the recogniser"),
     },
 }
 FIELDS = ["model", "language", "set", "item", "kind", "written", "text", "heard", "verdict", "note",
@@ -159,9 +152,8 @@ def items(model: str) -> list[dict]:
                          "written": written, "request": request, "carrier": carrier,
                          "canonical": canonical, "say": say_kind, "done": False,
                          "suffix": SUFFIX.get((kind, lang), "")})
-    # Gemini may be cut off by its quota, so the second values of the same kinds come last there.
     first, second = [x for x in out if x["set"] == "A"], [x for x in out if x["set"] == "B"]
-    ordered = first + hard + second if model.startswith("gemini") else first + second + hard
+    ordered = first + second + hard
     if model == "eleven_v4":
         ordered += [{"model": model, "set": "line", "item": k, "kind": "line", "written": "", "done": False,
                      "request": out[0]["request"].model_copy(update={"text": t, "language": f"{k[:2]}-IN"})}
@@ -216,7 +208,7 @@ class LeanStore(CacheStore):
 
 
 class Voice:
-    """One model behind the cache: paced and stopped as its quota needs."""
+    """One model behind the cache, stopped at the first refusal."""
 
     def __init__(self, model: str, mode: str | None):
         self.model, self.name = model, MODELS[model]
@@ -227,7 +219,7 @@ class Voice:
         LEDGER.parent.mkdir(exist_ok=True)
         self.guard = StudyGuard(LEDGER, CostGuard.from_settings(), MAX_INR, MAX_CHARS)
         self.stt = get_transcriber("sarvam", store=self.store, guard=self.guard)
-        self.last, self.refused, self.sent, self.new_mb = 0.0, 0, 0, 0.0
+        self.sent = 0
 
     def cached(self, request: SynthRequest):
         try:
@@ -243,28 +235,18 @@ class Voice:
         used = json.loads(DISK.read_text()) if DISK.exists() else 0.0
         if used > MAX_NEW_MB:
             raise SystemExit(f"stop: {used:.0f} MB of new cache entries")
-        while True:
-            if self.name == "gemini":
-                time.sleep(max(0.0, self.last + GEMINI_GAP_S - time.monotonic()))
-            self.last = time.monotonic()
-            result = cached_synth(self.provider, request, self.store, guard=self.guard)
-            self.sent += 1
-            if self.scratch:
-                for f in self.scratch.iterdir():
-                    f.unlink()
-            if result.status.value == "ok":
-                self.refused = 0
-                folder = self.store.entry_dir(self.name, result.request_hash)
-                DISK.write_text(json.dumps(used + sum(f.stat().st_size for f in folder.iterdir()) / 1e6))
-                return result
-            detail = (result.error_detail or "")[:600]
-            print(f"  {result.status.value} {result.error_code}: {detail}", flush=True)
-            if self.name != "gemini" or result.error_code != 429:
-                raise SystemExit(f"stop {self.model}: {result.status.value} {result.error_code}")
-            self.refused += 1
-            if self.refused >= 3:
-                raise SystemExit(f"stop {self.model}: three 429s in a row")
-            time.sleep(60 * self.refused)
+        result = cached_synth(self.provider, request, self.store, guard=self.guard)
+        self.sent += 1
+        if self.scratch:
+            for f in self.scratch.iterdir():
+                f.unlink()
+        if result.status.value == "ok":
+            folder = self.store.entry_dir(self.name, result.request_hash)
+            DISK.write_text(json.dumps(used + sum(f.stat().st_size for f in folder.iterdir()) / 1e6))
+            return result
+        detail = (result.error_detail or "")[:600]
+        print(f"  {result.status.value} {result.error_code}: {detail}", flush=True)
+        raise SystemExit(f"stop {self.model}: {result.status.value} {result.error_code}")
 
     def hear(self, result, language: str, **params) -> str:
         return self.stt.transcribe(result.audio_path, language, **params).text
@@ -276,10 +258,14 @@ DISK = ROOT / "out/readings_more_mb.json"
 
 def save(rows: dict[tuple[str, str], dict]) -> None:
     order = {m: i for i, m in enumerate(MODELS)}
+
+    def place(r: dict) -> tuple:
+        return order.get(r["model"], len(order)), r["set"], r["item"]
+
     with OUT.open("w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, FIELDS, restval="", lineterminator="\n")
         w.writeheader()
-        w.writerows(sorted(rows.values(), key=lambda r: (order[r["model"]], r["set"], r["item"])))
+        w.writerows(sorted(rows.values(), key=place))
 
 
 def fill(x: dict, voice: Voice, row: dict, rewrite: bool) -> dict:
@@ -306,6 +292,8 @@ def base_row(x: dict) -> dict:
 def judge(rows: dict[tuple[str, str], dict]) -> None:
     given = verdicts()
     for (model, item), r in rows.items():
+        if model not in MODELS:
+            continue
         if r["set"] in ("A", "B") and not r.get("verdict") and (old := earlier().get(
                 (model, r["language"], r["written"]))):
             r["verdict"], r["note"] = old["verdict"], f"from readings.csv: {old['note']}".rstrip(": ")
@@ -336,7 +324,7 @@ def main(mode: str, model: str = "") -> None:
                         row = fill(x, voice, row, True)
                     if row.get("heard") or x["set"] == "en-IN":
                         rows[key] = row
-        for r in rows.values():
+        for r in (r for r in rows.values() if r["model"] in MODELS):
             for k in ("verdict", "note", "rewrite_verdict", "rewrite_note"):
                 r[k] = ""
         judge(rows)

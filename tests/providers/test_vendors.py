@@ -3,7 +3,6 @@
 import base64
 import io
 import json
-import sys
 
 import httpx
 import numpy as np
@@ -13,10 +12,10 @@ import soundfile as sf
 
 from voice_ai.config import get_settings
 from voice_ai.contracts import SynthRequest
-from voice_ai.providers import elevenlabs, google_chirp, sarvam, sarvam_stt
+from voice_ai.cost.guard import estimate_inr
+from voice_ai.providers import elevenlabs, sarvam, sarvam_stt
 from voice_ai.providers._http import MissingKey, VendorError
 from voice_ai.providers.elevenlabs import ElevenLabsProvider, words_from_alignment
-from voice_ai.providers.google_chirp import GoogleChirpProvider, ssml_with_breaks
 from voice_ai.providers.registry import get_provider
 from voice_ai.providers.sarvam import SarvamProvider
 from voice_ai.providers.sarvam_stt import SarvamSTT, SttWord
@@ -117,8 +116,7 @@ def test_unreadable_answers_are_errors(tmp_path, body):
 
 @pytest.mark.parametrize(
     ("name", "variable"),
-    [("sarvam", "SARVAM_API_KEY"), ("elevenlabs", "ELEVENLABS_API_KEY"),
-     ("google_chirp", "GOOGLE_APPLICATION_CREDENTIALS")],
+    [("sarvam", "SARVAM_API_KEY"), ("elevenlabs", "ELEVENLABS_API_KEY")],
 )
 def test_missing_key_names_the_variable(monkeypatch, name, variable):
     monkeypatch.delenv(variable, raising=False)
@@ -127,28 +125,23 @@ def test_missing_key_names_the_variable(monkeypatch, name, variable):
 
 
 PROVIDERS = [
-    ("sarvam", "SARVAM_API_KEY"), ("elevenlabs", "ELEVENLABS_API_KEY"), ("google_chirp", None),
+    ("sarvam", "SARVAM_API_KEY"), ("elevenlabs", "ELEVENLABS_API_KEY"),
 ]
 
 
 def echo_key(request):
     h = request.headers
-    key = h.get("api-subscription-key") or h.get("xi-api-key") or h["authorization"]
+    key = h.get("api-subscription-key") or h["xi-api-key"]
     return httpx.Response(403, json={"error": {"message": f"bad key {key}"}})
-
-
-def make(name, tmp_path):
-    return get_provider(name, out_dir=tmp_path, **({"token": KEY} if name == "google_chirp" else {}))
 
 
 @respx.mock
 @pytest.mark.parametrize("typed", [KEY, KEY + " ", f" {KEY}\n"])
 @pytest.mark.parametrize(("name", "variable"), PROVIDERS)
 def test_an_echoed_key_is_redacted(monkeypatch, tmp_path, name, variable, typed):
-    if variable:
-        monkeypatch.setenv(variable, typed)
+    monkeypatch.setenv(variable, typed)
     respx.post().mock(side_effect=echo_key)
-    r = make(name, tmp_path).synth(req(name, "m"))
+    r = get_provider(name, out_dir=tmp_path).synth(req(name, "m"))
     assert r.error_code == 403 and KEY not in r.error_detail and "bad key" in r.error_detail
 
 
@@ -188,13 +181,11 @@ def test_a_key_in_a_network_error_is_redacted(tmp_path):
     [
         ("sarvam", {"pitch": float("nan")}), ("sarvam", {"output_audio_codec": "mulaw"}),
         ("elevenlabs", {"output_format": "ulaw_8000"}), ("elevenlabs", {"voice_settings": 5}),
-        ("google_chirp", {"break_ms": "abc"}), ("google_chirp", {"break_ms": float("inf")}),
-        ("google_chirp", {"breaks": [[99, 100]]}), ("google_chirp", {"audioEncoding": "PCM"}),
     ],
 )
 def test_a_parameter_we_cannot_send_is_an_error_not_a_rejection(tmp_path, name, params):
     route = respx.post()
-    provider = make(name, tmp_path)
+    provider = get_provider(name, out_dir=tmp_path)
     request = req(name, "m", params=params)
     provider.estimate_cost(request)  # the cache calls this first, so it must not raise either
     r = provider.synth(request)
@@ -364,66 +355,34 @@ def test_a_bad_alignment_keeps_the_audio(tmp_path, wav_bytes, bad):
     assert r.raw_response_path.exists()
 
 
-# --- Google -----------------------------------------------------------------------------------------------
+# --- Newer models and languages ---------------------------------------------------------------------------
 
 
 @respx.mock
-def test_google_breaks_become_ssml(tmp_path, wav_bytes):
-    route = respx.post(google_chirp.URL).respond(json={"audioContent": b64(wav_bytes)})
-    text = "घर & बाहर"
-    params = {"breaks": [[2, 600]], "pace": 0.9}
-    r = GoogleChirpProvider(tmp_path, token="t").synth(
-        req("google_chirp", "chirp3-hd", text=text, language="mr-IN", params=params)
-    )
-    assert r.status == "ok" and r.provider_timing is None
+@pytest.mark.parametrize(("language", "code"), [("gu-IN", "gu"), ("en-IN", "en"), ("mr-IN", "mr")])
+@pytest.mark.parametrize("model", ["eleven_v4", "eleven_v4_turbo"])
+def test_elevenlabs_v4_has_the_same_request_shape(tmp_path, wav_bytes, model, language, code):
+    assert model in ElevenLabsProvider.models
+    route = respx.post(url__startswith=elevenlabs.URL.format(voice="v1")).respond(
+        json={"audio_base64": b64(wav_bytes), "alignment": None})
+    r = get_provider("elevenlabs", out_dir=tmp_path).synth(
+        req("elevenlabs", model, voice="v1", language=language, params={"previous_text": "नमस्ते।"}))
+    assert r.status == "ok"
     assert sent(route) == {
-        "input": {"ssml": '<speak>घर<break time="600ms"/> &amp; बाहर</speak>'},
-        "voice": {"languageCode": "mr-IN", "name": "mr-IN-Chirp3-HD-Leda"},
-        "audioConfig": {"audioEncoding": "LINEAR16", "speakingRate": 0.9},
-    }
-    assert route.calls.last.request.headers["authorization"] == "Bearer t"
+        "text": TEXT, "model_id": model, "language_code": code, "previous_text": "नमस्ते।"}
 
 
 @respx.mock
-@pytest.mark.parametrize(
-    ("text", "params", "ssml"),
-    [
-        ("हाँ, मैं घर, जाऊँगा", {}, "हाँ, मैं{600} घर, जाऊँगा"),
-        ("मैं आज घर जाऊँगा", {}, "मैं आज घर{600} जाऊँगा"),
-        ("नमस्ते", {}, "नमस्ते{600}"),
-        ("राम, घर", {}, "राम{600}, घर"),
-        ("हाँ, मैं घर", {"breaks": [[4, 200]]}, "हाँ,{200} मैं{600} घर"),
-    ],
-)
-def test_google_break_ms_is_one_ssml_break_and_not_a_body_field(tmp_path, wav_bytes, text, params, ssml):
-    route = respx.post(google_chirp.URL).respond(json={"audioContent": b64(wav_bytes)})
-    request = req("google_chirp", "chirp3-hd", text=text, params={"break_ms": 600, **params})
-    assert GoogleChirpProvider(tmp_path, token="t").synth(request).status == "ok"
-    for ms in ("600", "200"):
-        ssml = ssml.replace(f"{{{ms}}}", f'<break time="{ms}ms"/>')
-    body = sent(route)
-    assert body["input"] == {"ssml": f"<speak>{ssml}</speak>"}
-    assert set(body) == {"input", "voice", "audioConfig"} and "break_ms" not in body["audioConfig"]
+@pytest.mark.parametrize("language", ["gu-IN", "en-IN"])
+def test_sarvam_takes_gujarati_and_english(tmp_path, wav_bytes, language):
+    route = respx.post(sarvam.URL).respond(json={"audios": [b64(wav_bytes)]})
+    r = get_provider("sarvam", out_dir=tmp_path).synth(req("sarvam", "bulbul:v4-flash", language=language))
+    assert r.status == "ok" and sent(route)["language_code"] == language
 
 
-def test_google_zero_break_is_still_ssml():
-    sent_input = GoogleChirpProvider(token="t")._input(req(text="राम घर", params={"break_ms": 0}))
-    assert sent_input == {"ssml": '<speak>राम<break time="0ms"/> घर</speak>'}
-
-
-def test_google_sign_in_names_the_extra(monkeypatch, tmp_path):
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "a.json"))
-    monkeypatch.setitem(sys.modules, "google", None)
-    with pytest.raises(MissingKey, match="uv sync --extra google"):
-        GoogleChirpProvider(tmp_path).synth(req("google_chirp", "m"))
-
-
-def test_google_markup_and_plain_text():
-    p = GoogleChirpProvider(token="t")
-    assert p._input(req(params={"markup": "हाँ [pause long] जी"})) == {"markup": "हाँ [pause long] जी"}
-    assert p._input(req()) == {"text": TEXT}
-    pause = '<break time="5ms"/>'
-    assert ssml_with_breaks("ab", [(2, 5), (0, 5)]) == f"<speak>{pause}ab{pause}</speak>"
+def test_v4_turbo_is_half_the_price():
+    assert estimate_inr("elevenlabs", "eleven_v4_turbo", 100) == pytest.approx(
+        estimate_inr("elevenlabs", "eleven_v4", 100) / 2)
 
 
 # --- Live -------------------------------------------------------------------------------------------------
@@ -433,8 +392,7 @@ def test_google_markup_and_plain_text():
 @pytest.mark.parametrize(
     ("name", "model", "variable"),
     [("sarvam", "bulbul:v3", "SARVAM_API_KEY"), ("sarvam", "bulbul:v4-flash", "SARVAM_API_KEY"),
-     ("elevenlabs", "eleven_v3", "ELEVENLABS_API_KEY"),
-     ("google_chirp", "chirp3-hd", "GOOGLE_APPLICATION_CREDENTIALS")],
+     ("elevenlabs", "eleven_v3", "ELEVENLABS_API_KEY")],
 )
 def test_live_synth(tmp_path, name, model, variable):
     settings = get_settings()

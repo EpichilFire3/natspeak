@@ -146,7 +146,7 @@ def test_naive_syllables_join_back():
 
 def test_registry():
     assert "synthetic" in available()
-    for name in ("synthetic", "mock", "local_espeak", "sarvam", "elevenlabs", "google_chirp", "local"):
+    for name in ("synthetic", "mock", "local_espeak", "sarvam", "elevenlabs", "local"):
         assert isinstance(get_provider(name), Provider)
     with pytest.raises(ValueError, match="unknown provider"):
         get_provider("nope")

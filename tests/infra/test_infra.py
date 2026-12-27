@@ -23,7 +23,7 @@ runner = CliRunner()
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
     """No keys, no .env and no real cache: each test starts in an empty folder."""
-    for name in ("SARVAM_API_KEY", "ELEVENLABS_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "KIT_CACHE_MODE",
+    for name in ("SARVAM_API_KEY", "ELEVENLABS_API_KEY", "KIT_CACHE_MODE",
                  "KIT_MAX_SPEND_INR", "KIT_MAX_CHARS_SARVAM", "KIT_MAX_CHARS_ELEVENLABS", "KIT_CACHE_DIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
@@ -199,9 +199,9 @@ def test_guard_blocks_before_the_call_on_the_running_total(tmp_path, monkeypatch
 def test_guard_spend_cap(tmp_path):
     guard = CostGuard(tmp_path / "l.jsonl", max_spend_inr=10)
     guard.record("sarvam", "bulbul:v3", 100, 9.0)
-    guard.check("google_chirp", 5, 1.0)
+    guard.check("elevenlabs", 5, 1.0)
     with pytest.raises(OverBudget, match="INR 10.50"):
-        guard.check("google_chirp", 5, 1.5)
+        guard.check("elevenlabs", 5, 1.5)
 
 
 def test_doctor_hides_keys(monkeypatch):

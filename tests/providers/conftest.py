@@ -15,7 +15,6 @@ def offline_settings(request, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SARVAM_API_KEY", KEY)
     monkeypatch.setenv("ELEVENLABS_API_KEY", KEY)
-    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
 
 
 @pytest.fixture

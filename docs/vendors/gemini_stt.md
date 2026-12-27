@@ -1,0 +1,66 @@
+# Google Gemini: speech-to-text (AI Studio API)
+
+**Status: verified on 2026-12-24** with a few calls: one Hindi clip, by `gemini-transcribe-1` and by
+`gemini-3.5-flash-lite`. The wrong-key answer was seen live too. `custom_vocabulary` has not been tried here, nor
+Marathi, Gujarati or Indian English. The panel's Gemini runs through OpenRouter instead (`docs/judges.md`).
+
+Gemini is used in this project as a recogniser only. Google speech generation was removed on 27 December 2026.
+
+| Page | Fetched |
+| --- | --- |
+| https://ai.google.dev/gemini-api/docs/transcribe, /docs/models/gemini-transcribe-1 | 2026-12-24 |
+| https://ai.google.dev/gemini-api/docs/audio, /docs/structured-output | 2026-12-24 |
+| https://ai.google.dev/api/interactions-api, /gemini-api/docs/api-errors, /docs/troubleshooting | 2026-12-24 |
+| https://ai.google.dev/gemini-api/docs/pricing, /docs/rate-limits | 2026-12-24 |
+
+Everything goes to one address: `POST https://generativelanguage.googleapis.com/v1beta/interactions`, JSON body, header
+`x-goog-api-key`. The older `generateContent` still works, but Google calls it legacy. We send `"store": false`, so
+Google does not keep the interaction for later retrieval.
+
+**Privacy:** on the free tier, Google uses what you send to improve its products. Send only invented text there.
+
+## Request and answer
+
+| | `gemini-transcribe-1` (our default) | A general model, such as `gemini-3.5-flash-lite` |
+| --- | --- | --- |
+| What it is | A speech-to-text model, new in December 2026 | A language model that can listen |
+| Input | `[{"type": "audio", "data": <base64>, "mime_type": "audio/wav"}]` | The same, after a text instruction |
+| Options | `generation_config.transcription_config`: `language_codes` (`hi-IN`, `mr-IN`, `gu-IN`, `en-IN`), `mode`, `custom_vocabulary` | `response_format` with `mime_type: application/json` and a `schema` |
+| Word times | Yes, in `verbatim` mode | No (it can be asked, but would be guessing) |
+| Answer | `steps[].content[].text`, with `annotations` of type `word_info` | `{"transcript": …}` in the same place |
+
+`word_info` holds `text`, `start_offset` and `end_offset` (such as `"0.120s"`), and `start_index`/`end_index`, which
+count **UTF-8 bytes**, not characters. We do not use the indexes.
+
+**Temperature 0 is not possible.** Gemini 3.5 Flash-Lite, 3.6 Flash, 3.8 Flash and all Gemini 4 models ignore
+`temperature` without a warning, and Google says to remove it because later models may refuse it. We do not send it.
+
+A general model may repair what it hears, and a plausible wrong amount is worse than an obvious gap. Our instruction
+forbids guessing, but nothing enforces that. Prefer `gemini-transcribe-1` as a judge.
+
+## Errors
+
+| | Documentation | What we saw |
+| --- | --- | --- |
+| Wrong key | 401, `{"error": {"code": "authentication", "message"}}` | **400**, and a JSON **array**: `[{"error": {"code": 400, "message": "API key not valid…", "status": "INVALID_ARGUMENT", "details": […]}}]` |
+
+Our cache keeps a 400 for good as a refused request, so a mistyped key would have been stored as a finding about the
+text. `post_interaction` therefore reports this answer as 401.
+
+## Price and limits
+
+| Model | USD per million tokens, in / out | Free tier |
+| --- | --- | --- |
+| `gemini-transcribe-1` | 1.25 audio / 7.50 text | 30 requests a minute, 300 a day |
+| `gemini-3.5-flash-lite` | 0.30 / 2.50 | Yes; limits are shown only in AI Studio |
+
+Measured on one 3.76 s Hindi clip: 8 output tokens to transcribe it. Word times are not counted as output tokens. The
+list-price cost was INR 0.017 on `gemini-transcribe-1` and 0.008 on `gemini-3.5-flash-lite`.
+
+## Friction for our use case
+
+| Finding | Evidence |
+| --- | --- |
+| `verbatim` still writes digits | A spoken 472 came back as `472`, so how it was read out is lost |
+| A code is one word with one time span | `472` from 1.64 to 3.48 s |
+| A pause is counted into the word before it | "कोड" was given 0.56 to 1.64 s; the clip's pause came right after it. Do not measure pauses from these times |
