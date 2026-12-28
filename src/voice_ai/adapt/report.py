@@ -2,6 +2,10 @@
 
 Every percentage is printed with its counts. Real and simulated rows, and dev and test rows, are never
 added together: each pair gets its own part of the report.
+
+A run on a generated set (`docs/eval-plan.md`) is decided by one test, `interval_result`: natural speech
+against as written, on the phone line, over the six kinds with digits. A run on data/bench keeps the rule it
+was planned with, in `verdict`: the interval and McNemar's test must both agree.
 """
 
 from __future__ import annotations
@@ -10,21 +14,24 @@ import csv
 import random
 import statistics
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from math import ceil, comb, sqrt
 from pathlib import Path
 from typing import Any
 
 from voice_ai.adapt.bench_run import (
+    ROOT,
     UNSCORED,
     load_clips,
+    load_lines,
     load_meta,
     load_rows,
     read_jsonl,
     row_clip_id,
 )
 from voice_ai.adapt.models import BenchRow, Channel, Condition, FrictionEvent, Need, SpanKind, Trace
-from voice_ai.bench.data import LANGUAGES
+from voice_ai.bench.data import LANGUAGES, BenchItem
 
 Z95 = 1.959963984540054
 SOFT_KINDS = (SpanKind.name, SpanKind.address)  # matched by similarity, so also shown apart
@@ -34,6 +41,9 @@ COMPARISON_CHANNELS = (Channel.phone, Channel.phone_noisy)
 COVERAGE_PASS = 0.9
 COVERAGE_MIN_SPANS = 5
 HAND_CHECK_PER_LANGUAGE = 30
+AS_WRITTEN, NATURAL = Condition.level0, Condition.level1  # the two versions of docs/eval-plan.md
+PILOT_DATA = "data/bench"
+MIN_UNITS = 10  # an interval resampled from fewer sentences than this is not trusted with a verdict
 _ON_MISS = {
     "rephrase": "the missed value said another way, delivery unchanged",
     "slow": "the missed span slowed and moved up a rung",
@@ -86,6 +96,80 @@ def verdict(only_first: int, only_second: int, lo: float, hi: float) -> str:
     if mcnemar_exact(only_first, only_second) < 0.05 and (lo > 0 or hi < 0):
         return "gain" if lo > 0 else "loss"
     return "no difference"
+
+
+@dataclass(frozen=True)
+class Difference:
+    """Values missed in the two versions of the same values, and the interval of the difference (shares)."""
+
+    n: int
+    written: int
+    natural: int
+    lo: float
+    hi: float
+    units: int  # sentences or lines resampled
+
+    @property
+    def points(self) -> float:
+        return 100 * (self.natural - self.written) / self.n if self.n else 0.0
+
+    def __str__(self) -> str:
+        return f"{self.points:+.1f} [{100 * self.lo:+.1f}, {100 * self.hi:+.1f}]" if self.n else "-"
+
+
+def error_difference(values: Iterable[tuple[str, bool, bool]]) -> Difference:
+    """From (sentence or line, missed as written, missed in natural speech) for each value. The interval
+    resamples whole sentences, because the lines made from one tend to fail together."""
+    by_unit: dict[str, list[tuple[bool, bool]]] = defaultdict(list)
+    for unit, written, natural in values:
+        by_unit[unit].append((bool(natural), bool(written)))
+    flat = [v for spans in by_unit.values() for v in spans]
+    lo, hi = bootstrap_difference(by_unit)
+    return Difference(len(flat), sum(w for _, w in flat), sum(n for n, _ in flat), lo, hi, len(by_unit))
+
+
+def rewritten_name(meta: Mapping[str, Any]) -> str:
+    """What to call the second version. Only style v3 is natural speech."""
+    style = meta.get("style", "v1")
+    return "natural speech" if style == "v3" else f"values as words, style {style}"
+
+
+def interval_result(d: Difference, name: str = "natural speech") -> str:
+    """The plan's winning rule: a version is better if the 95% interval of the difference leaves out zero."""
+    if d.units < MIN_UNITS:
+        return f"no verdict: fewer than {MIN_UNITS} to resample"
+    return f"{name} is better" if d.hi < 0 else "as written is better" if d.lo > 0 else "within noise"
+
+
+def one_interval_run(meta: Mapping[str, Any]) -> bool:
+    """Whether the run is judged by the plan's single interval. A folder that names no data is an old one."""
+    return meta.get("data", PILOT_DATA) != PILOT_DATA
+
+
+def source_lines(
+    meta: Mapping[str, Any], clips: Mapping[str, dict], ids: Iterable[str]
+) -> dict[str, BenchItem]:
+    """The run's lines as its data folder has them, tags included. A line whose text has changed there since
+    the run is left out: its tags may describe another line."""
+    ids, out = set(ids), {}
+    ran = {c["utterance_id"]: c["utterance"]["text"] for c in clips.values()}
+    for language in LANGUAGES:
+        try:
+            lines = load_lines(ROOT / meta.get("data", PILOT_DATA), language)
+        except ValueError:  # the folder or the file is gone
+            continue
+        out |= {x.id: x for x in lines if x.id in ids and x.text == ran.get(x.id, x.text)}
+    return out
+
+
+def resample_units(ids: Iterable[str], tags: Mapping[str, list[str]]) -> tuple[dict[str, str], str]:
+    """(line id -> what it is resampled with, "sentence" or "line"). Sentences need a `shape:` tag on every
+    line; without that each line stands alone."""
+    ids = set(ids)
+    shapes = {i: [t for t in tags.get(i, []) if t.startswith("shape:")] for i in ids}
+    if ids and all(len(s) == 1 for s in shapes.values()):
+        return {i: s[0] for i, s in shapes.items()}, "sentence"
+    return {i: i for i in ids}, "line"
 
 
 def _pct(k: int, n: int) -> str:
@@ -220,6 +304,38 @@ def _comparisons(rows: list[BenchRow]) -> tuple[list[str], list[list[Any]]]:
     return lines, out
 
 
+def _main_result(
+    rows: list[BenchRow], tags: Mapping[str, list[str]], name: str
+) -> tuple[list[str], list[list[Any]]]:
+    """The one table that decides a run on a generated set."""
+    units, unit = resample_units({r.utterance_id for r in rows}, tags)
+    out, records = [], []
+    for vendor, vrows in sorted(_group(rows, _vendor).items()):
+        pairs = [(u, *p) for u, ps in _paired(vrows, NATURAL, AS_WRITTEN, Channel.phone).items() for p in ps]
+        for label, soft in (("six kinds with digits", False), ("names and addresses", True)):
+            d = error_difference((units[u], not w.counted_correct, not n.counted_correct)
+                                 for u, n, w in pairs if (n.kind in SOFT_KINDS) == soft)
+            if not d.n:
+                continue
+            result = "shown apart, no verdict" if soft else interval_result(d, name)
+            out.append([vendor, label, d.n, _with_ci(d.written, d.n), _with_ci(d.natural, d.n), d, d.units,
+                        result])
+            records.append([vendor, label, d.n, d.written, d.natural, f"{d.points:.2f}",
+                            f"{100 * d.lo:.2f}", f"{100 * d.hi:.2f}", unit, d.units, result])
+    head = ["Vendor", "Values", "N", "As written, not heard [95% Wilson]",
+            f"{name.capitalize()}, not heard [95% Wilson]",
+            f"Difference, points [95% bootstrap over {unit}s]", f"Different {unit}s", "Result"]
+    why = "" if unit == "sentence" else ", because the lines carry no sentence tag"
+    lines = ["### Main result: value error rate on the phone line", "",
+             "Values not heard, divided by values sent. The first line decides: a version is better if the "
+             "95% interval of the difference leaves out zero, otherwise the result is within noise. The "
+             f"difference is {name} less as written, so below zero is better. The interval resamples "
+             f"whole {unit}s{why}. Everything else in this report is for direction only.", ""]
+    lines += _table(head, out) if out else [
+        "Not available: the run does not hold both versions on `phone`.", ""]
+    return lines, records
+
+
 def _member_rows(folder: Path, languages: Sequence[str] | None) -> list[BenchRow]:
     """One recogniser's rows in the languages it scored any of, those it left unanswered included."""
     rows = load_rows(folder)
@@ -227,7 +343,9 @@ def _member_rows(folder: Path, languages: Sequence[str] | None) -> list[BenchRow
     return [r for r in rows if r.language in known and (not languages or r.language in languages)]
 
 
-def _panel(members: dict[str, list[BenchRow]], panel: list[BenchRow]) -> list[str]:
+def _panel(
+    members: dict[str, list[BenchRow]], panel: list[BenchRow], with_tests: bool = True
+) -> list[str]:
     """The panel and each of its recognisers alone, on the primary channel."""
     channel = COMPARISON_CHANNELS[0]
     pairs = [*COMPARISONS, ("exploratory", Condition.level1, Condition.level0)]
@@ -253,14 +371,15 @@ def _panel(members: dict[str, list[BenchRow]], panel: list[BenchRow]) -> list[st
                     f"{100 * (only_a - only_b) / len(flat):+.1f} [{100 * lo:+.1f}, {100 * hi:+.1f}]",
                     verdict(only_a, only_b, lo, hi),
                 ])
+    tested = _table(["Scored by", "Vendor", "Comparison", "Spans", "Only first", "Only second", "McNemar p",
+                     "Difference, points [95% bootstrap over utterances]", "Verdict"], tests)
     return [f"### The panel and each recogniser alone, on `{channel.value}`", "",
             "The panel's rule: more than half of the recognisers that know the language must have matched "
             "the span; a tie or a missing answer is not heard. A recogniser alone covers only its own "
             "languages; a span it gave no answer for counts as missed.", "",
             *_table(["Scored by", "Vendor", "Condition", "Spans matched [95% Wilson]",
                      "Not answered"], shares),
-            *_table(["Scored by", "Vendor", "Comparison", "Spans", "Only first", "Only second", "McNemar p",
-                     "Difference, points [95% bootstrap over utterances]", "Verdict"], tests)]
+            *(tested if with_tests else [])]
 
 
 def _coverage(rows: list[BenchRow], simulated: bool) -> tuple[list[str], list[list[Any]]]:
@@ -417,6 +536,18 @@ def _hand_check(rows: list[BenchRow], clips: dict[str, dict]) -> list[list[Any]]
 # ---------------------------------------------------------------- the report
 
 
+def _source(meta: dict[str, Any]) -> str:
+    """Which lines the run read and how they were worded. An older run recorded neither."""
+    lines = "generated dev sentences" if meta["split"] == "dev" else f"`{meta.get('data', 'data/bench')}`"
+    said = f"Lines: {lines}. Rewritten wording: style {meta.get('style', 'v1')}."
+    if voices := meta.get("line_voices"):
+        named = "; ".join(f"{language} {', '.join(names)}" for language, names in voices.items())
+        said += f" One voice a line, from its tag ({named})."
+    if meta.get("line_speeds"):
+        said += " One vendor speed a line, from its tag, the same in every condition."
+    return said
+
+
 def write_report(
     run_dir: Path, out_dir: Path, allow_unscored: bool = False, languages: Sequence[str] | None = None
 ) -> Path:
@@ -451,7 +582,7 @@ def write_report(
         f"`adaptive` first put level {meta.get('adaptive_start', 0)} to its recogniser. "
         f"Length cap {meta.get('length_cap', 1.6)} times level 0; delivery levers "
         f"{'off' if meta.get('text_only') else 'on'}. Matcher: "
-        f"{'strict' if meta.get('strict_match') else 'lenient, the default'}.",
+        f"{'strict' if meta.get('strict_match') else 'lenient, the default'}. {_source(meta)}",
         "",
     ]
     if (run_dir / "notes.md").exists():  # what a person must know about this run before its tables
@@ -471,7 +602,10 @@ def write_report(
         lines += [f"**The rows of {', '.join(split_apart)} are in different parts, real and SIMULATED (a "
                   "simulated loop or scorer made some of them). Conditions in different parts are not "
                   "compared, so comparison A or B can be missing from a part.**", ""]
-    comparisons, coverage, hand = [], [], []
+    comparisons, main, coverage, hand = [], [], [], []
+    one_interval = one_interval_run(meta)
+    found = source_lines(meta, clips, {r.utterance_id for r in rows}) if one_interval else {}
+    tags = {i: x.tags for i, x in found.items()}
     for simulated, split in sorted(pools):
         pool = pools[simulated, split]
         title = "SIMULATED rows" if simulated else "Real rows"
@@ -479,13 +613,17 @@ def write_report(
         if simulated:
             lines += ["**Simulation. These numbers test the code and the control logic. They say nothing "
                       "about intelligibility.**", ""]
+        if one_interval:
+            part, records = _main_result(pool, tags, rewritten_name(meta))
+            lines += part
+            main += [[simulated, split, *r] for r in records]
         lines += _matched(pool)
-        part, records = _comparisons(pool)
+        part, records = ([], []) if one_interval else _comparisons(pool)
         lines += part
         if members:
             here = {n: [r for r in m if (r.simulated, r.split) == (simulated, split)]
                     for n, m in members.items()}
-            lines += _panel(here, pool)
+            lines += _panel(here, pool, with_tests=not one_interval)
         comparisons += [[simulated, split, *r] for r in records]
         part, records = _coverage(pool, simulated)
         lines += part
@@ -516,6 +654,10 @@ def write_report(
     _csv(out_dir / "comparisons.csv",
          ["simulated", "split", "vendor", "channel", "comparison", "spans", "paired_set", "first", "second",
           "only_first", "only_second", "mcnemar_p", "difference_points", "verdict"], comparisons)
+    if one_interval:
+        _csv(out_dir / "main_result.csv",
+             ["simulated", "split", "vendor", "values", "n", "missed_as_written", "missed_natural",
+              "difference_points", "lo", "hi", "resampled", "units", "result"], main)
     _csv(out_dir / "coverage.csv",
          ["split", "vendor", "simulated", "kind", "language", "matched", "spans", "passes", "few_spans"],
          coverage)
