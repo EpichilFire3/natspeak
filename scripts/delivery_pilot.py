@@ -174,7 +174,7 @@ def make_line(u: Utterance, work: Path, caps, style: str = "v2") -> dict[str, tu
     baseline, rates = None, {}
     for arm in ARMS:
         level = {"plain": 0, "text": 1, "delivery": 2}[arm]
-        how = {"style": style, "rates": rates} if arm == "delivery" else {}
+        how = {"style": style, "rates": rates} if arm == "delivery" else {"style": "v1"}
         plan = make_plan(u, context, level, caps, **MODEL, baseline_s=baseline, **how)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

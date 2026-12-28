@@ -212,7 +212,7 @@ class Plan(_Model):
     levers: list[LeverUse] = Field(default_factory=list)
     say_twice: bool = False  # one span is said again; its second reading is occurrence 1
     predicted_duration_s: float | None = Field(default=None, gt=0)  # set by the policy, for the length cap
-    style: Style = "v1"
+    style: Style = "v1"  # what a stored plan without the field is; the policy always sets it
 
     @model_serializer(mode="wrap")
     def _v1_as_before(self, handler):

@@ -106,7 +106,8 @@ def vendor(tmp_path, monkeypatch):
 
 
 def run(tmp_path, ears, when="redraw", max_attempts=4, **kw):
-    kw = {"budget": Budget(max_attempts=max_attempts, max_cost_inr=99), "max_level": loop.Level.text} | kw
+    budget = Budget(max_attempts=max_attempts, max_cost_inr=99)
+    kw = {"budget": budget, "max_level": loop.Level.text, "style": "v1"} | kw
     return loop.adapt(
         U, FROM_TEXT, provider="sarvam", model="bulbul:v3", caps=load_capabilities(), recogniser=ears,
         out_dir=tmp_path / "out", store=CacheStore(tmp_path / "cache", "record"), when_no_rephrase=when, **kw,
@@ -153,7 +154,7 @@ def fixed_case(tmp_path, monkeypatch, **kw) -> str:
     monkeypatch.setattr(loop, "evaluate", score)
     trace = loop.adapt(U, FROM_TEXT, provider="synthetic", model="synthetic-v1", caps=None,
                        recogniser=Hears(""), out_dir=tmp_path, on_readback_miss="rephrase",
-                       **kw).trace  # fmt: skip
+                       style="v1", **kw).trace  # fmt: skip
     return trace.model_dump_json().replace(str(tmp_path), "<tmp>")
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 
 import numpy as np
 import pytest
@@ -38,6 +39,9 @@ from voice_ai.providers.synthetic import SyntheticProvider
 from voice_ai.stt.mock import MockTranscriber
 from voice_ai.text.normalize import normalize
 
+# The cases of this file are style v1, which the stored benchmark runs were made in.
+make_plan, next_plan = partial(make_plan, style="v1"), partial(next_plan, style="v1")
+normalize, adapt = partial(normalize, style="v1"), partial(loop.adapt, style="v1")
 LANGS = data.LANGUAGES
 SARVAM = ("sarvam", "bulbul:v3")
 
@@ -142,7 +146,7 @@ class Deaf:
 @pytest.mark.parametrize("setting", ["rephrase", "slow"])
 def test_the_loop_records_which_reflex_it_used(tmp_path, caps, setting):
     name = _marked("hi-IN", "नमस्ते रमा जी।", ("name", "रमा", "रमा"))
-    result = loop.adapt(name, ListenerContext(channel="wideband", max_length_ratio=9), provider="synthetic",
+    result = adapt(name, ListenerContext(channel="wideband", max_length_ratio=9), provider="synthetic",
                         model="synthetic-v1", caps=caps, recogniser=Deaf(), out_dir=tmp_path,
                         on_readback_miss=setting)  # fmt: skip
     trace = result.trace
@@ -376,7 +380,7 @@ def test_the_loop_records_once_that_warp_was_out_of_reach(tmp_path, caps, monkey
     from voice_ai.adapt import policy
 
     monkeypatch.setattr(policy, "can_warp", lambda provider: False)
-    result = loop.adapt(U, ListenerContext(channel="wideband", slow_pace=True, max_length_ratio=9),
+    result = adapt(U, ListenerContext(channel="wideband", slow_pace=True, max_length_ratio=9),
                         provider="synthetic", model="synthetic-v1", caps=caps, recogniser=Deaf(),
                         out_dir=tmp_path, on_readback_miss="slow")  # fmt: skip  (to climb on a miss)
     assert Level.warp not in [a.plan.level for a in result.trace.attempts]

@@ -114,6 +114,7 @@ def realiser(monkeypatch):
 
 def run(tmp_path, context=QUIET, recogniser=None, **kw):
     recogniser = recogniser or MockRecogniser()
+    kw = {"style": "v1"} | kw
     return loop.adapt(UTTERANCE, context, caps=None, recogniser=recogniser, out_dir=tmp_path, **VENDOR, **kw)
 
 
@@ -308,7 +309,7 @@ def test_with_the_real_policy_and_realiser(tmp_path):
     from voice_ai.adapt.capabilities import load_capabilities
 
     result = loop.adapt(UTTERANCE, NOISY, caps=load_capabilities(), recogniser=MockRecogniser(seed=2),
-                        out_dir=tmp_path, on_readback_miss="slow", **VENDOR)
+                        out_dir=tmp_path, on_readback_miss="slow", style="v1", **VENDOR)
     trace = result.trace
     assert trace.stop_reason is not StopReason.failed and result.audio_path.exists()
     levels = [int(a.plan.level) for a in trace.attempts]
@@ -316,7 +317,7 @@ def test_with_the_real_policy_and_realiser(tmp_path):
     assert Trace.model_validate_json(trace.model_dump_json()) == trace
     said = loop.adapt(UTTERANCE, NOISY, caps=load_capabilities(), recogniser=MockRecogniser(seed=2),
                       out_dir=tmp_path / "again", only_plan=trace.attempts[1].plan,
-                      budget=Budget(max_attempts=2), **VENDOR)
+                      budget=Budget(max_attempts=2), style="v1", **VENDOR)
     assert [a.draw for a in said.trace.attempts] == list(range(len(said.trace.attempts)))
     assert all(a.plan == trace.attempts[1].plan for a in said.trace.attempts)
 
@@ -363,7 +364,7 @@ def test_a_spend_cap_refusal_from_the_real_realiser_stops_the_run(tmp_path, monk
 
     monkeypatch.setattr(realise, "cached_synth", capped)
     result = loop.adapt(UTTERANCE, NOISY, caps=load_capabilities(), recogniser=Deaf(), out_dir=tmp_path,
-                        **VENDOR)
+                        style="v1", **VENDOR)
     assert result.trace.stop_reason is StopReason.max_cost
     assert [a.status for a in result.trace.attempts] == [SynthStatus.ok, SynthStatus.error]
     assert len(sent) == 2 and result.trace.chosen == 0
@@ -476,3 +477,27 @@ def test_max_level_keeps_the_delivery_levers_off_whichever_gate_fails(tmp_path, 
     assert result.trace.stop_reason is StopReason.no_more_levers and result.trace.chosen == 1
     longer = run(tmp_path / "b", FROM_TEXT)
     assert max(a.plan.level for a in longer.trace.attempts) > 1  # what the limit prevents
+
+
+def test_a_value_said_twice_has_room_in_the_default_length_cap(tmp_path):
+    """Style v3, the default, repeats a code, which would break the cap made for one reading."""
+    from voice_ai.adapt.capabilities import load_capabilities
+    from voice_ai.contracts import CriticalSpan
+
+    def spoken_at(text, kind, value, context, **kw):
+        a = text.index(value)
+        span = CriticalSpan(kind=kind, value=value, char_start=a, char_end=a + len(value))
+        done = loop.adapt(Utterance(id="u", language="en-IN", text=text, spans=[span]), context,
+                          caps=load_capabilities(), recogniser=Deaf(), out_dir=tmp_path, **VENDOR, **kw)
+        return done.trace
+
+    trace = spoken_at("Your code is 482113.", "code", "482113", ListenerContext(slow_pace=True))
+    assert trace.context.length_cap == 3.2
+    assert trace.attempts[1].plan.style == "v3" and trace.attempts[1].plan.text.count("four eight two") == 2
+    once = {"style_options": {"repeat": False}}
+    for kind, context, how, cap in (
+        ("code", ListenerContext(max_length_ratio=2.0), {}, 2.0),  # the caller's own cap is kept
+        ("code", ListenerContext(), once, 1.6), ("code", ListenerContext(), {"style": "v1"}, 1.6),
+        ("quantity", ListenerContext(), {}, 1.6),
+    ):  # fmt: skip
+        assert spoken_at("Your code is 482113.", kind, "482113", context, **how).context.length_cap == cap

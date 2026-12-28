@@ -350,7 +350,8 @@ def test_the_policys_own_plans_are_realised(run):
     previous = None
     for level in Level:
         for twice in (None, 0) if level else (None,):
-            p = make_plan(utt, ListenerContext(), level, caps, "synthetic", "synthetic-v1", say_twice=twice)
+            p = make_plan(utt, ListenerContext(), level, caps, "synthetic", "synthetic-v1", say_twice=twice,
+                          style="v1")
             attempt, timing, events = run(p, caps, index=int(level), previous=previous)
             assert attempt.status is SynthStatus.ok, attempt.error
             check_offsets(attempt, timing)
@@ -377,7 +378,7 @@ def test_stitched_pieces_get_only_their_own_breaks(run, tmp_path, text):
             return super().synth(req.model_copy(update={"params": rest}))
 
     caps, utt = Caps(request_pace="pace", exact_pause="breaks"), utterance(text)
-    p = make_plan(utt, ListenerContext(), Level.native, caps, "synthetic", "synthetic-v1")
+    p = make_plan(utt, ListenerContext(), Level.native, caps, "synthetic", "synthetic-v1", style="v1")
     assert p.params["breaks"] and any(u.lever is Lever.stitch_span for u in p.levers)
     attempt, timing, _ = run(p, caps, utt=utt, provider=TakesBreaks(tmp_path / "vendor"))
     assert attempt.status is SynthStatus.ok, attempt.error

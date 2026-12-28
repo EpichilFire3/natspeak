@@ -197,7 +197,8 @@ def syllables(word: str, language: str) -> list[str]:
         from .normalize import normalize
         from .tokens import tokenize_words
 
-        spoken = [w for w, _, _ in tokenize_words(normalize(word, language).text) if not is_number(w)]
+        said = normalize(word, language, "v1").text  # one number: the count must not move with the style
+        spoken = [w for w, _, _ in tokenize_words(said) if not is_number(w)]
         return [s for w in spoken for s in syllables(w, language)] or [word]
     if is_latin(word):
         return _latin(word) or [word]

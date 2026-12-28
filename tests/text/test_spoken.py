@@ -1,9 +1,13 @@
+from functools import partial
+
 import pytest
 
 from voice_ai.text import spoken
 from voice_ai.text.normalize import normalize, spoken_tokens
 from voice_ai.text.tokens import tokenize_words
 
+# The cases of this file are style v1, which the stored benchmark runs were made in.
+normalize = partial(normalize, style="v1")
 LANGUAGES = ["hi-IN", "mr-IN", "gu-IN", "en-IN"]
 
 

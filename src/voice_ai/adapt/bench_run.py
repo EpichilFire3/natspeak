@@ -63,6 +63,8 @@ from voice_ai.quality.loudness import normalise_loudness
 from voice_ai.text.entities import match
 
 UNSCORED = "not scored yet"
+# The texts of every benchmark run were made in style v1, and its audio is cached under them.
+STYLE = "v1"
 CONDITION_ORDER = list(Condition)
 _OPEN_LOOP = {Condition.level1: Level.text, Condition.level2: Level.native, Condition.level3: Level.warp}
 # The judge's line is not the loop's: other noise, and a seed per utterance (design, section 7).
@@ -365,7 +367,7 @@ class _Job:
         for level in levels:
             plan = self.engine.make_plan(
                 utterance, self.context, level, self.caps, **who,
-                baseline_s=None if level is Level.default else baseline_s,
+                baseline_s=None if level is Level.default else baseline_s, style=STYLE,
             )
             attempt, timing, events = self.engine.realise(
                 plan, utterance, **who, caps=self.caps, attempt_index=len(attempts), out_dir=out_dir,
@@ -401,13 +403,13 @@ class _Job:
             how = {} if _timing_gates(self.text_only, self.adaptive_start) else {"slow_pace": True}
             only = self.engine.make_plan(
                 utterance, self.context.model_copy(update=how), self.redraw_level, self.caps, **who,
-                baseline_s=baseline_s,
+                baseline_s=baseline_s, style=STYLE,
             )
         return self.engine.adapt(
             utterance, context, **who, caps=self.caps, recogniser=self.loop_recogniser,
             budget=budget, out_dir=out_dir, store=self.store, guard=self.guard, only_plan=only,
             on_readback_miss=self.on_miss, max_level=Level.text if self.text_only else None,
-            when_no_rephrase=self.when_no_rephrase,
+            when_no_rephrase=self.when_no_rephrase, style=STYLE,
         ).trace
 
     def unit(
@@ -963,7 +965,9 @@ def ceiling(
     for u in items:
         def plan(level: Level, say_twice: int | None = None, form: int = 0, u: Utterance = u) -> str:
             forms = dict.fromkeys(range(len(u.spans)), form)
-            return engine.make_plan(u, context, level, caps, **who, say_twice=say_twice, forms=forms).text
+            return engine.make_plan(
+                u, context, level, caps, **who, say_twice=say_twice, forms=forms, style=STYLE
+            ).text
 
         texts = {level: plan(level) for level in Level}
         # A retry may say any span another way (a span with fewer forms keeps its last one) or say one twice.

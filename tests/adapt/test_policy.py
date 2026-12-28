@@ -1,4 +1,5 @@
 import json
+from functools import partial
 
 import pytest
 
@@ -23,6 +24,8 @@ from voice_ai.contracts import CriticalSpan, Utterance
 from voice_ai.text import spoken
 from voice_ai.text.entities import match
 
+# The cases of this file are style v1, which the stored benchmark runs were made in.
+make_plan, next_plan = partial(make_plan, style="v1"), partial(next_plan, style="v1")
 LANGS = list(data.LANGUAGES)
 CONTEXTS = [
     ListenerContext(),

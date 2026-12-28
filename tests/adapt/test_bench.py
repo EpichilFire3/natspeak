@@ -48,6 +48,7 @@ from voice_ai.adapt.report import (
     write_friction,
     write_report,
 )
+from voice_ai.adapt.sim import MockRecogniser
 from voice_ai.audio import write_wav
 from voice_ai.bench.data import load
 from voice_ai.cli import app
@@ -97,7 +98,7 @@ class Engine:
     def load_capabilities(self, probe_dir=None):
         return SimpleNamespace(lookup=lambda *a: None)
 
-    def make_plan(self, u, context, level, caps, provider, model, voice="default", baseline_s=None):
+    def make_plan(self, u, context, level, caps, provider, model, voice="default", baseline_s=None, **_):
         spans = [
             ShapedSpan(
                 span_index=i, char_start=s.char_start, char_end=s.char_end, units=3 if i == 0 else 4,
@@ -590,13 +591,39 @@ def test_adaptive_can_start_at_level_1(tmp_path, engine, monkeypatch):
         run(tmp_path, conditions=[Condition.adaptive], items=1, budget=three)
 
 
+def test_every_benchmark_text_names_style_v1(tmp_path, monkeypatch):
+    """The library's default is v3. The cached audio of the benchmark is of v1's texts."""
+    named = []
+
+    def spied(name, does):
+        def call(*args, **kw):
+            named.append((name, kw.get("style")))
+            return does(*args, **kw)
+        return call
+
+    real = bench_run._engine()
+    real.make_plan, real.adapt = spied("make_plan", real.make_plan), spied("adapt", real.adapt)
+    monkeypatch.setattr(bench_run, "_engine", lambda: real)
+    items, vendor = load("en-IN")[:1], bench_run.vendor_ref("synthetic")
+    bench_run.ceiling(items, vendor, list(Condition))
+    assert {n for n, _ in named} == {"make_plan"} and {s for _, s in named} == {"v1"}
+    named.clear()
+    run_bench(items, [vendor], [Channel.phone], [Condition.level1, Condition.redraw, Condition.adaptive],
+              MockRecogniser("mock", seed=0), None, tmp_path, "test")  # fmt: skip
+    assert {n for n, _ in named} == {"make_plan", "adapt"} and {s for _, s in named} == {"v1"}
+    plans = [a["plan"] for line in bench_run.read_jsonl(tmp_path / "traces.jsonl")
+             for a in line["trace"]["attempts"]]  # fmt: skip
+    assert len(plans) >= 3 and not any("style" in p for p in plans)
+
+
 def test_starting_at_level_1_changes_no_text():
     from voice_ai.adapt.capabilities import load_capabilities
     from voice_ai.adapt.models import ListenerContext
 
     caps = load_capabilities()
     for u in load("hi-IN")[:5]:
-        a, b = (policy.make_plan(u, ListenerContext(slow_pace=slow), 1, caps, "sarvam", "bulbul:v3")
+        a, b = (policy.make_plan(u, ListenerContext(slow_pace=slow), 1, caps, "sarvam", "bulbul:v3",
+                                 style="v1")
                 for slow in (False, True))
         assert (a.text, a.params, a.levers) == (b.text, b.params, b.levers)
 

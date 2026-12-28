@@ -430,7 +430,7 @@ def say(kind: str, value: str, language: str, **style) -> str:
         if any(c.isdigit() for c in value):
             from .normalize import normalize
 
-            return normalize(value, language).text
+            return normalize(value, language, "v1").text
         return value
     raise ValueError(f"unknown kind {kind!r}")
 

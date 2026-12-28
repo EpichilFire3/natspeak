@@ -612,7 +612,8 @@ def count_syllables(item: TestItem) -> int | None:
     from ..text.schwa import syllable_count
     from ..text.tokens import tokenize_words
 
-    text = normalize(item.punctuated, item.language).text
+    # v1 named: the probe's cached figures were made with it, and the library default is now v3.
+    text = normalize(item.punctuated, item.language, style="v1").text
     return sum(syllable_count(word, item.language) for word, _, _ in tokenize_words(text)) or None
 
 

@@ -40,7 +40,7 @@ from voice_ai.adapt.models import (
     Trace,
 )
 from voice_ai.audio import read_wav, write_wav
-from voice_ai.contracts import SynthStatus, Timing, Utterance
+from voice_ai.contracts import SpanKind, SynthStatus, Timing, Utterance
 from voice_ai.cost.guard import estimate_inr
 from voice_ai.quality.loudness import normalise_loudness
 
@@ -119,7 +119,7 @@ def adapt(
     on_readback_miss: OnMiss | None = None,
     max_level: Level | None = None,
     when_no_rephrase: WhenNoRephrase = "stop",
-    style: Style = "v1",
+    style: Style = "v3",
     style_options: dict[str, Any] | None = None,
 ) -> AdaptResult:
     """Say one utterance, doing as little as the checks allow.
@@ -130,7 +130,8 @@ def adapt(
     `adapt.policy`); the one used is written in the trace. No plan above `max_level` is made: `Level.text`
     keeps every delivery lever off, whichever gate fails. `when_no_rephrase`: see the top of this file.
     `style`: the words and groups of level 1 and above (see `adapt.policy`). `style_options`: the options of
-    style v3 (`text.style_v3.Options`), for that style only.
+    style v3 (`text.style_v3.Options`), for that style only. Style v3 says a phone number or code twice, so
+    the default length cap is doubled for a line that holds one; a cap the caller sets is kept.
     """
     if when_no_rephrase not in get_args(WhenNoRephrase):
         raise ValueError(f"when_no_rephrase is 'stop' or 'redraw', not {when_no_rephrase!r}")
@@ -138,6 +139,8 @@ def adapt(
     budget = budget or Budget()
     out = Path(out_dir) / _safe(utterance.id)
     vendor = {"provider": provider, "model": model, "voice": voice}
+    if style == "v3" and (style_options or {}).get("repeat", True):
+        context = _room_to_repeat(context, utterance)
     attempts: list[Attempt] = []
     timings: list[Timing | None] = []
     friction: list[FrictionEvent] = []
@@ -164,7 +167,7 @@ def adapt(
         attempts[i] = Attempt.model_validate({**dict(a), "scorecard": card})
 
     if only_plan is not None and only_plan.level:
-        plain = _make_plan(utterance, context, 0, caps, **vendor)
+        plain = _make_plan(utterance, context, 0, caps, style=style, **vendor)
         reference, _, _ = realise(plain, 0, out / "reference")
         baseline = reference.duration_s if reference.status is SynthStatus.ok else None
 
@@ -172,8 +175,7 @@ def adapt(
     while True:
         plan = _plan_for(
             utterance, context, attempts, caps, vendor, only_plan, start_rung, baseline, on_miss,
-            ({} if style == "v1" else {"style": style})
-            | ({"style_options": style_options} if style_options else {}),
+            {"style": style} | ({"style_options": style_options} if style_options else {}),
         )
         if plan is not None and max_level is not None and plan.level > max_level:
             plan = None
@@ -233,6 +235,14 @@ def adapt(
         _score_the_rest(attempts, context, budget, recogniser, check)
         chosen = _best(attempts, context)
     return _result(utterance, context, vendor, attempts, chosen, stop, friction, out, on_miss)
+
+
+def _room_to_repeat(context: ListenerContext, utterance: Utterance) -> ListenerContext:
+    """The context with its default length caps doubled when a phone number or code will be said twice."""
+    if not any(s.kind in (SpanKind.phone, SpanKind.code) for s in utterance.spans):
+        return context
+    caps = {"max_length_ratio", "max_length_ratio_repeat"} - context.model_fields_set
+    return context.model_copy(update={name: 2 * getattr(context, name) for name in caps})
 
 
 def _safe(name: str) -> str:

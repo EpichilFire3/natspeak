@@ -1,3 +1,5 @@
+from functools import partial
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -7,6 +9,8 @@ from voice_ai.text.normalize import HI, MR, normalize, number_to_words
 from voice_ai.text.schwa import syllable_count, syllables
 from voice_ai.text.tokens import tokenize_words
 
+# The cases of this file are style v1, which the stored benchmark runs were made in.
+normalize = partial(normalize, style="v1")
 DEVA = st.text(alphabet=[chr(c) for c in range(0x900, 0x980)] + ["\u200c", "\u200d"], min_size=1, max_size=12)
 
 
