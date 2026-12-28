@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from voice_ai.adapt.capabilities import load_capabilities
+from voice_ai.adapt.models import Channel, Level, ListenerContext
+from voice_ai.adapt.policy import make_plan
 from voice_ai.bench.data import CANONICAL, LANGUAGES, BenchItem, load_items
 from voice_ai.contracts.models import SpanKind
 from voice_ai.text.entities import find_entities, match
@@ -18,6 +21,12 @@ import build_evalset as ev  # noqa: E402
 
 DATA = ROOT / "data/evalset"
 FOUND = {"amount", "date", "time", "phone", "code", "quantity"}  # names and addresses are never "found"
+# Formats `find_entities` may take for a quantity. The run does not need it: the values are marked in the
+# line, and `match` scores them.
+NOT_FOUND = ("phone:toll_free", "phone:landline", "code:digits", "code:last_four", "code:long")
+
+
+CAPS = load_capabilities()
 
 
 def lines(language: str) -> list[BenchItem]:
@@ -63,13 +72,49 @@ def test_no_line_twice_and_none_from_the_old_set(sets):
     assert not {i.text for i in items} & {i.text for x in LANGUAGES for i in load_items(x)}
 
 
-def test_every_value_is_found_in_its_own_line_with_its_kind(sets):
+def spoken(item: BenchItem) -> str:
+    """The line as natural speech sends it."""
+    text = make_plan(
+        item.utterance(), ListenerContext(channel=Channel.phone), Level.text, CAPS, provider="sarvam",
+        model="bulbul:v4-flash", voice="default", baseline_s=None, style="v3",
+    ).text
+    return text.replace("\n", " ")
+
+
+def formats(item: BenchItem) -> list[str]:
+    return [t.split(":", 1)[1] for t in item.tags if t[0].isdigit()]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_strict_scorer_reads_every_value_as_written_and_as_spoken(language, sets):
+    wrong = []
+    for item in sets[language]:
+        said = spoken(item)
+        for s, fmt in zip(item.spans, formats(item), strict=True):
+            if not match(s.kind, s.value, said, language, strict=True).found:
+                wrong.append((item.id, s.value, said))
+            strict = fmt not in ("date:slash", "date:dash")  # strict wants a month's name; figures have none
+            if not match(s.kind, s.value, item.text, language, strict=strict).found:
+                wrong.append((item.id, s.value, item.text))
+    assert not wrong
+
+
+def test_the_strict_scorer_rejects_a_changed_digit(sets):
+    for language, items in sets.items():
+        for item in items:
+            for s in item.spans:
+                if s.kind.value in ("phone", "code") and s.value[-1].isdigit():
+                    other = s.value[:-1] + str((int(s.value[-1]) + 1) % 10)
+                    assert not match(s.kind, other, spoken(item), language, strict=True).found, item.id
+
+
+def test_the_value_finder_finds_the_rest(sets):
     wrong = []
     for language, items in sets.items():
         for item in items:
             found = find_entities(item.text, language)
-            for s in item.spans:
-                if s.kind.value not in FOUND:
+            for s, fmt in zip(item.spans, formats(item), strict=True):
+                if s.kind.value not in FOUND or fmt.startswith(NOT_FOUND):
                     continue
                 if not any(e.kind == s.kind and e.value == s.value and e.char_start < s.char_end
                            and s.char_start < e.char_end for e in found):
@@ -83,15 +128,6 @@ def test_nothing_else_in_a_line_looks_like_a_value(sets):
             for e in find_entities(item.text, language):
                 inside = any(e.char_start < s.char_end and s.char_start < e.char_end for s in item.spans)
                 assert inside, item.text
-
-
-def test_the_strict_scorer_reads_names_and_addresses_from_the_written_line(sets):
-    for language, items in sets.items():
-        for item in items:
-            for s in item.spans:
-                if s.kind.value not in FOUND:
-                    assert item.text[s.char_start : s.char_end] == s.value
-                    assert match(s.kind, s.value, item.text, language, strict=True).found, item.text
 
 
 def test_values_are_canonical_and_a_line_holds_one_to_three(sets):
@@ -115,12 +151,47 @@ def test_every_language_has_ranges_decimals_and_24_hour_times_in_every_block(set
             assert {"quantity:decimal", "quantity:half_quarter"} & tags, (language, block)
 
 
-def test_voices_and_speeds_are_spread_evenly(sets):
+def test_voices_and_speeds_are_spread_evenly_over_the_kinds(sets):
+    for language, items in sets.items():
+        voices, paces = Counter(), Counter()
+        for item in items:
+            voice, pace = item.tags[-2:]
+            assert voice.startswith("voice:") and pace.startswith("pace:")
+            voices.update([voice, *((voice, s.kind.value) for s in item.spans)])
+            paces.update([pace])
+        assert {voices[f"voice:{v}"] for v in (1, 2, 3, 4)} == {42}
+        assert paces == {"pace:1.0": 84, "pace:0.7": 42, "pace:1.3": 42}
+        cells = [voices[f"voice:{v}", k] for v in (1, 2, 3, 4) for k in ev.KINDS]
+        assert 11 <= min(cells) and max(cells) <= 14, language
+
+
+def test_the_first_42_lines_are_a_fair_sample(sets):
     for items in sets.values():
-        voices = Counter(t for i in items for t in i.tags if t.startswith("voice:"))
-        paces = Counter(t for i in items for t in i.tags if t.startswith("pace:"))
-        assert set(voices.values()) == {42}
-        assert paces == {"pace:1.0": 84, "pace:0.7": 44, "pace:1.3": 40}
+        kinds = Counter(s.kind.value for i in items[:42] for s in i.spans)
+        assert set(kinds) == set(ev.KINDS) and set(kinds.values()) <= {11, 12, 13, 14}
+
+
+def test_no_sentence_is_used_more_than_four_times(sets):
+    for items in sets.values():
+        assert max(Counter(i.tags[1] for i in items).values()) <= 4
+
+
+def test_the_mix_of_codes_phones_and_amounts(sets):
+    for language, items in sets.items():
+        fmt = Counter(f for i in items for f in formats(i))
+        assert sum(n for f, n in fmt.items() if f.startswith("code:long")) == 8
+        assert fmt["code:last_four"] == 4
+        codes = Counter(slot for i in items for slot in ev_slots(language, i) if slot.startswith("code:"))
+        assert codes["code:otp"] + codes["code:pin"] == 10 and codes["code:pincode"] == 4
+        assert fmt["phone:toll_free"] + fmt["phone:landline"] + fmt["phone:hyphen"] == 8
+        amounts = [float(s.value) for i in items for s in i.spans if s.kind == "amount"]
+        assert {150, 1500, 2500} <= set(amounts), language
+        assert fmt["amount:round"] >= 14 and sum(a >= 100_000 for a in amounts) <= 15, language
+
+
+def ev_slots(language: str, item: BenchItem) -> list[str]:
+    shape = next(s for s in ev.shapes(language) if s.id == item.tags[1].removeprefix("shape:"))
+    return [":".join(slot) for slot in shape.slots()]
 
 
 def test_the_bench_loader_reads_the_files(monkeypatch, sets):
