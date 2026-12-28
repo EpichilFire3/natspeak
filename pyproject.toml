@@ -26,7 +26,6 @@ pkit = "voice_ai.cli:app"
 
 [project.optional-dependencies]
 music = ["mido>=1.3"]
-google = ["google-auth>=2.30", "requests>=2.32"]
 # Neural forced aligner. The MMS_FA weights it downloads on first use are CC-BY-NC 4.0.
 neural = ["torch>=2.9", "torchaudio>=2.9", "uroman>=1.3"]
 
