@@ -1,5 +1,5 @@
 """The `style` option: v1, nothing changes; v2, pauses, gaps and pieces follow the listener's notes; v3, the
-default, is the house style, whose wordings are in tests/text/test_house_style.py."""
+default, is natural speech, whose wordings are in tests/text/test_natural_speech.py."""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ def test_a_measured_rate_sets_the_speed(caps):
     assert speeds == [0.83, None, 0.74, 0.7]
 
 
-# ---------------------------------------------------------------- style v3, the house style
+# ---------------------------------------------------------------- style v3, natural speech
 
 
 def _v3(u, caps, level=1, **kw):

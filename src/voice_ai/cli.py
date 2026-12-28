@@ -455,7 +455,7 @@ def say(
     repeats: Annotated[int, typer.Option(help="Times the listener has asked again.")] = 0,
     slow_pace: Annotated[bool, typer.Option("--slow-pace")] = False,
     style: Annotated[
-        str, typer.Option(help="How values are said: v3 (the house style, docs/house-style.md), v2 or v1.")
+        str, typer.Option(help="How values are said: v3 (natural speech, docs/natural-speech.md), v2 or v1.")
     ] = "v3",
     number_system: Annotated[
         str, typer.Option(help="v3, English: auto (currency, then commas), lakh or million.")
@@ -575,15 +575,47 @@ def _recogniser(spec: str, judge: bool = False) -> Any:
     return stt_recogniser(vendor, model or None)
 
 
+def _bench_items(
+    languages: Any, n: int | None, dev: bool, data: Path | None, only: list[str] | None = None
+) -> list[Any]:
+    from .adapt.bench_run import load_lines
+    from .bench.data import generate, load
+
+    if dev and data:
+        raise ValueError("--dev makes its own sentences: leave out --data")
+    items = []
+    for name in languages:
+        found = load_lines(data, name) if data else generate(name, n or 6, seed=1000) if dev else load(name)
+        items += [u for u in found if u.id in only] if only else found[:n] if n else found
+    if only and (missing := set(only) - {u.id for u in items}):
+        raise ValueError(f"no such line: {', '.join(sorted(missing))}")
+    return items
+
+
+def _line_voices(given: list[str] | None) -> dict[str, list[str]]:
+    """`hi-IN=a,b,c,d`: the names of voice slots 1, 2, 3, 4."""
+    out = {}
+    for text in given or []:
+        language, _, names = text.partition("=")
+        voices = [v.strip() for v in names.split(",")]
+        if not language or not all(voices) or language in out:
+            raise ValueError(f"--line-voice is LANGUAGE=name,name,..., once a language, not {text!r}")
+        out[language] = voices
+    return out
+
+
 @bench.command("run")
 def bench_run(
     out: Annotated[Path, typer.Option("--out", "-o")] = Path("out/bench"),
     vendor: Annotated[list[str] | None, typer.Option(help="provider[:model[:voice]]; repeat.")] = None,
     language: Annotated[list[str] | None, typer.Option("--language", "-l", help="Repeatable.")] = None,
-    n: Annotated[int | None, typer.Option(help="Utterances per language; default 30.")] = None,
+    n: Annotated[int | None, typer.Option(help="Utterances per language; default all, 30.")] = None,
     dev: Annotated[bool, typer.Option("--dev", help="Generated dev sentences, not the test set.")] = False,
     condition: Annotated[list[str] | None, typer.Option(help="Repeat; default all six.")] = None,
-    channel: Annotated[list[str] | None, typer.Option(help="Repeat; default all three.")] = None,
+    channel: Annotated[
+        list[str] | None,
+        typer.Option(help="Repeat; default wideband, phone, phone_noisy. Also phone_bad and phone_quiet."),
+    ] = None,
     loop_recogniser: Annotated[str, typer.Option(help="mock or vendor[:model]")] = "mock",
     scorer: Annotated[str, typer.Option(help="none (score later), mock or vendor[:model]")] = "none",
     max_attempts: Annotated[int, typer.Option()] = 5,
@@ -606,27 +638,36 @@ def bench_run(
     when_no_rephrase: Annotated[
         str, typer.Option(help="adaptive with no other plan for what failed: stop, or redraw the last one.")
     ] = "stop",
+    data: Annotated[
+        Path | None, typer.Option(help="A folder of lines, such as data/evalset; default data/bench.")
+    ] = None,
+    line: Annotated[list[str] | None, typer.Option(help="Only the line with this id; repeat.")] = None,
+    style: Annotated[str, typer.Option(help="Wording of level 1 and above: v1, v2 or v3.")] = "v1",
+    line_voice: Annotated[
+        list[str] | None, typer.Option(help="hi-IN=a,b,c,d: the voices for the lines' voice:N tags; repeat.")
+    ] = None,
+    line_speed: Annotated[
+        bool, typer.Option("--line-speed", help="The vendor speed in each line's pace:X tag; level0, level1.")
+    ] = False,
     yes: YesOpt = False,
 ) -> None:
     """Make the audio for every condition and channel. Rerun to continue where it stopped."""
     with _friendly(), _waiver(yes):
-        from .adapt.bench_run import run_bench, vendor_ref
+        from .adapt.bench_run import line_condition, run_bench, vendor_ref
         from .adapt.models import Budget, Channel, Condition, Level
-        from .bench.data import LANGUAGES, generate, load
+        from .bench.data import DATA_DIR, LANGUAGES
 
-        items = []
-        for name in language or LANGUAGES:
-            found = generate(name, n or 6, seed=1000) if dev else load(name)
-            items += found[:n] if n else found
         run_bench(
-            items, [vendor_ref(v) for v in vendor or ["synthetic"]],
-            [Channel(c) for c in channel] if channel else list(Channel),
+            _bench_items(language or LANGUAGES, n, dev, data, line),
+            [vendor_ref(v) for v in vendor or ["synthetic"]],
+            [line_condition(c) for c in channel] if channel else list(Channel),
             [Condition(c) for c in condition] if condition else list(Condition),
             _recogniser(loop_recogniser), None if scorer == "none" else _recogniser(scorer, judge=True), out,
             "dev" if dev else "test", budget=Budget(max_attempts=max_attempts, max_cost_inr=max_cost),
             redraw_level=Level(redraw_level), retry_errors=retry_errors, keep_failures=keep_failures,
             adaptive_start=Level(adaptive_start), length_cap=length_cap, text_only=text_only,
-            when_no_rephrase=when_no_rephrase,
+            when_no_rephrase=when_no_rephrase, style=style, data=data or DATA_DIR,
+            line_voices=_line_voices(line_voice), line_speeds=line_speed,
             synth_channel=Channel(synth_channel) if synth_channel else None,
             progress=typer.echo,
         )
@@ -636,7 +677,7 @@ def bench_run(
 @bench.command("ceiling")
 def bench_ceiling(
     vendor: Annotated[str, typer.Option(help="provider[:model[:voice]]")],
-    n: Annotated[int | None, typer.Option(help="Utterances per language; default 30.")] = None,
+    n: Annotated[int | None, typer.Option(help="Utterances per language; default all, 30.")] = None,
     dev: Annotated[bool, typer.Option("--dev")] = False,
     condition: Annotated[list[str] | None, typer.Option(help="Repeat; default all six.")] = None,
     max_attempts: Annotated[int, typer.Option()] = 5,
@@ -644,24 +685,26 @@ def bench_ceiling(
     synth_channel: Annotated[str, typer.Option()] = "phone_noisy",
     loop_recogniser: Annotated[str, typer.Option(help="vendor[:model] priced for the loop")] = "sarvam",
     adaptive_start: Annotated[int, typer.Option(help="As in `bench run`.")] = 0,
+    data: Annotated[
+        Path | None, typer.Option(help="A folder of lines, such as data/evalset; default data/bench.")
+    ] = None,
+    line: Annotated[list[str] | None, typer.Option(help="Only the line with this id; repeat.")] = None,
+    style: Annotated[str, typer.Option(help="Wording of level 1 and above: v1, v2 or v3.")] = "v1",
 ) -> None:
     """The most a `bench run` with these options can bill, at list price. Makes no call."""
     with _friendly():
         from .adapt.bench_run import ceiling, vendor_ref
         from .adapt.models import Channel, Condition, Level
-        from .bench.data import LANGUAGES, generate, load
+        from .bench.data import LANGUAGES
         from .cost.guard import estimate_inr
         from .stt.registry import get_transcriber
 
-        items = []
-        for name in LANGUAGES:
-            found = generate(name, n or 6, seed=1000) if dev else load(name)
-            items += found[:n] if n else found
+        items = _bench_items(LANGUAGES, n, dev, data, line)
         ref = vendor_ref(vendor)
         conditions = [Condition(c) for c in condition] if condition else list(Condition)
         top = ceiling(
             items, ref, conditions, max_attempts=max_attempts, redraw_level=Level(redraw_level),
-            synth_channel=Channel(synth_channel), adaptive_start=Level(adaptive_start),
+            synth_channel=Channel(synth_channel), adaptive_start=Level(adaptive_start), style=style,
         )
         speech = estimate_inr(ref.provider, ref.model, int(top["chars"]))
         listen = 0.0

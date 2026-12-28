@@ -2,6 +2,9 @@
 
     uv run --no-sync python scripts/panel_vs_ear.py
 
+A look back at the pilot. The listening was casual, so nothing here is counted in the new evaluation, used to
+calibrate it or used as a gate (docs/eval-plan.md).
+
 Free and offline: it reads answer files, page keys and run folders, calls nothing and writes nothing. For use
 inside the repo only: the listener's own numbers are not for the public site.
 
@@ -229,7 +232,7 @@ def dictation() -> list[str]:
 
 
 def wording() -> list[str]:
-    """The house-style clips against one recogniser's transcript, where it is the clip that was heard."""
+    """The natural-speech clips against one recogniser's transcript, where it is the clip that was heard."""
     from voice_ai.text.entities import find_entities, match
 
     key = json.loads((ROOT / "site/wording/key.json").read_text(encoding="utf-8"))
@@ -254,7 +257,7 @@ def wording() -> list[str]:
         heard = match(a["kind"], value, clip["read_back"], language, strict=True).found
         rows.append({"panel": heard, "ear": a["heard"], "line": a["line"]})
     missed = ", ".join(r["line"] for r in rows if not r["panel"]) or "none"
-    return ["", f"== {key['provider']} {key['model']}, house style, by ear on clean audio (site/wording)",
+    return ["", f"== {key['provider']} {key['model']}, natural speech, by ear on clean audio (site/wording)",
             f"  Not the panel: one recogniser ({pairs['recogniser']}), strict matcher. {len(rows)} of "
             f"{len(answers)} clips joined; {changed} left out (the clip was made again since)", "",
             *breakdown(rows, []), f"  Missed by the recogniser: {missed}"]
@@ -263,7 +266,7 @@ def wording() -> list[str]:
 def not_joined() -> list[str]:
     taken = len(list((ROOT / "site/listen/results").glob("*.json")))
     return ["", "== Not joined to the panel",
-            "  Dictation (36 values) and the house-style check (32 clips): no panel ever read those clips.",
+            "  Dictation (36 values) and the natural-speech check (32 clips): no panel read those clips.",
             "  One recogniser did, so they are shown above against that one only.",
             f"  The old listening test (site/listen): {taken} answer files. It was never taken.",
             "  bulbul:v4-flash and eleven_v4 on the benchmark lines: the panel read them, nobody heard them."]

@@ -1,16 +1,16 @@
-"""Build the listening page for the wordings of the house style: lines to clips to site/wording/.
+"""Build the listening page for the natural-speech wordings: lines to clips to site/wording/.
 
     uv run --no-sync python scripts/build_wording_check.py --texts                 what would be sent (free)
     uv run --no-sync python scripts/build_wording_check.py --only 'hi-w1|gu-w5'    these clips, no page
     uv run --no-sync python scripts/build_wording_check.py                         every clip and the page
 
-The plan is out/house-style/CARD.md. The lines are in out/house-style/lines.json; `sent` there is written by
-this script from normalize(text, language, style="v3"). One plain request a line: default voice, vendor
-defaults, no delivery lever, no read-back, no phone line. Clips come through the kit's cache, so a second run
-costs nothing and gives the same files (KIT_CACHE_MODE=replay, the default, never calls the vendor). To make
-clips, set KIT_CACHE_MODE=record and the caps that --texts prints. Any refusal stops the run; nothing is sent
-twice. The page (index.html, style.css, app.js) is a copy of site/check/, but its last screen names
-score_wording.py, the scorer of this page.
+The plan is out/natural-speech/CARD.md. The lines are in out/natural-speech/lines.json; `sent` there is
+written by this script from normalize(text, language, style="v3"). One plain request a line: default voice,
+vendor defaults, no delivery lever, no read-back, no phone line. Clips come through the kit's cache, so a
+second run costs nothing and gives the same files (KIT_CACHE_MODE=replay, the default, never calls the
+vendor). To make clips, set KIT_CACHE_MODE=record and the caps that --texts prints. Any refusal stops the run;
+nothing is sent twice. The page (index.html, style.css, app.js) is a copy of site/check/, but its last screen
+names score_wording.py, the scorer of this page.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_check import PAGE, to_mp3  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-LINES = ROOT / "out/house-style/lines.json"
+LINES = ROOT / "out/natural-speech/lines.json"
 SITE, OUT = ROOT / "site/check", ROOT / "site/wording"
 CHECK_SCORER, SCORER = "scripts/score_check.py", "scripts/score_wording.py"
 PROVIDER, MODEL = "sarvam", "bulbul:v4-flash"

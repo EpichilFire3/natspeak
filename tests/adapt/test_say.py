@@ -24,7 +24,7 @@ def test_say_refuses_groq_in_the_loop(tmp_path):
     assert done.exit_code == 1 and "groq" in done.output
 
 
-def test_say_uses_the_house_style_unless_told_otherwise(tmp_path):
+def test_say_uses_natural_speech_unless_told_otherwise(tmp_path):
     text = "Your code is KE-2F2L. Pay on 03/04/2027."
     said = {}
     ways = {"v3": [], "MDY": ["--date-order", "MDY", "--no-repeat"], "v1": ["--style", "v1"]}
@@ -39,7 +39,7 @@ def test_say_uses_the_house_style_unless_told_otherwise(tmp_path):
     assert "dash" not in said["v1"]
 
 
-def test_say_keeps_the_house_style_when_asked_again(tmp_path):
+def test_say_keeps_natural_speech_when_asked_again(tmp_path):
     for repeats in ("0", "1", "2"):
         out = tmp_path / repeats
         done = CliRunner().invoke(
