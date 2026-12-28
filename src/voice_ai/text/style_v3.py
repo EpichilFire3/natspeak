@@ -5,10 +5,10 @@
 spoken form already says ("₹" before it, "PM" after it). Both paths read a number in `_read`, so they cannot
 differ in the rules. `sentence_end` and `again` place the repeat of a phone or code.
 
-What v3 does differently from v2: half words with सौ, हज़ार, लाख and करोड़ in a quantity and with लाख and करोड़
-in an amount (`HALF_AMOUNT_FROM`), in English too ("one and a half lakh"), "point" in every language, the
-numbers for a time, a spoken "dash", dollars and cents, the repeat, and no English words in another language's
-line after a miss.
+What v3 does differently from v2: half words with सौ, हज़ार, लाख and करोड़ in a quantity and in a whole amount
+(`half_whole` is the one rule for both), in English too ("one and a half lakh"), "point" in every language,
+the numbers for a time, a spoken "dash", dollars and cents, the repeat, and no English words in another
+language's line after a miss.
 
 No native speaker has read the words in this file.
 """
@@ -70,9 +70,6 @@ FRACTIONS = {
     "mr": {"0.25": "पाव", "0.5": "अर्धा", "0.75": "पाऊण"},
     "gu": {"0.25": "પા", "0.5": "અડધો", "0.75": "પોણો"},
 }
-# An amount takes half and quarter words with a magnitude of this size or more: "डेढ़ लाख रुपये", but ₹1,500 is
-# "एक हज़ार पाँच सौ रुपये". 1000 would add thousands.
-HALF_AMOUNT_FROM = 10**5
 # By number system, the largest first: size and key in spoken.WORDS, or the English word.
 MAGNITUDES = {
     "lakh": ((10**7, "crore"), (10**5, "lakh"), (1000, "thousand")),
@@ -344,17 +341,21 @@ def _english_half(count: Decimal, magnitude: str = "") -> str | None:
     return words and f"{spoken.cardinal(units, 'en-IN')} and {words}"
 
 
-def _half_magnitude(
-    value: Decimal, language: str, system: str = "lakh", least: int = 1000
-) -> str | None:
-    """A half or quarter multiple of the largest magnitude in `value`, `least` or larger: "ढाई करोड़"."""
+def half_whole(value: Decimal, language: str, system: str = "lakh") -> str | None:
+    """A whole number, of things or of money, that is an exact half or quarter multiple of its largest
+    magnitude: "डेढ़ सौ", "ढाई हज़ार", "साढ़े तीन करोड़", or None. A hundred crore and more counts its crores by the
+    same rule: "डेढ़ लाख करोड़"."""
     lang = spoken.lang_code(language)
-    for size, key in MAGNITUDES[system if lang == "en" else "lakh"]:
-        if value >= size >= least:
-            count = value / size
-            said = _english_half(count, key) if lang == "en" else half_words(count, language)
-            return said and f"{said} {spoken.WORDS[lang].get(key, key)}"
-    return None
+    system = system if lang == "en" else "lakh"
+    if value < 1000:
+        return _half_hundreds(value / 100, language) if lang != "en" and value >= 100 else None
+    size, key = next(m for m in MAGNITUDES[system] if value >= m[0])
+    count = value / size
+    if key == "crore" and count >= 100 and count == int(count):
+        said = half_whole(count, language)
+    else:
+        said = _english_half(count, key) if lang == "en" else half_words(count, language)
+    return said and f"{said} {spoken.WORDS[lang].get(key, key)}"
 
 
 def _english_quantity(r: _Read) -> str | None:
@@ -364,7 +365,7 @@ def _english_quantity(r: _Read) -> str | None:
         return said and f"{said} {r.scale}"
     if r.value != int(r.value):
         return _english_half(r.value, r.next_scale)
-    return None if r.next_scale else _half_magnitude(r.value, "en-IN", r.system)
+    return None if r.next_scale else half_whole(r.value, "en-IN", r.system)
 
 
 def half_quantity(value: Decimal, language: str) -> str | None:
@@ -372,11 +373,7 @@ def half_quantity(value: Decimal, language: str) -> str | None:
     lang = spoken.lang_code(language)
     if value < 1:
         return FRACTIONS[lang].get(str(value.normalize()))
-    if value != int(value):
-        return half_words(value, language)
-    if value >= 1000:
-        return _half_magnitude(value, language)
-    return _half_hundreds(value / 100, language) if value >= 100 else None
+    return half_words(value, language) if value != int(value) else half_whole(value, language)
 
 
 def _half_hundreds(count: Decimal, language: str) -> str | None:
@@ -541,15 +538,14 @@ def _read(
 
 
 def amount_words(units: Decimal, language: str, system: str = "lakh", halves: bool = True) -> str:
-    """A whole amount without its unit: "डेढ़ लाख", "one crore twenty lakh"."""
-    half = _half_magnitude(units, language, system, HALF_AMOUNT_FROM) if halves else None
-    return half or whole(int(units), language, system)
+    """A whole amount without its unit: "डेढ़ हज़ार", "one crore twenty lakh"."""
+    return (half_whole(units, language, system) if halves else None) or whole(int(units), language, system)
 
 
 def _money(r: _Read, language: str, separated: bool = False, halves: bool = True) -> list[str]:
     """[rupees, paise], or one of them, or a value with three or more decimals said with "point".
 
-    `halves`: "डेढ़ लाख रुपये" for a round half or quarter of a lakh or crore; False is standard notation.
+    `halves`: "डेढ़ हज़ार रुपये" where there is such a word and no paise; False is standard notation.
     """
     lang = spoken.lang_code(language)
     one, many, sub_one, sub_many = CURRENCIES[r.currency][lang]

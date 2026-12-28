@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from functools import cache, lru_cache
+from math import prod
 
 from . import ranges, spoken
 
@@ -288,6 +289,9 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("ampm", "am", "am एएम એએમ")
     entries += _words("ampm", "pm", "pm पीएम પીએમ")
     entries += _words("oclock", None, "बजे वाजता वज़ता વાગ્યે વાગે વાગીએ વાગીયે વાગ્ય વાગ્યા o'clock")
+    # With an ending of its own: "पाच वाजेपर्यंत", "પાંચ વાગ્યાથી".
+    entries += _words("oclock", None, "वाजेपर्यंत वाजेपासून वाजेनंतर "
+                      "વાગ્યાથી વાગ્યાના વાગ્યાની વાગ્યાનો વાગ્યાનું વાગ્યાને વાગ્યાસુધી")
     entries += _words("past", None, "बजकर बचकर वजकर बज बच वाजून वाजन वाजूं वाजुम વાગીને વાગ્યેને વાગીમે બજ બચ")
     entries += _words("minute", None, "मिनट मिनिट मिनिटे मिनिटांनी मिनित मिनिते मिन्टे "
                       "મિનિટ મિનિટે મિનટ મિનીત મિન્ટે મિનેટે minutes")
@@ -1730,9 +1734,14 @@ def _ranges_heard(text: str, items: list[_Item]) -> list[tuple[_Found, _Found]]:
             continue
         if gap.strip() not in (("",) if words else ("-", "\u2013")):
             continue
-        value, scales = low.val, [t.val for t in _tokens(high.text) if t.cat == "scale"]
-        if len(scales) == 1 and not any(t.cat == "scale" for t in _tokens(low.text)):
-            value = value * scales[0] if value * scales[0] < high.val else value
+        value = low.val
+        said, own = ([t.val if t.cat == "scale" else 0 for t in _tokens(it.text)] for it in (high, low))
+        scales, own = [s for s in said if s], [s for s in own if s]
+        # "one to two lakh crore", "one thousand to two thousand crore": the last ones count for both. Not
+        # "one to one crore twenty lakh", where they stand apart.
+        if scales[: len(own)] == own and said[len(said) - len(scales) :] == scales:
+            shared = prod(scales[len(own) :])
+            value = value * shared if value * shared < high.val else value
         if value < high.val:
             out.append((_Found(value, low.start, low.end), _Found(high.val, high.start, high.end)))
     return out
@@ -1749,19 +1758,20 @@ def _before_range(text: str, items: list[_Item], at: int) -> _Item | None:
 
 
 def _with_first_hours(text: str, items: list[_Item], times: list[_Found]) -> list[_Found]:
-    """The times, and the first hour of "ten to twelve o'clock", which has no clock word of its own. Its half
-    of the day is the second's: the last such hour before it. "Twenty to seven" is not a range of hours."""
+    """The times, and the first hour of "ten to twelve o'clock" and "ten to eleven thirty", which has no clock
+    word of its own. Its half of the day is the second's: the last such hour before it. "Twenty to seven" is
+    not a range of hours."""
     out = list(times)
     for f in times:
         first = _before_range(text, items, f.clock[1])
-        if first is None or f.value[1] or any(t.clock[1] == first.start for t in times):
+        if first is None or any(t.clock[1] == first.start for t in times):
             continue
         hour, high, known = int(first.val), *f.value[::2]
         if hour < 1 or (hour > 12 and hour >= f.clock[0]):
             continue
         clock = (hour, first.start, None, -1)
         if known and hour <= 12:
-            hour = (high - ((high - hour) % 12 or 12)) % 24
+            hour = (high - ((high - hour) % 12 or (0 if f.value[1] else 12))) % 24  # "ten to ten thirty"
             clock = (int(first.val), first.start, "am" if hour < 12 else "pm", f.clock[3])
         out.append(_Found((hour, 0, known), first.start, first.end, True, clock))
     return out

@@ -520,3 +520,33 @@ def test_a_million_in_the_indian_scripts():
     check("quantity", "1250000", "एक मिलियन दो सौ पचास हज़ार|1.25 मिलियन", "hi-IN", True)
     check("quantity", "2000000", "બે મિલિયન", "gu-IN", True)
     check("quantity", "1500000000", "एक पॉइंट पाँच अरब लोग|1.5 अब्ज लोक|દોઢ અબજ લોકો", "hi-IN", True)
+
+
+# ---- added on 28 Dec, 22:40: a clock word with an ending, ranges with minutes, a shared "lakh crore"
+
+
+@pytest.mark.parametrize("language, value, heard", [
+    ("mr-IN", "17:00", "संध्याकाळी पाच वाजेपर्यंत"),
+    ("mr-IN", "17:00", "संध्याकाळी 5 वाजेपर्यंत"),
+    ("gu-IN", "17:00", "સાંજે પાંચ વાગ્યાથી"),
+    ("gu-IN", "17:00", "સાંજે 5 વાગ્યાથી"),
+    ("en-IN", "10:00", "ten to eleven thirty in the morning"),
+    ("en-IN", "10:30", "ten thirty to eleven thirty in the morning"),
+    ("hi-IN", "10:30", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट"),
+])  # fmt: skip
+def test_time_whole_hours_with_an_ending_and_ranges_with_minutes(language, value, heard):
+    check("time", value, heard, language, True)
+    hour = int(value[:2])
+    check("time", f"{hour + 1:02d}:45", heard, language, False)
+
+
+@pytest.mark.parametrize("language, heard", [
+    ("hi-IN", "डेढ़ से ढाई लाख करोड़ रुपये"),
+    ("mr-IN", "दीड ते अडीच लाख कोटी रुपये"),
+    ("gu-IN", "દોઢ થી અઢી લાખ કરોડ રૂપિયા"),
+    ("en-IN", "one and a half to two and a half lakh crore rupees"),
+])  # fmt: skip
+def test_amount_range_that_shares_lakh_crore(language, heard):
+    check("amount", "1500000000000", heard, language, True)
+    check("amount", "2500000000000", heard, language, True)
+    check("amount", "150000", heard, language, False)

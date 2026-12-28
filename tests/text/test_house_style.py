@@ -51,8 +51,8 @@ def tagged_line(text, language, kind, written, value, form=0):
 # ======================================================================================== AMOUNT, whole
 
 
-# "Standard notation in words. Hindi, Marathi, Gujarati: always lakh and crore." The exception, a round
-# half or quarter of a lakh or crore, has its own section below.
+# "Standard notation in words. Hindi, Marathi, Gujarati: always lakh and crore." The exception, an amount with
+# a half or quarter word ("डेढ़ हज़ार"), has its own section below.
 @pytest.mark.parametrize("language, written, said", [
     (HI, "₹3,45,000", "तीन लाख पैंतालीस हज़ार रुपये"),
     (HI, "₹345,000", "तीन लाख पैंतालीस हज़ार रुपये"),  # western commas change nothing
@@ -103,17 +103,38 @@ def test_amount_number_system_option(system, said):
     (GU, "₹3.45 લાખ", "345000", "ત્રણ લાખ પિસ્તાલીસ હજાર રૂપિયા"),
     (EN, "₹3.45 lakh", "345000", "three lakh forty five thousand rupees"),
     (EN, "$1.2 million", "1200000", "one million two hundred thousand dollars"),
-    (EN, "₹1.5 lakh crore", "1500000000000", "one lakh fifty thousand crore rupees"),
+    (EN, "₹1.2 lakh crore", "1200000000000", "one lakh twenty thousand crore rupees"),
+    (HI, "₹1.2 लाख करोड़", "1200000000000", "एक लाख बीस हज़ार करोड़ रुपये"),
 ])  # fmt: skip
 def test_amount_with_a_magnitude_is_expanded(language, written, value, said):
     assert free(written, language) == said
     assert tagged("amount", written, value, language) == said
 
 
-# 28 Dec: "we overturned the 'dedh' avoidance in amounts after lakhs". An exact half or quarter of a lakh or a
-# crore (million or billion) takes the half or quarter word, however it is written. This replaces the rule of
-# 27 Dec, "never a half or quarter word in an amount".
+# 28 Dec, 22:00: "all amounts use 'half words', above and below 1L". The same words as for a quantity, from a
+# hundred up, however the amount is written. In English half and quarter hundreds and quarter thousands stay
+# plain, as they do for a quantity. This replaces "never a half or quarter word in an amount" (27 Dec) and
+# "only from a lakh up" (28 Dec, 19:00).
 @pytest.mark.parametrize("language, written, value, said", [
+    (HI, "₹150", "150", "डेढ़ सौ रुपये"),
+    (HI, "₹250", "250", "ढाई सौ रुपये"),
+    (HI, "₹175", "175", "पौने दो सौ रुपये"),
+    (HI, "₹1,250", "1250", "सवा हज़ार रुपये"),
+    (HI, "₹1,500", "1500", "डेढ़ हज़ार रुपये"),
+    (HI, "₹2,500", "2500", "ढाई हज़ार रुपये"),
+    (HI, "₹7,500", "7500", "साढ़े सात हज़ार रुपये"),
+    (HI, "₹1,500.00", "1500.00", "डेढ़ हज़ार रुपये"),
+    (MR, "₹150", "150", "दीडशे रुपये"),
+    (MR, "₹1,500", "1500", "दीड हजार रुपये"),
+    (MR, "₹2,500", "2500", "अडीच हजार रुपये"),
+    (MR, "₹7,500", "7500", "साडेसात हजार रुपये"),
+    (GU, "₹150", "150", "દોઢસો રૂપિયા"),
+    (GU, "₹1,500", "1500", "દોઢ હજાર રૂપિયા"),
+    (GU, "₹2,500", "2500", "અઢી હજાર રૂપિયા"),
+    (GU, "₹7,500", "7500", "સાડા સાત હજાર રૂપિયા"),
+    (EN, "₹1,500", "1500", "one and a half thousand rupees"),
+    (EN, "₹7,500", "7500", "seven and a half thousand rupees"),
+    (EN, "$2,500", "2500", "two and a half thousand dollars"),
     (HI, "₹1.5 लाख", "150000", "डेढ़ लाख रुपये"),
     (HI, "₹1,50,000", "150000", "डेढ़ लाख रुपये"),
     (HI, "1.5 लाख रुपये", "150000", "डेढ़ लाख रुपये"),
@@ -141,23 +162,50 @@ def test_amount_with_a_magnitude_is_expanded(language, written, value, said):
     (EN, "$1,250,000", "1250000", "one and a quarter million dollars"),
     (EN, "$2.5 billion", "2500000000", "two and a half billion dollars"),
 ])  # fmt: skip
-def test_amount_half_words_from_a_lakh_up(language, written, value, said):
+def test_amount_half_words(language, written, value, said):
     assert free(written, language) == said
     assert tagged("amount", written, value, language) == said
 
 
-# Everything else stays in standard notation: below one lakh, with something left over, or with paise.
+# 28 Dec, 22:00: "doesn't 'dedh lakh crore' fix 1.5 lakh crore?" It does: a count of crores takes the
+# same words.
 @pytest.mark.parametrize("language, written, value, said", [
-    (HI, "₹1,500", "1500", "एक हज़ार पाँच सौ रुपये"),  # not डेढ़ हज़ार
-    (HI, "₹2,500", "2500", "दो हज़ार पाँच सौ रुपये"),
+    (HI, "₹1.5 लाख करोड़", "1500000000000", "डेढ़ लाख करोड़ रुपये"),
+    (HI, "₹2.5 लाख करोड़", "2500000000000", "ढाई लाख करोड़ रुपये"),
+    (HI, "₹3.5 लाख करोड़", "3500000000000", "साढ़े तीन लाख करोड़ रुपये"),
+    (HI, "₹3.25 लाख करोड़", "3250000000000", "सवा तीन लाख करोड़ रुपये"),
+    (HI, "₹4.75 लाख करोड़", "4750000000000", "पौने पाँच लाख करोड़ रुपये"),
+    (MR, "₹1.5 लाख कोटी", "1500000000000", "दीड लाख कोटी रुपये"),
+    (MR, "₹2.5 लाख कोटींचे", "2500000000000", "अडीच लाख कोटी रुपयांचे"),
+    (GU, "₹1.5 લાખ કરોડ", "1500000000000", "દોઢ લાખ કરોડ રૂપિયા"),
+    (GU, "₹4.75 લાખ કરોડ", "4750000000000", "પોણા પાંચ લાખ કરોડ રૂપિયા"),
+    (EN, "₹1.5 lakh crore", "1500000000000", "one and a half lakh crore rupees"),
+    (EN, "₹2.5 lakh crore", "2500000000000", "two and a half lakh crore rupees"),
+    (EN, "₹4.75 lakh crore", "4750000000000", "four and three quarter lakh crore rupees"),
+    (HI, "₹2,500 करोड़", "25000000000", "ढाई हज़ार करोड़ रुपये"),
+    (HI, "₹150 करोड़", "1500000000", "डेढ़ सौ करोड़ रुपये"),
+    (EN, "₹2,500 crore", "25000000000", "two and a half thousand crore rupees"),
+    (EN, "₹150 crore", "1500000000", "one hundred and fifty crore rupees"),
+])  # fmt: skip
+def test_amount_half_words_with_a_count_of_crores(language, written, value, said):
+    assert free(written, language) == said
+    assert tagged("amount", written, value, language) == said
+
+
+# Everything else stays in standard notation: something left over, or paise.
+@pytest.mark.parametrize("language, written, value, said", [
+    (HI, "₹1,600", "1600", "एक हज़ार छह सौ रुपये"),
+    (HI, "₹1,550", "1550", "एक हज़ार पाँच सौ पचास रुपये"),
+    (HI, "₹975", "975", "नौ सौ पचहत्तर रुपये"),
+    (HI, "₹1,500.50", "1500.50", "एक हज़ार पाँच सौ रुपये पचास पैसे"),
     (HI, "₹1,50,500", "150500", "एक लाख पचास हज़ार पाँच सौ रुपये"),
     (HI, "₹1,50,000.50", "150000.50", "एक लाख पचास हज़ार रुपये पचास पैसे"),
     (HI, "₹12.50", "12.50", "बारह रुपये पचास पैसे"),
-    (MR, "₹2,500", "2500", "दोन हजार पाचशे रुपये"),
-    (GU, "₹2,500", "2500", "બે હજાર પાંચસો રૂપિયા"),
-    (EN, "₹2,500", "2500", "two thousand five hundred rupees"),
+    (MR, "₹2,600", "2600", "दोन हजार सहाशे रुपये"),
+    (GU, "₹2,600", "2600", "બે હજાર છસો રૂપિયા"),
+    (EN, "₹150", "150", "one hundred and fifty rupees"),  # nobody says "one and a half hundred"
+    (EN, "₹1,250", "1250", "one thousand two hundred and fifty rupees"),
     (EN, "₹1,50,500", "150500", "one lakh fifty thousand five hundred rupees"),
-    (EN, "$2,500", "2500", "two thousand five hundred dollars"),
 ])  # fmt: skip
 def test_amount_otherwise_has_no_half_words(language, written, value, said):
     assert free(written, language) == said
@@ -175,7 +223,7 @@ def test_amount_otherwise_has_no_half_words(language, written, value, said):
     (MR, "₹1.2 कोटीचे", "12000000", "एक कोटी वीस लाख रुपयांचे"),
     (MR, "₹2.5 कोटींची", "25000000", "अडीच कोटी रुपयांची"),
     (MR, "₹2 कोटींची", "20000000", "दोन कोटी रुपयांची"),
-    (MR, "₹7.5 हजारांचे", "7500", "सात हजार पाचशे रुपयांचे"),
+    (MR, "₹7.5 हजारांचे", "7500", "साडेसात हजार रुपयांचे"),
     (MR, "₹1.5 लाखांपर्यंत", "150000", "दीड लाख रुपयांपर्यंत"),
     (MR, "₹1.5 लाखाला", "150000", "दीड लाख रुपयांना"),
     (MR, "₹1.5 लाखला", "150000", "दीड लाख रुपयांना"),
@@ -327,6 +375,21 @@ def test_amount_three_decimals_use_point(language, written, value, said):
     (MR, "2.5-3.5 लाख लोक", "अडीच ते साडेतीन लाख लोक"),
     (GU, "2-3 દિવસ", "બે થી ત્રણ દિવસ"),
     (EN, "1.5-2.5 lakh people", "one and a half to two and a half lakh people"),
+    # added on 28 Dec, 22:40
+    (HI, "₹1,500-2,500", "डेढ़ हज़ार से ढाई हज़ार रुपये"),
+    (HI, "₹1500-2000 करोड़", "डेढ़ हज़ार से दो हज़ार करोड़ रुपये"),
+    (HI, "₹1.5-2.5 लाख करोड़", "डेढ़ से ढाई लाख करोड़ रुपये"),
+    (EN, "₹1-2 lakh crore", "one to two lakh crore rupees"),
+    (EN, "₹100-150 lakh", "one to one and a half crore rupees"),
+    (EN, "5 kg-10 kg", "five to ten kg"),
+    (EN, "5KG-10KG", "five to ten KG"),
+    (HI, "5 किलो-10 किलो", "पाँच से दस किलो"),
+    # the word instead of the hyphen
+    (EN, "₹500 to 700", "five hundred to seven hundred rupees"),
+    (EN, "₹1 to 2 lakh", "one to two lakh rupees"),
+    (HI, "₹500 से ₹700", "पाँच सौ से सात सौ रुपये"),
+    (MR, "₹1,500 ते 2,500", "दीड हजार ते अडीच हजार रुपये"),
+    (GU, "₹1 થી 2 લાખ", "એક થી બે લાખ રૂપિયા"),
 ])  # fmt: skip
 def test_range(language, written, said):
     assert free(written, language) == said
@@ -339,7 +402,9 @@ def test_range(language, written, said):
     assert make_plan(line, ListenerContext(), 1, *voice).text == said
 
 
-# 28 Dec, the same for hours and days. One half of the day settles the other; with none, none is added.
+# 28 Dec, the same for times and dates. One half of the day settles the other; with none, none is added.
+# "10:30-11:30 AM becomes '10:30 to 11:30 in the morning' in the languages": the part of the day is said once
+# when both times share it.
 @pytest.mark.parametrize("language, written, said", [
     (HI, "10-12 बजे आएँ", "दस से बारह बजे आएँ"),
     (HI, "शाम 5-7 बजे आएँ", "शाम पाँच से सात बजे आएँ"),
@@ -357,6 +422,35 @@ def test_range(language, written, said):
     (GU, "10-12 જાન્યુઆરી", "દસ થી બાર જાન્યુઆરી"),
     (EN, "10-12 January", "tenth to twelfth January"),
     (EN, "January 10-12, 2027", "tenth to twelfth January twenty twenty seven"),
+    # added on 28 Dec, 22:40: minutes
+    (EN, "10:30-11:30 AM", "ten thirty to eleven thirty in the morning"),
+    (HI, "10:30-11:30 AM", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट"),
+    (MR, "10:30-11:30 AM", "सकाळी दहा वाजून तीस मिनिटे ते अकरा वाजून तीस मिनिटे"),
+    (GU, "10:30-11:30 AM", "સવારે દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટે"),
+    (HI, "10:30-11:30 बजे आएँ", "दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट आएँ"),
+    (MR, "10:30-11:30 वाजेपर्यंत", "दहा तीस ते अकरा तीस वाजेपर्यंत"),
+    (HI, "शाम 5:30-7:30 बजे", "शाम पाँच बजकर तीस मिनट से सात बजकर तीस मिनट"),
+    (EN, "10-11:30 AM", "ten to eleven thirty in the morning"),
+    (HI, "10-11:30 AM", "सुबह दस बजे से ग्यारह बजकर तीस मिनट"),
+    (EN, "10:30 AM-2:30 PM", "ten thirty in the morning to two thirty in the afternoon"),
+    (HI, "सुबह 10:30-दोपहर 2:30 बजे", "सुबह दस बजकर तीस मिनट से दोपहर दो बजकर तीस मिनट"),
+    (HI, "11:45 PM-12:15 AM", "रात ग्यारह बजकर पैंतालीस मिनट से बारह बजकर पंद्रह मिनट"),
+    (EN, "9.30-10.30 AM", "nine thirty to ten thirty in the morning"),
+    (EN, "10:30-11:30", "ten thirty to eleven thirty"),  # nothing says which half of the day
+    (EN, "22:00-06:00", "ten at night to six in the morning"),
+    # the word instead of the hyphen
+    (EN, "10:30 to 11:30 AM", "ten thirty to eleven thirty in the morning"),
+    (HI, "5 से 7 PM", "शाम पाँच से सात बजे"),
+    (EN, "10 to 12 January", "tenth to twelfth January"),
+    # dates, each with its own month
+    (EN, "27 December-2 January", "twenty seventh December to second January"),
+    (HI, "27 दिसंबर-2 जनवरी", "सत्ताईस दिसंबर से दो जनवरी"),
+    (MR, "27 डिसेंबर-2 जानेवारी", "सत्तावीस डिसेंबर ते दोन जानेवारी"),
+    (GU, "27 ડિસેમ્બર-2 જાન્યુઆરી", "સત્તાવીસ ડિસેમ્બર થી બે જાન્યુઆરી"),
+    (EN, "December 27-January 2, 2027", "twenty seventh December to second January twenty twenty seven"),
+    (EN, "27/12/2026-02/01/2027",
+     "twenty seventh December twenty twenty six to second January twenty twenty seven"),
+    (HI, "जनवरी-मार्च", "जनवरी से मार्च"),
 ])  # fmt: skip
 def test_range_of_hours_and_days(language, written, said):
     assert free(written, language) == said
@@ -367,6 +461,30 @@ def test_range_of_hours_and_days(language, written, said):
     voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
     plan = make_plan(line, ListenerContext(), 1, *voice, style_options={"part_of_day": "text"})
     assert " ".join(plan.text.replace(",", "").split()) == said
+
+
+# 28 Dec, 22:40: a code word before and a time word after. The time word wins, because it belongs to the
+# number it follows and says nothing about a code. Without one the code word decides.
+@pytest.mark.parametrize("language, written, said", [
+    (HI, "OTP 10-12 बजे के बीच आएगा", "OTP दस से बारह बजे के बीच आएगा"),
+    (MR, "OTP 10-12 वाजता", "OTP दहा ते बारा वाजता"),
+    (GU, "OTP 10-12 વાગ્યે", "OTP દસ થી બાર વાગ્યે"),
+    (EN, "OTP 10-11 AM", "OTP ten to eleven in the morning"),
+    (HI, "OTP 10-12 है", "OTP एक शून्य डैश, एक दो है"),
+    (HI, "सेक्टर 5 से 7 बजे निकलें", "सेक्टर पाँच से सात बजे निकलें"),  # "from sector 5 at 7": no range
+])  # fmt: skip
+def test_code_word_before_and_time_word_after(language, written, said):
+    assert free(written, language, repeat=False) == said
+
+
+# Years: "2026-27" is said as years, in free text only.
+@pytest.mark.parametrize("language, written, said", [
+    (EN, "FY 2026-27", "FY twenty twenty six to twenty seven"),
+    (HI, "वर्ष 2026-27 में", "वर्ष दो हज़ार छब्बीस से सत्ताईस में"),
+    (EN, "2000-2500 people", "two thousand to two and a half thousand people"),
+])  # fmt: skip
+def test_range_of_years(language, written, said):
+    assert free(written, language) == said
 
 
 # An application's own hours are 24-hour ones, so they say the half of the day the text leaves out.
@@ -390,6 +508,17 @@ def test_range_of_hours_marked_by_the_application():
     (EN, "room 10-12 people", "room ten-twelve people"),
     (EN, "9-5 job", "nine-five job"),  # the second number is smaller
     (EN, "10-12 is taken", "ten-twelve is taken"),  # nothing says what is counted
+    # added on 28 Dec, 22:40
+    (EN, "98765\u201343210 calls", "nine eight seven six five, four three two one zero calls"),  # an en dash
+    (EN, "98765 - 43210", "nine eight seven six five, four three two one zero"),
+    (EN, "1800-22-4444", "one eight zero zero, two two, four four four four"),
+    (EN, "KE\u201322\u201333", "K E dash, two two dash, three three"),
+    (EN, "ref 10-12", "ref one zero dash, one two"),
+    (EN, "code AM-8X89-851", "code A M dash, eight X, eight nine dash, eight five one"),  # not a time
+    (EN, "account 1234-5678", "account one two three four dash, five six seven eight"),
+    (EN, "1234-5678-9012", "one two three four dash, five six seven eight dash, nine zero one two"),
+    (EN, "Pay ₹500 to 700 people", "Pay five hundred rupees to seven hundred people"),
+    (HI, "10:30 से 2 घंटे", "दस बजकर तीस मिनट से दो घंटे"),
 ])  # fmt: skip
 def test_not_a_range(language, written, said):
     assert free(written, language, repeat=False) == said
@@ -793,13 +922,13 @@ def test_quantity_magnitude_with_an_ending(language, written, said):
     assert free(written, language) == said
 
 
-# From a lakh up a quantity and an amount now sound alike; below it only the quantity has half words.
-def test_a_quantity_is_not_an_amount():
+# Since 28 Dec, 22:00 a quantity and an amount use the same words at every size.
+def test_a_quantity_and_an_amount_sound_alike():
     assert free("1.5 लाख गाड़ियाँ, ₹1.5 लाख", HI) == "डेढ़ लाख गाड़ियाँ, डेढ़ लाख रुपये"
-    assert free("2,500 गाड़ियाँ, ₹2,500", HI) == "ढाई हज़ार गाड़ियाँ, दो हज़ार पाँच सौ रुपये"
-    assert free("2,500 गाड्या, ₹2,500", MR) == "अडीच हजार गाड्या, दोन हजार पाचशे रुपये"
-    assert free("2,500 ગાડી, ₹2,500", GU) == "અઢી હજાર ગાડી, બે હજાર પાંચસો રૂપિયા"
-    assert free("2,500 cars, ₹2,500", EN) == "two and a half thousand cars, two thousand five hundred rupees"
+    assert free("2,500 गाड़ियाँ, ₹2,500", HI) == "ढाई हज़ार गाड़ियाँ, ढाई हज़ार रुपये"
+    assert free("2,500 गाड्या, ₹2,500", MR) == "अडीच हजार गाड्या, अडीच हजार रुपये"
+    assert free("2,500 ગાડી, ₹2,500", GU) == "અઢી હજાર ગાડી, અઢી હજાર રૂપિયા"
+    assert free("2,500 cars, ₹2,500", EN) == "two and a half thousand cars, two and a half thousand rupees"
 
 
 # "English keeps a written 3.45 lakh as 'three point four five lakh'. Number system as for amounts, with no

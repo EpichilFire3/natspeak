@@ -381,7 +381,7 @@ _PLATE = re.compile(rf"(?<![A-Za-z\d])[A-Z]{{2}}[ -]\d{{1,2}}[ -][A-Z]{{1,3}}[ -
 _A_CODE = re.compile(rf"(?<![{_LATIN}\d/.@_\-])[A-Z\d]+(?:[-/_.][A-Z\d]+)*(?![{_LATIN}\d@]|[-/_.][a-z])")
 # "10KG", "24X7", "COVID-19", "INR500", and A4 or 5G, which everybody says in English.
 _NOT_A_CODE = re.compile(
-    rf"\d+(?:{_UNITS})|\d+X\d+|[A-Z]{{4,}}-\d{{1,2}}|(?:INR|USD|RS)\.?\d.*|[A-Z]\d{{1,2}}|\d{{1,2}}[A-Z]"
+    rf"\d+(?:{_UNITS})(?:-\d+(?:{_UNITS}))?|\d+X\d+|[A-Z]{{4,}}-\d{{1,2}}|(?:INR|USD|RS)\.?\d.*|[A-Z]\d{{1,2}}|\d{{1,2}}[A-Z]"
 )
 _KEYED = re.compile(
     rf"(?<![{_LATIN}{_INDIC}])(?:otp|pin|cvv|code|password|ओटीपी|पिन|सीवीवी|कोड|ઓટીપી|પિન|કોડ)(?![{_LATIN}{_INDIC}])"
@@ -389,6 +389,21 @@ _KEYED = re.compile(
     re.I,
 )
 _PHONE_334 = re.compile(r"(?<![\d₹$.,/:])(?:\+\s?91[\s-]?)?[6-9]\d{2}[\s-]\d{3}[\s-]\d{4}(?![\d/:]|[.,]\d)")
+# Style v3 only: 98765 - 43210, and a 1800 number however its figures are grouped.
+_PHONE_GROUPED = re.compile(
+    r"(?<![\d₹$.,/:\-])(?:[6-9]\d{4}\s+-\s+\d{5}|18[06]0(?=(?:[\s-]?\d){6,7}(?!\d|[\s-]\d))(?:[\s-]\d+){1,4})"
+    r"(?![\d/:]|[.,]\d)"
+)
+# Digits with hyphens in them are a code after one of these words, or by themselves from three groups up.
+_REFERENCE = re.compile(
+    rf"(?<![{_LATIN}{_INDIC}])(?:ref|reference|id|account|a/c|acct|pnr|ticket|invoice|order|policy|booking|consumer"
+    r"|customer|aadhaar|संदर्भ|रेफ़रेंस|रेफरेंस|आईडी|आयडी|खाता|खाते|टिकट|तिकीट|इनवॉइस|ऑर्डर|पॉलिसी|बुकिंग|आधार"
+    r"|સંદર્ભ|આઈડી|ખાતું|ખાતા|ટિકિટ|ઇનવોઇસ|ઓર્ડર|પોલિસી|બુકિંગ|આધાર)"
+    r"\s*\.?\s*(?:(?:is|id|no\.?|number|नंबर|क्रमांक|નંબર)\s*){0,2}[:#]?\s*(\d+(?:-\d+)+)(?![\d%/:]|[.,]\d)",
+    re.I,
+)
+_LONG_GROUPS = re.compile(rf"(?<![\w₹$.,/:\-])(\d+(?:-\d+){{2,}})(?![\d%/:{_LATIN}]|[.,]\d|-)")
+_DASHES = re.compile(r"(?<=[A-Z\d])[\u2010-\u2015](?=[A-Z\d])")
 _A_NUMBER = re.compile(
     rf"(?:(?P<sign>{style_v3.SIGN})\s*(?P<money>\d+(?:,\d+)*(?:\.\d+)?|\.\d+)|(?<![{_LATIN}\d])(?<!\d[.,])"
     rf"(?P<bare>\d+(?:,\d+)*(?:\.\d+)?))(?!\d)",
@@ -486,13 +501,14 @@ def _numbers_in(text: str, lang: str) -> list[_Value]:
 def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
     """The values in the text, in order. Where two readings overlap, the earlier rule here wins."""
     lang = spoken.lang_code(language)
+    text = _DASHES.sub("-", text)  # "98765–43210"
     found: list[_Value] = []
 
     def add(v: _Value) -> None:
         if all(v.end <= o.start or v.start >= o.end for o in found):
             found.append(v)
 
-    pairs = ranges.find_ranges(text, language)
+    pairs = ranges.find_ranges(text, language, options.date_order)
 
     def add_ranges(kinds: tuple[str, ...]) -> None:
         for r in pairs:
@@ -502,8 +518,9 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
 
     for m in _PLATE.finditer(text):
         add(_Value(m.start(), m.end(), "code", re.sub("[ -]", "", _ascii(m[0])), repeat=True))
-    # "10-12 बजे" before "12 बजे" is taken for a time of its own, "11 AM-2 PM" before "AM-2" is for a code
-    add_ranges(("time", "date"))
+    # "10-12 बजे" before "12 बजे" is taken for a time of its own, "11 AM-2 PM" before "AM-2" is for a code, and
+    # "OTP 10-12 बजे" before the OTP is: see `ranges`
+    add_ranges(("time", "date", "year"))
     for m in _A_CODE.finditer(text):
         value = re.sub(r"[^A-Z\d]", "", _ascii(m[0]))
         if re.search("[A-Z]", value) and re.search(r"\d", value) and not _NOT_A_CODE.fullmatch(m[0]):
@@ -516,7 +533,7 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
             link = f" {style_v3.BY[lang]} " if "/" in m[0] else " "
             said = link.join(style_v3.whole(int(n), language) for n in re.split("[/.-]", m[0]))
             add(_Value(m.start(), m.end(), "", said=said))
-    for pattern in (_PHONE_RE, _PHONE_334, _SERVICE_PHONE_RE):
+    for pattern in (_PHONE_RE, _PHONE_334, _SERVICE_PHONE_RE, _PHONE_GROUPED):
         for m in pattern.finditer(text):
             digits = "".join(c for c in _ascii(m[0]) if c.isdigit())
             add(_Value(m.start(), m.end(), "phone", digits, repeat=True))
@@ -529,6 +546,11 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
     for v in _named_dates(text, lang):
         add(v)
     add_ranges(("amount", "quantity"))
+    for pattern, least in ((_REFERENCE, 3), (_LONG_GROUPS, 8)):
+        for m in pattern.finditer(text):
+            value = re.sub(r"\D", "", _ascii(m[1]))
+            if len(value) >= least:
+                add(_Value(m.start(1), m.end(1), "code", value, repeat=len(value) > 3))
     for m in _A_OF_B.finditer(text):
         before, after = text[: m.start()], text[m.end() :]
         near = _DATE_WORD_BEFORE.search(before) or _DATE_WORD_AFTER.match(after)
