@@ -1,4 +1,4 @@
-"""Style v3, the house style: the rules in docs/house-style.md.
+"""Natural speech (style v3): the rules in docs/natural-speech.md.
 
 `forms` says one marked value (the tagged path, used by `adapt.policy`), `running` says it for running text
 (the free-text path, `normalize(style="v3")`), and `beside` tells how much of the text around a value its
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
@@ -73,7 +74,7 @@ FRACTIONS = {
 # By number system, the largest first: size and key in spoken.WORDS, or the English word.
 MAGNITUDES = {
     "lakh": ((10**7, "crore"), (10**5, "lakh"), (1000, "thousand")),
-    "million": ((10**9, "billion"), (10**6, "million"), (1000, "thousand")),
+    "million": ((10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (1000, "thousand")),
 }
 # unit for 1, unit, sub-unit for 1, sub-unit
 CURRENCIES = {
@@ -93,7 +94,8 @@ _SCALE_WORDS = {
     10**5: "लाख લાખ lakhs lakh lacs lac",
     10**6: "मिलियन મિલિયન millions million",
     10**7: "करोड़ करोड कोटी કરોડ crores crore",
-    10**9: "अरब अब्ज અબજ billions billion",
+    10**9: "अरब अब्ज અબજ बिलियन બિલિયન billions billion",
+    10**12: "ट्रिलियन ટ્રિલિયન trillions trillion",
 }
 
 
@@ -259,7 +261,7 @@ _AMPM_AFTER = re.compile(
 )
 CLOCK_AFTER = re.compile(rf"\s*(?:{_pattern('बजे वाजता વાગ્યે વાગે')}{_END}|o['\u2019]clock\b)", re.I)
 # Marathi "11:20 वाजता" is "at 11:20": the minutes then take the ending of "at": वीस मिनिटांनी.
-_AT_CLOCK, _NOT_AT = re.compile(r"वाजता(?=\s|$)"), re.compile(r"\s+(?:नंतर|आधी|पूर्वी|पर्यंत|पासून)")
+_AT_CLOCK = re.compile(r"वाजता(?=\s|$)")
 # Hindi "10:15 बजे" is "at 10:15" too, and "बजकर पंद्रह मिनट" needs a पर for it. Not where the text goes on with
 # another postposition, or says what the time is: "10:15 बजे तक", "समय 10:15 बजे है", "अभी 10:15 बजे हैं".
 _HI_AT = re.compile(r"बजे(?=\s|$)|\bo['\u2019]clock\b")
@@ -277,6 +279,24 @@ _AT_LINK = {
 }  # fmt: skip
 # "5:30 वाजेपर्यंत", "5:30 વાગ્યાથી": the clock word has an ending of its own and stays in the text.
 CLOCK_BENT = re.compile(r"\s*(?:वाजे|वाज|વાગ્યા)[\u0900-\u0963\u0a81-\u0ae3]+")
+# "10:30 વાગ્યા પછી": the clock word by itself, before a word that is not "at".
+CLOCK_OPEN = re.compile(rf"\s*વાગ્યા{_END}")
+
+# What a time may be followed by that is not "at": after, before, until, from, of. "મિનિટે" and "वाजता" say
+# "at", so the clock word changes its form: "ત્રીસ મિનિટ પછી", "तीस मिनिटांनंतर".
+_GU_NOT_AT = re.compile(
+    rf"\s*(?:(?:સુધી|વચ્ચે|દરમિયાન|પછી|પહેલાં|પહેલા|બાદ|આસપાસ){_INDIC}*|{GU_ENDING}{_END})"
+)
+# These are said with the time, so that a marked time has no pause before them: "ત્રીસ મિનિટ પહેલાં, ...".
+_GU_WITH = re.compile(rf"\s+(?:પહેલાં|પહેલા|બાદ|સુધીમાં|વચ્ચે|દરમિયાન|આસપાસ){_END}")
+_MR_NOT_AT = re.compile(r"\s*(?P<of>च्या\s+)?(?P<word>नंतर|आधी|अगोदर|पूर्वी|पर्यंत|पासून)")
+_MR_OF = re.compile(rf"\s*(?P<case>ची|चा|चे|च्या){_END}|(?=\s+(?:दरम्यान|सुमारास){_END})")
+_MR_CLOCK = {"नंतर": "वाजल्या", "पासून": "वाजल्या", "पर्यंत": "वाजे"}  # others: वाजण्यापूर्वी, वाजण्याआधी
+
+
+def gu_bare(said: str) -> str:
+    """A Gujarati time without its "at": "વાગ્યા" and "મિનિટ", as other postpositions need."""
+    return re.sub("વાગ્યે$", "વાગ્યા", re.sub("મિનિટે$", "મિનિટ", said))
 
 
 def ascii_digits(text: str) -> str:
@@ -299,12 +319,12 @@ def system_of(figures: str) -> str | None:
 
 
 def whole(n: int, language: str, system: str = "lakh") -> str:
-    """A cardinal in lakh and crore, or (English only) in million and billion."""
-    if not 0 <= n < 10**15:
+    """A cardinal in lakh and crore, or (English only) in million, billion and trillion."""
+    if not 0 <= n < 10**16:
         raise ValueError(f"cannot say {n}")
     if system == "million" and spoken.lang_code(language) == "en":
         parts, rest = [], n
-        for size, word in ((10**9, "billion"), (10**6, "million"), (1000, "thousand")):
+        for size, word in MAGNITUDES["million"]:
             count, rest = divmod(rest, size)
             if count:
                 parts.append(f"{whole(count, language, system)} {word}")
@@ -703,13 +723,16 @@ def time_forms(
     if bent:
         styles = ["short", "colloquial"] if options.clock == "numbers" else ["colloquial", "short"]
     out = [spoken.clock(value, language, style=s, parts="v3") for s in styles]
-    if bent:  # "पाच तीस" before "वाजेपर्यंत"
+    follows = what_follows(value, language, surface, after)
+    if bent and not follows:  # "पाच तीस" before "वाजेपर्यंत"
         at, _, minutes = spoken._CLOCK[lang][5:]
         out = [t.removesuffix(f" {at}") for t in out if not t.endswith(minutes)] or out
     ahead, eaten = time_beside(before, after, language)
     linked = lang != "en" and re.search(r"(?:को|ला)$", after[:eaten])
     said, rest = surface + after[:eaten], after[eaten:]
-    if lang == "mr" and (linked or _AT_CLOCK.search(said)) and not _NOT_AT.match(rest):
+    if follows:
+        out = [follows[0](t) for t in out]
+    elif lang == "mr" and (linked or _AT_CLOCK.search(said)):
         out = [re.sub("मिनिटे$", "मिनिटांनी", t) for t in out]
     if lang == "hi" and (linked or _HI_AT.search(said)) and not _HI_NOT_AT.match(rest):
         # A time that stands alone, on a card or in a list, is not "at" anything.
@@ -720,6 +743,63 @@ def time_forms(
         word = spoken.day_part(int(value[:-3]), language, "v3")
         out = [t.removesuffix(f" {word}") if lang == "en" else t.removeprefix(f"{word} ") for t in out]
     return out
+
+
+def what_follows(value: str, language: str, surface: str, after: str) -> tuple[Callable, int] | None:
+    """(what makes "at 10:30" into the form that the word after it needs, how much of `after` that says), or
+    None. That word, or a clock word before it, may be in the marked text: "10:30 વાગ્યા" and " પછી".
+
+    Gujarati leaves the word in the text ("મિનિટ પછી"), and Marathi joins it ("मिनिटांनंतर"). A clock word with
+    an ending of its own stays after "दहा तीस", and is replaced where there are only "वाजून सात मिनिटे"."""
+    lang, figures = spoken.lang_code(language), re.search(r"\d{1,2}(?:[:.]\d\d)?", ascii_digits(surface))
+    if lang not in ("mr", "gu"):
+        return None
+    tail = surface[figures.end() :] if figures else ""
+    text, minute = tail + after, int(value[-2:])
+    _, at = time_beside("", text, language, link=False)
+    if _AT_LINK[lang].match(text[at:]) and not CLOCK_AFTER.match(text[at:]):
+        return None
+    rest = text[at:]
+
+    def found(change: Callable, end: int) -> tuple[Callable, int]:
+        return change, max(0, at + end - len(tail))
+
+    if (bent := CLOCK_BENT.match(rest)) and not 0 < minute < 10:
+        if at >= len(tail):
+            return None
+        word, clock = bent[0].strip(), spoken._CLOCK[lang]  # it is marked too: "10:30 वाजेपर्यंत"
+
+        def with_word(said: str) -> str:
+            said = re.sub(f" {clock[6]} (.*) {clock[7]}$", r" \1", said)
+            return f"{said.removesuffix(f' {clock[5]}')} {word}"
+
+        return found(with_word, bent.end())
+    if lang == "gu":
+        clock_word = re.match(r"\s*વાગ્યા", rest)
+        if not (clock_word or _GU_NOT_AT.match(rest)):
+            return None
+        end = clock_word.end() if clock_word else 0
+        if clock_word and (link := _AT_LINK["gu"].match(rest[end:])):  # "વાગ્યા પર" is "at"
+            return found(lambda said: said, end + link.end())
+        inside = "" if at + end >= len(tail) else tail[at + end :].rstrip()  # "10:07 વાગ્યાથી", all marked
+        if not inside and (m := _GU_WITH.match(rest[end:])):
+            inside = m[0]
+        return found(lambda said: gu_bare(said) + inside, end + len(inside))
+    bent = re.match(r"\s*(?:वाजे|वाजल्या|वाजण्या)(?=\S)", rest)
+    skip = bent.end() if bent else 0
+    if m := _MR_NOT_AT.match(rest[skip:]):
+        word = m["word"]
+
+        def joined(said: str) -> str:
+            if said.endswith("वाजता"):
+                return said.removesuffix("वाजता") + _MR_CLOCK.get(word, "वाजण्या") + word
+            return re.sub("मिनिटे$", f"मिनिटां{word}", said)
+
+        return found(joined, skip + m.end())
+    if m := _MR_OF.match(rest):
+        case = m["case"] or "च्या"
+        return found(lambda said: re.sub("मिनिटे$", "मिनिटां", said) + case, m.end())
+    return None
 
 
 def part_beside(before: str, after: str, language: str) -> tuple[int | None, int, int]:
@@ -858,7 +938,9 @@ def beside(
     """How many characters just before and just after a value its spoken form already says."""
     kind = kind_of(str(kind), surface, before, after, language)
     if kind == "time":
-        return time_beside(before, after, language)
+        ahead, behind = time_beside(before, after, language)
+        follows = what_follows(value, language, surface, after)
+        return ahead, max(behind, follows[1] if follows else 0)
     if kind == "phone" and "+" not in surface and (m := re.search(r"\+\s*$", before)):
         return len(m[0]), 0
     if kind in ("amount", "quantity"):

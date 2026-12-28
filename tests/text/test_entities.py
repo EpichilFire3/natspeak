@@ -16,7 +16,8 @@ from voice_ai.text import spoken
 from voice_ai.text.entities import Entity, find_entities, match, name_similarity
 from voice_ai.text.normalize import normalize
 
-# These cases are style v1, which the stored benchmark runs were made in; v3 is in test_house_style_match*.py.
+# These cases are style v1, which the stored benchmark runs were made in.
+# Style v3 is in test_natural_speech_match*.py.
 normalize, make_plan = partial(normalize, style="v1"), partial(make_plan, style="v1")
 LANGUAGES = ["hi-IN", "mr-IN", "gu-IN", "en-IN"]
 KINDS = "amount date time phone code quantity name address".split()

@@ -217,6 +217,7 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("scale", 1000, "हज़ार હજાર હાજાર હઝાર thousand थाउज़ेंड थाउजंड थाउसंड થાઉઝન્ડ થાઉસન્ડ")
     entries += _words("scale", 10**6, "million millions मिलियन મિલિયન")
     entries += _words("scale", 10**9, "billion billions बिलियन બિલિયન")
+    entries += _words("scale", 10**12, "trillion trillions ट्रिलियन ટ્રિલિયન")
     entries += _words("scale", 10**5, "लाख લાખ lakh lakhs lac लैक")
     entries += _words("scale", 10**7, "करोड़ कोटी કરોડ crore crores")
     for n, word in enumerate(spoken.MR_HUNDREDS[1:], 2):  # साडेतीनशे is 350
@@ -365,6 +366,8 @@ def _lookup_stem(word: str, depth: int = 0) -> tuple[str, object] | None:
                 continue
             if base != stem and got[0] not in ("scale", "hundred", "minute"):
                 continue
+            return got
+        if (got := _lookup(stem.removesuffix("\u0902"))) == ("scale", 10**7):  # कोटीं-चे
             return got
         if not depth and (got := _lookup_stem(stem, 1)):
             return got
@@ -1719,7 +1722,7 @@ _RANGE_WORDS = _word_set("to से ते થી")
 
 def _ranges_heard(text: str, items: list[_Item]) -> list[tuple[_Found, _Found]]:
     """The two numbers of each range said: "one to two lakh rupees", "₹500-700". A magnitude on the second
-    alone counts for the first."""
+    alone counts for the first. The larger may come first, within ten times: "₹700-500"."""
     out = []
     for k, low in enumerate(items):
         h = next((j for j in range(k + 1, min(k + 4, len(items))) if items[j].cat == "unit"), None)
@@ -1741,8 +1744,13 @@ def _ranges_heard(text: str, items: list[_Item]) -> list[tuple[_Found, _Found]]:
         # "one to one crore twenty lakh", where they stand apart.
         if scales[: len(own)] == own and said[len(said) - len(scales) :] == scales:
             shared = prod(scales[len(own) :])
-            value = value * shared if value * shared < high.val else value
-        if value < high.val:
+            # "two to one lakh", but "6-5 लाख" is how a recogniser wrote six and a half
+            falls = bool(words) and high.val < value * shared <= 10 * high.val
+            value = value * shared if value * shared < high.val or falls else value
+        # "₹700-500", "seven hundred to five hundred rupees", but not "seven hundred rupees to 500 people"
+        one_unit = len(words) == len(between)
+        one_unit = one_unit and (not words or (h + 1 < len(items) and items[h + 1].cat == "rupee"))
+        if value < high.val or (one_unit and high.val < value <= 10 * high.val):
             out.append((_Found(value, low.start, low.end), _Found(high.val, high.start, high.end)))
     return out
 

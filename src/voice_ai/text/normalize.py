@@ -1,9 +1,9 @@
 """Read numbers, dates, times, money, phone numbers and abbreviations as words, in hi, mr, gu and en.
 
-This module finds the values in running text; spoken.py knows how to say them. `normalize` says them by the
-house style, v3 (docs/house-style.md): `_find` lists the values, `style_v3` has the words. style="v1" is the
-older reading. The aligners and the segmenter (through `spoken_tokens`), the syllable counts and the stored
-benchmark runs depend on its words, so they name it.
+This module finds the values in running text; spoken.py knows how to say them. `normalize` says them in
+natural speech, style v3 (docs/natural-speech.md): `_find` lists the values, `style_v3` has the words.
+style="v1" is the older reading. The aligners and the segmenter (through `spoken_tokens`), the syllable counts
+and the stored benchmark runs depend on its words, so they name it.
 """
 
 from __future__ import annotations
@@ -325,11 +325,11 @@ def normalize(
 ) -> NormalizedText:
     """Expand numbers and abbreviations. Latin words are kept and listed in latin_words.
 
-    style="v3", the default, is the house style; `options` are the fields of `style_v3.Options`
+    style="v3", the default, is natural speech; `options` are the fields of `style_v3.Options`
     (number_system, date_order, clock, repeat). style="v1" is the older reading and takes no options.
     """
     if style == "v3":
-        out = _house_style(text, language, style_v3.Options(**options))
+        out = _natural_speech(text, language, style_v3.Options(**options))
         return NormalizedText(out, [m[0] for m in TOKEN_RE.finditer(out) if is_latin(m[0])])
     if style != "v1" or options:
         raise ValueError(f"style {style!r} is not known here, or takes no options")
@@ -354,7 +354,7 @@ def normalize(
     return NormalizedText(out, [m[0] for m in TOKEN_RE.finditer(out) if is_latin(m[0])])
 
 
-# ---------------------------------------------------------------- style v3: the house style
+# ---------------------------------------------------------------- natural speech (style v3)
 
 
 @dataclass(frozen=True)
@@ -378,7 +378,7 @@ _A_DATE = re.compile(
 )
 _A_OF_B = re.compile(r"(?<![\w/.,₹$\-])(\d{1,4})/(\d{1,4})(?![A-Za-z\d/]|[.,]\d)")
 _PLATE = re.compile(rf"(?<![A-Za-z\d])[A-Z]{{2}}[ -]\d{{1,2}}[ -][A-Z]{{1,3}}[ -]\d{{4}}(?![{_LATIN}\d])")
-_A_CODE = re.compile(rf"(?<![{_LATIN}\d/.@_\-])[A-Z\d]+(?:[-/_.][A-Z\d]+)*(?![{_LATIN}\d@]|[-/_.][a-z])")
+_A_CODE = re.compile(rf"(?<![{_LATIN}\d/.@_°\-])[A-Z\d]+(?:[-/_.][A-Z\d]+)*(?![{_LATIN}\d@]|[-/_.][a-z])")
 # "10KG", "24X7", "COVID-19", "INR500", and A4 or 5G, which everybody says in English.
 _NOT_A_CODE = re.compile(
     rf"\d+(?:{_UNITS})(?:-\d+(?:{_UNITS}))?|\d+X\d+|[A-Z]{{4,}}-\d{{1,2}}|(?:INR|USD|RS)\.?\d.*|[A-Z]\d{{1,2}}|\d{{1,2}}[A-Z]"
@@ -447,7 +447,8 @@ def _times_in(text: str, language: str, options: style_v3.Options) -> list[_Valu
     for m in _A_TIME.finditer(text):
         after = text[m.end() :]
         clock_word = style_v3.CLOCK_AFTER.match(after)
-        marked = _AMPM.match(after) or clock_word or style_v3.CLOCK_BENT.match(after)
+        bent = style_v3.CLOCK_BENT.match(after) or style_v3.CLOCK_OPEN.match(after)
+        marked = _AMPM.match(after) or clock_word or bent
         if m[2] != ":" and not marked:  # 9.30 and 9 are times only before AM, PM or बजे
             continue
         hour, minute = int(m[1]), int(m[3] or 0)
@@ -463,8 +464,9 @@ def _times_in(text: str, language: str, options: style_v3.Options) -> list[_Valu
             part, _, _ = style_v3.part_beside("", rest, language)
         known = style_v3.to_24h(hour, ampm[1] if ampm else None, part)
         if known is None:  # nothing says which half of the day: no part of the day is made up
-            said = style_v3.time_forms(f"{hour:02d}:{minute:02d}", language, options, False, after,
-                                       before=text[: m.start()])[0]  # fmt: skip
+            value = f"{hour:02d}:{minute:02d}"
+            said = style_v3.time_forms(value, language, options, False, after, before=text[: m.start()])[0]
+            _, eaten = style_v3.beside("time", value, language, "", "", after)
             found.append(_Value(m.start(), m.end() + eaten, "", said=said))
         else:
             found.append(_Value(m.start(), m.end(), "time", f"{known:02d}:{minute:02d}"))
@@ -520,7 +522,7 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
         add(_Value(m.start(), m.end(), "code", re.sub("[ -]", "", _ascii(m[0])), repeat=True))
     # "10-12 बजे" before "12 बजे" is taken for a time of its own, "11 AM-2 PM" before "AM-2" is for a code, and
     # "OTP 10-12 बजे" before the OTP is: see `ranges`
-    add_ranges(("time", "date", "year"))
+    add_ranges(("time", "date", "year", "weekday", "ordinal"))
     for m in _A_CODE.finditer(text):
         value = re.sub(r"[^A-Z\d]", "", _ascii(m[0]))
         if re.search("[A-Z]", value) and re.search(r"\d", value) and not _NOT_A_CODE.fullmatch(m[0]):
@@ -565,7 +567,7 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
     return sorted(found, key=lambda v: v.start)
 
 
-def _house_style(text: str, language: str, options: style_v3.Options) -> str:
+def _natural_speech(text: str, language: str, options: style_v3.Options) -> str:
     values = _find(text, language, options)
     taken = [(v.start, v.end) for v in values]
     repeats: dict[int, list[str]] = {}

@@ -17,9 +17,9 @@ way of saying the missed value (`text.spoken.variants`, `ShapedSpan.form`), with
 setting `on_readback_miss: slow` brings back the earlier reflex of slowing the missed span.
 
 `style` picks the words and groups: "v1" is `text.spoken.variants` with groups cut by count, "v2" is
-`text.style_v2` (written gaps, a break before the paise, half and quarter words), "v3" is `text.style_v3`, the
-house style of docs/house-style.md. v3 is the default; the benchmark names v1, whose texts its cached
-audio was made from. `style_options` are the fields of `style_v3.Options`.
+`text.style_v2` (written gaps, a break before the paise, half and quarter words), "v3" is `text.style_v3`,
+natural speech, by the rules of docs/natural-speech.md. v3 is the default; the benchmark names v1,
+whose texts its cached audio was made from. `style_options` are the fields of `style_v3.Options`.
 
 Style v3 says every phone number and code again after the sentence that holds it, unless `repeat` is off. That
 second reading is plain text of the plan: it has no `ShapedSpan`, so the levers above level 1 do not slow it.
