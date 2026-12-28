@@ -513,6 +513,8 @@ def say(
             utterance = Utterance(id=uid, language=language, text=given, spans=spans)
             if not spans:
                 typer.echo("warning: no amount, date, time, number or code found; only the signal is checked")
+            if style == "v3":  # its values come from the text: a bare 10:15 may be morning or night
+                given_options["part_of_day"] = "text"
         speaker = get_provider(provider)
         context = ListenerContext(channel=channel, repeat_requests=repeats, slow_pace=slow_pace)
         if style == "v3":

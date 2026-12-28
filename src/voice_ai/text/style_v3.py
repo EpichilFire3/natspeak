@@ -5,8 +5,10 @@
 spoken form already says ("₹" before it, "PM" after it). Both paths read a number in `_read`, so they cannot
 differ in the rules. `sentence_end` and `again` place the repeat of a phone or code.
 
-What v3 does differently from v2: no half words in an amount, half words with सौ, हज़ार, लाख and करोड़ in
-a quantity, "point" in every language, the numbers for a time, a spoken "dash", dollars and cents, the repeat.
+What v3 does differently from v2: half words with सौ, हज़ार, लाख and करोड़ in a quantity and with लाख and करोड़
+in an amount (`HALF_AMOUNT_FROM`), in English too ("one and a half lakh"), "point" in every language, the
+numbers for a time, a spoken "dash", dollars and cents, the repeat, and no English words in another language's
+line after a miss.
 
 No native speaker has read the words in this file.
 """
@@ -26,12 +28,16 @@ from .style_v2 import GAP, INNER, MAX_PHONE_GROUP, Form, _runs, _split, half_wor
 @dataclass(frozen=True)
 class Options:
     """`number_system` and `date_order` matter in English only for a value the text itself does not settle;
-    Hindi, Marathi and Gujarati always count in lakh and crore. `date_order` None is the locale's own."""
+    Hindi, Marathi and Gujarati always count in lakh and crore. `date_order` None is the locale's own.
+
+    `part_of_day`: a marked time is a 24-hour one, so its value says which half of the day it is in. "text" is
+    for values that were themselves read from the text: 10:15 found in "10:15 बजे" may be either."""
 
     number_system: Literal["auto", "lakh", "million"] = "auto"
     date_order: Literal["DMY", "MDY", "YMD"] | None = None
     clock: Literal["numbers", "colloquial"] = "numbers"
     repeat: bool = True
+    part_of_day: Literal["value", "text"] = "value"
 
     def __post_init__(self):
         for name, value, known in (
@@ -39,6 +45,7 @@ class Options:
             ("date_order", self.date_order, (None, "DMY", "MDY", "YMD")),
             ("clock", self.clock, ("numbers", "colloquial")),
             ("repeat", self.repeat, (True, False)),
+            ("part_of_day", self.part_of_day, ("value", "text")),
         ):
             if value not in known:
                 raise ValueError(f"{name} is one of {known}, not {value!r}")
@@ -62,6 +69,14 @@ FRACTIONS = {
     "hi": {"0.25": "पाव", "0.5": "आधा", "0.75": "पौन"},
     "mr": {"0.25": "पाव", "0.5": "अर्धा", "0.75": "पाऊण"},
     "gu": {"0.25": "પા", "0.5": "અડધો", "0.75": "પોણો"},
+}
+# An amount takes half and quarter words with a magnitude of this size or more: "डेढ़ लाख रुपये", but ₹1,500 is
+# "एक हज़ार पाँच सौ रुपये". 1000 would add thousands.
+HALF_AMOUNT_FROM = 10**5
+# By number system, the largest first: size and key in spoken.WORDS, or the English word.
+MAGNITUDES = {
+    "lakh": ((10**7, "crore"), (10**5, "lakh"), (1000, "thousand")),
+    "million": ((10**9, "billion"), (10**6, "million"), (1000, "thousand")),
 }
 # unit for 1, unit, sub-unit for 1, sub-unit
 CURRENCIES = {
@@ -109,7 +124,8 @@ _SIZES = {unicodedata.normalize("NFC", w): n for n, words in _SCALE_WORDS.items(
 _INDIC = r"[\u0900-\u0963\u0a81-\u0ae3]"
 _SCALE_ENDING = {
     "mr": re.compile(
-        rf"\s*(?:(?P<scale>लाख|हजार|हज़ार|अब्ज)(?:(?:ां|ा)(?P<case>{_INDIC}+)|(?P<plain>च|ही)|ो)"
+        rf"\s*(?:(?P<scale>लाख|हजार|हज़ार|अब्ज)(?:(?:ां|ा)(?P<case>{_INDIC}+)|(?P<plain>च|ही)|ो"
+        rf"|(?P<bare>ला|चा|ची|चे|च्या|ने|साठी|पर्यंत))"  # लाखला, for लाखाला
         rf"|(?P<scale2>कोटी)(?:(?P<plain2>च|ही)|ं?(?P<case2>{_INDIC}+))){_END}"
     ),
     "hi": re.compile(
@@ -121,10 +137,25 @@ _SCALE_ENDING = {
 # What a Marathi ending is written on: the singular; the plural adds an anusvara.
 _MR_OBLIQUE = {
     "रुपये": "रुपया", "रुपया": "रुपया", "पैसे": "पैशा", "पैसा": "पैशा",
-    "लाख": "लाखा", "हजार": "हजारा", "कोटी": "कोटी",
+    "लाख": "लाखा", "हजार": "हजारा", "कोटी": "कोटी", "टक्के": "टक्क्या", "टक्का": "टक्क्या",
 }  # fmt: skip
 _HI_CASE = re.compile(rf"\s+(?:का|की|के|को|से|में|तक|पर|ने|वाला|वाले|वाली){_END}")  # रुपयों का, but "तीन लाख रुपये"
 _HI_PLURAL = {"रुपये": "रुपयों", "पैसे": "पैसों"}
+# An ending written on the figures of an amount or a percent: Marathi ₹500ला, 7.5%ने. After a space only those
+# count that can be nothing else there ("₹500 ही रक्कम" is "this amount").
+_MR_SPACED = "ला|चा|ची|चे|चं|ने|साठी|पर्यंत|पासून|मध्ये|पेक्षा|वर"
+_MR_UNIT_ENDING = re.compile(
+    rf"(?:(?P<case>(?:(?:{_MR_SPACED}|ना|नी|त|तून|तील|हून|वरील|वरून|नंतर|पूर्वी|कडे|मुळे|बद्दल|सह|शिवाय|ऐवजी"
+    rf"|इतका|इतकी|इतके|एवढा|एवढी|एवढे|प्रमाणे)(?:च|ही|चा|ची|चे|च्या)?|च्या{_INDIC}*))|(?P<plain>च|ही)"
+    rf"|\s+(?P<spaced>(?:{_MR_SPACED}|च्या)(?:च|ही|चा|ची|चे|च्या)?)){_END}"
+)
+# Before these one rupee is "एक रुपये का", "એક રૂપિયાનો", not रुपया and રૂપિયો.
+_OBLIQUE_BEFORE = {
+    "hi": re.compile(rf"\s*(?:का|की|के|को|से|में|तक|पर|ने|वाला|वाले|वाली){_END}"),
+    "gu": re.compile(
+        rf"(?:{GU_ENDING}|સુધી|\s+(?:ના|ની|નો|નું|નાં|ને|થી|માં|પર|સુધી|વાળા|વાળી|વાળો|વાળું)){_END}"
+    ),
+}
 # Any other ending on a magnitude is not understood: the word stays in the text.
 SCALE_BENT = re.compile(rf"\s*{_pattern('लाख कोट हज़ार हजार करोड़ લાખ કરોડ હજાર')}{_INDIC}+")
 
@@ -150,7 +181,7 @@ def scale_at(text: str, lang: str) -> tuple[str, int, int, _Ending]:
             if not m:
                 break
             g = m.groupdict()
-            ending = _Ending(m[0].strip(), g.get("case") or g.get("case2") or "",
+            ending = _Ending(m[0].strip(), g.get("case") or g.get("case2") or g.get("bare") or "",
                              g.get("plain") or g.get("plain2") or "",
                              bool(g.get("plural") and _HI_CASE.match(text[end + m.end() :])))  # fmt: skip
         word = m["scale"] or m["scale2"]
@@ -161,7 +192,8 @@ def scale_at(text: str, lang: str) -> tuple[str, int, int, _Ending]:
 
 
 def _with_ending(said: str, ending: _Ending, lang: str, money: bool) -> str:
-    """`said` with the ending on its last word: "... रुपये" and लाखांचे give "... रुपयांचे"."""
+    """`said` with the ending on its last word: "... रुपये" and लाखांचे give "... रुपयांचे". `money`: that word
+    is a unit, of money or percent."""
     if lang == "hi":
         head, _, last = said.rpartition(" ")
         if ending.plural and money:
@@ -174,8 +206,11 @@ def _with_ending(said: str, ending: _Ending, lang: str, money: bool) -> str:
         if not money and ending.written.startswith(last):  # "सव्वा सहा लाखाचे": as it was written
             last = ending.written
         else:
-            one = ending.case == "ला" or last in ("रुपया", "पैसा")
-            last = _MR_OBLIQUE[last] + ("" if one else "\u0902") + ending.case
+            case = ending.case
+            one = last in ("रुपया", "पैसा", "टक्का") or (not money and case in ("ला", "ने"))
+            if not one:  # ला and ने are the endings of one: "पाचशे रुपयांना", "पाचशे रुपयांनी"
+                case = "\u0902" + re.sub("^ने", "नी", re.sub("^ला", "ना", case))
+            last = _MR_OBLIQUE[last] + case
     else:
         last += ending.case or ending.plain
     return f"{head} {last}".strip()
@@ -189,13 +224,22 @@ _SIGN_BEFORE = re.compile(rf"(?P<sign>{SIGN})\s*$", re.I)
 _SLASH_DASH = re.compile(r"\s*/-(?!\w)")  # ₹500/-
 _RUPEE_AFTER = _pattern("रुपये रुपए रुपया रूपये રૂપિયા રૂપિયો rupees rupee rs INR")
 _DOLLAR_AFTER = _pattern("डॉलर ડૉલર ડોલર dollars dollar USD")
-CURRENCY_AFTER = re.compile(rf"\s*(?:(?P<rupee>{_RUPEE_AFTER})|(?P<dollar>{_DOLLAR_AFTER})){_END_GU}", re.I)
+_COUNTRY = r"(?:(?:U\.?S\.?|American|अमेरिकी|अमेरिकन|અમેરિકન)\s+)?"
+CURRENCY_AFTER = re.compile(
+    rf"\s*(?:(?:(?P<rupee>{_RUPEE_AFTER})|(?P<dollar>{_COUNTRY}{_DOLLAR_AFTER})){_END_GU}"
+    r"|(?:(?P<rupee_sign>₹)|(?P<dollar_sign>\$))(?!\s*\d))",  # 500₹, 500$
+    re.I,
+)
 # "500 रुपयांची", "500 रुपयों का": the text says the currency with an ending of its own.
 CURRENCY_BENT = re.compile(
     r"\s*(?:(?P<rupee>रुपय|रुपए|રૂપિય)|(?P<dollar>डॉलर|ડૉલર|ડોલર))[\u0900-\u0963\u0a81-\u0ae3]+"
 )
 _SUB_UNITS = _pattern("पैसे पैसा પૈસા પૈસો paise paisa सेंट સેન્ટ cents cent")
 SUB_UNIT_AFTER = re.compile(rf"\s*{_SUB_UNITS}{_END}", re.I)
+# In the marked text itself: "1250 rupees [and 54 paise]", "50 [paise]". A case ending after it stays.
+_SUB_UNIT_INSIDE = re.compile(
+    rf"\s*,?\s*(?:(?:and|और|आणि|અને)\s+)?(?P<number>\d{{1,2}})?\s*(?:पैशां|पैशा|सेंट|{_SUB_UNITS})", re.I
+)
 PERCENT = re.compile(rf"\s*(?:%|{_pattern('प्रतिशत फ़ीसदी टक्के ટકા percent')}{_END})", re.I)
 NUMBER = r"\d+(?:,\d+)*(?:\.\d+)?|\.\d+"
 _FIGURES = re.compile(NUMBER)
@@ -206,6 +250,7 @@ _PART_WORDS = {
     "mr": ("सकाळी पहाटे", "दुपारी", "संध्याकाळी सायंकाळी", "रात्री"),
     "gu": ("સવારે", "બપોરે", "સાંજે", "રાત્રે"),
 }
+_HI_PARTS = " ".join(_PART_WORDS["hi"])
 _PART_LINKS = {"hi": "(?:को|के|की)", "mr": "(?:च्या)", "gu": "(?:ના|ની|એ)"}
 _EN_PART = r"(?:(?P<p0>morning)|(?P<p1>afternoon)|(?P<p2>evening)|(?P<p3>night|tonight))"
 _EN_PART_BEFORE = re.compile(rf"\b{_EN_PART}\s*,?\s*(?:(?:at|by|before|after|from|until|till)\s+)?$", re.I)
@@ -217,7 +262,22 @@ _AMPM_AFTER = re.compile(
 )
 CLOCK_AFTER = re.compile(rf"\s*(?:{_pattern('बजे वाजता વાગ્યે વાગે')}{_END}|o['\u2019]clock\b)", re.I)
 # Marathi "11:20 वाजता" is "at 11:20": the minutes then take the ending of "at": वीस मिनिटांनी.
-_AT_CLOCK, _NOT_AT = re.compile(r"वाजता\s*$"), re.compile(r"\s+(?:नंतर|आधी|पूर्वी|पर्यंत|पासून)")
+_AT_CLOCK, _NOT_AT = re.compile(r"वाजता(?=\s|$)"), re.compile(r"\s+(?:नंतर|आधी|पूर्वी|पर्यंत|पासून)")
+# Hindi "10:15 बजे" is "at 10:15" too, and "बजकर पंद्रह मिनट" needs a पर for it. Not where the text goes on with
+# another postposition, or says what the time is: "10:15 बजे तक", "समय 10:15 बजे है", "अभी 10:15 बजे हैं".
+_HI_AT = re.compile(r"बजे(?=\s|$)|\bo['\u2019]clock\b")
+_HI_NOT_AT = re.compile(
+    rf"\s+(?:से|तक|पर|के|का|की|को|में|बाद|पहले|वाला|वाली|वाले|हैं|हुए|रहे|चुके){_END}|\s*[-\u2013]"
+)
+_HI_THE_TIME = re.compile(
+    rf"(?<![{_LETTER}])(?:समय|टाइम|वक़्त|वक्त|अभी)(?:\s+(?:है|अब|अभी|{_pattern(_HI_PARTS)}))*\s*[:\-]?\s*$"
+)
+# A postposition for "at" that the text puts after a time: "10:15 AM को", "5:30 बजे शाम को", "10:15 AM ला". The
+# words for the time say it themselves.
+_AT_LINK = {
+    "hi": re.compile(rf"\s*को{_END}"), "mr": re.compile(rf"\s*ला{_END}"),
+    "gu": re.compile(rf"(?:એ|\s+પર){_END}"),
+}  # fmt: skip
 # "5:30 वाजेपर्यंत", "5:30 વાગ્યાથી": the clock word has an ending of its own and stays in the text.
 CLOCK_BENT = re.compile(r"\s*(?:वाजे|वाज|વાગ્યા)[\u0900-\u0963\u0a81-\u0ae3]+")
 
@@ -269,30 +329,61 @@ def point(value: str, language: str, system: str = "lakh") -> str:
     return said + (f" {POINT[lang]} " + " ".join(spoken.TABLES[lang][int(d)] for d in frac) if frac else "")
 
 
+def _english_half(count: Decimal, magnitude: str = "") -> str | None:
+    """1.25 to 98.75 as "one and a half", "seven and a quarter", or None. `magnitude` is the word it counts:
+    "four and three quarters", but "four and three quarter lakh".
+
+    Nobody says "one and a half hundred" or "one and a quarter thousand".
+    """
+    units, magnitude = int(count), magnitude.lower()
+    part = str((count - units).normalize())
+    if not 1 <= units < 99 or magnitude == "hundred" or (magnitude == "thousand" and part != "0.5"):
+        return None
+    three = "three quarter" if magnitude else "three quarters"
+    words = {"0.5": "a half", "0.25": "a quarter", "0.75": three}.get(part)
+    return words and f"{spoken.cardinal(units, 'en-IN')} and {words}"
+
+
+def _half_magnitude(
+    value: Decimal, language: str, system: str = "lakh", least: int = 1000
+) -> str | None:
+    """A half or quarter multiple of the largest magnitude in `value`, `least` or larger: "ढाई करोड़"."""
+    lang = spoken.lang_code(language)
+    for size, key in MAGNITUDES[system if lang == "en" else "lakh"]:
+        if value >= size >= least:
+            count = value / size
+            said = _english_half(count, key) if lang == "en" else half_words(count, language)
+            return said and f"{said} {spoken.WORDS[lang].get(key, key)}"
+    return None
+
+
+def _english_quantity(r: _Read) -> str | None:
+    """`half_quantity` for English, where a written magnitude stays as it is ("150 lakh" is not a crore)."""
+    if r.scale:
+        said = _english_half(Decimal(r.before_scale), r.scale)
+        return said and f"{said} {r.scale}"
+    if r.value != int(r.value):
+        return _english_half(r.value, r.next_scale)
+    return None if r.next_scale else _half_magnitude(r.value, "en-IN", r.system)
+
+
 def half_quantity(value: Decimal, language: str) -> str | None:
     """A quantity in half and quarter words, or None: "साढ़े सात", "आधा", "डेढ़ लाख", "ढाई हज़ार"."""
     lang = spoken.lang_code(language)
-    if lang == "en":
-        return None
     if value < 1:
         return FRACTIONS[lang].get(str(value.normalize()))
     if value != int(value):
         return half_words(value, language)
-    for size, key in ((10**7, "crore"), (10**5, "lakh"), (1000, "thousand"), (100, "hundred")):
-        if value < size:
-            continue
-        said = half_words(value / size, language)
-        if said is None or key != "hundred":
-            return said and f"{said} {spoken.WORDS[lang][key]}"
-        return _half_hundreds(value / size, language)
-    return None
+    if value >= 1000:
+        return _half_magnitude(value, language)
+    return _half_hundreds(value / 100, language) if value >= 100 else None
 
 
 def _half_hundreds(count: Decimal, language: str) -> str | None:
     """150 to 875. Marathi and Gujarati join the hundred to its digit: दीडशे, साडेतीनशे, સાડા ત્રણસો."""
     lang = spoken.lang_code(language)
     said, digit = half_words(count, language), int(count) + (count % 1 == Decimal("0.75"))
-    if digit > 9:  # 975 is not "quarter to ten hundred"
+    if said is None or digit > 9:  # 975 is not "quarter to ten hundred"
         return None
     if lang == "hi":
         return f"{said} {spoken.WORDS['hi']['hundred']}"
@@ -315,8 +406,10 @@ class _Read:
     bent: bool = False  # the text after it says the currency, with an ending
     bent_scale: bool = False  # the text after it says the magnitude, with an ending
     scale: str = ""  # the written magnitude word
+    next_scale: str = ""  # English: a magnitude word that stays in the text after the figures
     before_scale: str = ""  # the figures before it
-    ending: _Ending = _Ending()  # what was written on the magnitude word
+    ending: _Ending = _Ending()  # what was written on the magnitude word, or on the figures of an amount
+    oblique: bool = False  # a postposition follows: one rupee is then रुपये, not रुपया
     tail: str = ""  # what else the application marked: "%", " kg"
     halves: bool = True  # False before "paise": "150 paise" is money too
     eat_before: int = 0
@@ -325,6 +418,26 @@ class _Read:
 
 def _plain(value: Decimal) -> str:
     return format(value.normalize(), "f")
+
+
+def _off_currency(word: re.Match, lang: str) -> _Ending:
+    """The ending on a currency word: चे of रुपयांचे. Hindi's रुपयों has none; its का is a word."""
+    case = re.sub("^(?:रुपया\u0902?|डॉलर)", "", word[0].strip())
+    return _Ending(word[0].strip(), case) if lang == "mr" else _Ending()
+
+
+def _unit_ending(tail: str, after: str) -> tuple[_Ending, str, int]:
+    """(the Marathi ending on a unit, `tail` without it, how much of `after` it takes). It is in `tail`,
+    the rest of the marked text, or in the text after that."""
+    m = _MR_UNIT_ENDING.match(tail if tail.strip() else after)
+    if not m:
+        return _Ending(), tail, 0
+    ending = _Ending(m[0].strip(), m["case"] or m["spaced"] or "", m["plain"] or "")
+    return (ending, tail[m.end() :], 0) if tail.strip() else (ending, tail, m.end())
+
+
+def _currency_of(word: re.Match) -> str:
+    return "$" if word["dollar"] or word["dollar_sign"] else "₹"
 
 
 def _read(
@@ -336,7 +449,7 @@ def _read(
     written_number = figures[0] if figures else ""
     tail = written[figures.end() :] if figures else ""
     eaten = eat_before = 0
-    scale = before_scale = ""
+    scale = before_scale = next_scale = ""
     ending = _Ending()
     if figures:
         # The marked text may stop before the magnitude word, or inside it, before its ending.
@@ -353,11 +466,15 @@ def _read(
             elif kind == "quantity" and lang == "en":
                 # "3.45 lakh": the word stays in the text
                 scale, before_scale, exact, digits = "", "", number, written_number.replace(",", "")
+                next_scale = words
             else:
                 tail, eaten = "", end - len(tail)
 
     if kind == "quantity" and not tail.strip() and (sign := re.match(r"\s*%", after[eaten:])):
         tail, eaten = "%", eaten + sign.end()
+    if kind == "quantity" and lang == "mr" and not ending.written and (percent := PERCENT.match(tail)):
+        ending, rest, more = _unit_ending(tail[percent.end() :], after[eaten:])
+        tail, eaten = percent[0] + rest, eaten + more
     currency, bent, bent_scale = None, False, False
     if sign := re.search(SIGN, surface, re.I) or _SIGN_BEFORE.search(before):
         currency = "$" if re.search(r"\$|USD", sign[0], re.I) else "₹"
@@ -365,19 +482,38 @@ def _read(
             eat_before = len(before) - sign.start()
     inner = CURRENCY_AFTER.match(tail) if tail else None
     if inner:
-        currency, tail = currency or ("$" if inner["dollar"] else "₹"), tail[inner.end() :]
+        currency, tail = currency or _currency_of(inner), tail[inner.end() :]
+    if kind == "amount" and (sub := _SUB_UNIT_INSIDE.match(tail)):
+        paise = Decimal(sub["number"] or written_number.replace(",", ""))
+        if paise == (exact % 1 if sub["number"] else exact) * 100:
+            currency = currency or ("$" if re.search("cent|सेंट|સેન્ટ", sub[0], re.I) else "₹")
+            tail = tail[sub.end() :]
     if dash := _SLASH_DASH.match(tail):
         currency, tail = currency or "₹", tail[dash.end() :]
+    elif not inner and (word := CURRENCY_BENT.match(tail)):  # all of "500 रुपयांचे" is marked
+        currency, bent = currency or ("$" if word["dollar"] else "₹"), True
+        if exact % 1:
+            bent, ending, tail = False, _off_currency(word, lang), tail[word.end() :]
     if not tail.strip():
         if dash := _SLASH_DASH.match(after[eaten:]):
             currency, eaten = currency or "₹", eaten + dash.end()
         if word := CURRENCY_AFTER.match(after[eaten:]):
-            currency = currency or ("$" if word["dollar"] else "₹")
+            currency = currency or _currency_of(word)
             eaten += word.end()
         elif not inner and (word := CURRENCY_BENT.match(after[eaten:])):
             currency, bent = currency or ("$" if word["dollar"] else "₹"), True
+            if exact % 1:  # "12.50 रुपयांचे": the ending goes on the paise
+                bent, ending, eaten = False, _off_currency(word, lang), eaten + word.end()
         elif not scale and SCALE_BENT.match(after):
             bent = bent_scale = True
+    oblique = False
+    if kind == "amount" and not bent and not ending.written:
+        rest = after[eaten:]
+        if lang == "mr":
+            ending, tail, more = _unit_ending(tail, rest)
+            eaten += more
+        elif lang in _OBLIQUE_BEFORE and not tail.strip():
+            oblique = bool(_OBLIQUE_BEFORE[lang].match(rest))
     if kind == "amount" and currency is None:
         if other := re.search(r"[€£¥]", surface + before[-2:]):
             raise ValueError(f"no words for {other[0]}")
@@ -392,20 +528,29 @@ def _read(
                 system = "million" if "illion" in scale.lower() else "lakh" if scale[0] in "lLcC" else None
             system = system or ("million" if currency == "$" else "lakh")
     if not figures and kind == "amount" and (word := re.search(CURRENCY_AFTER.pattern, surface, re.I)):
-        currency = "$" if word["dollar"] else "₹"
+        currency = _currency_of(word)
     if not figures and (percent := re.search(PERCENT.pattern + r"\s*$", surface, re.I)):
         tail = percent[0]
     elif not figures:
         tail = ""
     halves = not SUB_UNIT_AFTER.match(after)
     return _Read(
-        exact, digits, system, currency, bent, bent_scale, scale, before_scale, ending, tail, halves,
-        eat_before, eaten,
+        exact, digits, system, currency, bent, bent_scale, scale, next_scale, before_scale, ending, oblique,
+        tail, halves, eat_before, eaten,
     )
 
 
-def _money(r: _Read, language: str, separated: bool = False) -> list[str]:
-    """[rupees, paise], or one of them, or a value with three or more decimals said with "point"."""
+def amount_words(units: Decimal, language: str, system: str = "lakh", halves: bool = True) -> str:
+    """A whole amount without its unit: "डेढ़ लाख", "one crore twenty lakh"."""
+    half = _half_magnitude(units, language, system, HALF_AMOUNT_FROM) if halves else None
+    return half or whole(int(units), language, system)
+
+
+def _money(r: _Read, language: str, separated: bool = False, halves: bool = True) -> list[str]:
+    """[rupees, paise], or one of them, or a value with three or more decimals said with "point".
+
+    `halves`: "डेढ़ लाख रुपये" for a round half or quarter of a lakh or crore; False is standard notation.
+    """
     lang = spoken.lang_code(language)
     one, many, sub_one, sub_many = CURRENCIES[r.currency][lang]
     units = int(r.value)
@@ -415,13 +560,14 @@ def _money(r: _Read, language: str, separated: bool = False) -> list[str]:
         return [said if r.bent else _with_ending(f"{said} {many}", r.ending, lang, money=True)]
     out = []
     if units or not subs:
-        said = whole(units, language, r.system)
+        said = amount_words(Decimal(units), language, r.system, halves and not subs)
         if separated:
             scales = "|".join([*(spoken.WORDS[lang][k] for k in ("crore", "lakh", "thousand")), "million"])
             said = re.sub(rf"(?<!\S)({scales}) (?=\S)", r"\1, ", said)
-        out.append(said + ("" if r.bent and not subs else f" {one if units == 1 else many}"))
+        unit = one if units == 1 and (subs or not r.oblique) else many
+        out.append(said + ("" if r.bent and not subs else f" {unit}"))
     if subs:
-        out.append(f"{whole(int(subs), language)} {sub_one if subs == 1 else sub_many}")
+        out.append(f"{whole(int(subs), language)} {sub_one if subs == 1 and not r.oblique else sub_many}")
     if not r.bent:
         out[-1] = _with_ending(out[-1], r.ending, lang, money=True)
     if r.tail.strip():
@@ -431,22 +577,26 @@ def _money(r: _Read, language: str, separated: bool = False) -> list[str]:
 
 def _quantity(r: _Read, language: str, halves: bool = True) -> str:
     lang = spoken.lang_code(language)
-    said = half_quantity(r.value, language) if halves and r.halves else None
+    said = None
+    if halves and r.halves:
+        said = _english_quantity(r) if lang == "en" else half_quantity(r.value, language)
     if said is None and r.scale and (lang == "en" or r.value != int(r.value)):
         said = f"{point(r.before_scale, language, r.system)} {r.scale}"
     if said is None:
         said = point(r.digits, language, r.system)
-    said = _with_ending(said, r.ending, lang, money=False)
     percent = PERCENT.match(r.tail)
-    return said + (f" {spoken.WORDS[lang]['%']}{r.tail[percent.end() :]}" if percent else r.tail)
+    if not percent:
+        return _with_ending(said, r.ending, lang, money=False) + r.tail
+    word = "टक्का" if lang == "mr" and r.value == 1 else spoken.WORDS[lang]["%"]
+    return _with_ending(f"{said} {word}", r.ending, lang, money=True) + r.tail[percent.end() :]
 
 
 # ---------------------------------------------------------------- phones and codes
 
 
-def _dictated(chars: str, language: str, parts: list[tuple[list[int], str]], english: bool = False) -> Form:
+def _dictated(chars: str, language: str, parts: list[tuple[list[int], str]]) -> Form:
     """`parts` are (group sizes, what is said at the end of the part): the long break goes between parts."""
-    words = spoken.digits(chars, language, [1] * len(chars), english).split(", ")
+    words = spoken.digits(chars, language, [1] * len(chars)).split(", ")
     text, groups, at = "", [], 0
     for sizes, mark in parts:
         for j, n in enumerate(sizes):
@@ -462,6 +612,10 @@ def _smaller(parts: list[tuple[list[int], str]]) -> list[tuple[list[int], str]]:
     return [
         ([k for n in sizes for k in ([n // 2, n - n // 2] if n >= 4 else [n])], mark) for sizes, mark in parts
     ]
+
+
+def _one_by_one(parts: list[tuple[list[int], str]]) -> list[tuple[list[int], str]]:
+    return [([1] * sum(sizes), mark) for sizes, mark in parts]
 
 
 def phone_groups(digits: str, written: list[str]) -> list[list[int]]:
@@ -496,7 +650,7 @@ def _phone_forms(value: str, language: str, surface: str, before: str) -> list[F
     parts = [(sizes, "") for sizes in phone_groups(digits, written)]
     out = [_dictated(digits, language, parts), _dictated(digits, language, _smaller(parts))]
     if lang != "en":
-        out.append(_dictated(digits, language, parts, english=True))
+        out.append(_dictated(digits, language, _one_by_one(parts)))
     if "+" in surface or before.rstrip().endswith("+"):
         plus = spoken.WORDS[lang]["plus"] + " "
         out = [Form(plus + f.text, [(a + len(plus) * (i > 0), b + len(plus)) for i, (a, b) in
@@ -532,7 +686,7 @@ def _code_forms(value: str, language: str, surface: str) -> list[Form]:
         raise ValueError(f"cannot spell {value!r}")
     out = [_dictated(said, language, parts), _dictated(said, language, _smaller(parts))]
     if spoken.lang_code(language) != "en":
-        out.append(_dictated(said, language, parts, english=True))
+        out.append(_dictated(said, language, _one_by_one(parts)))
     return out
 
 
@@ -541,9 +695,10 @@ def _code_forms(value: str, language: str, surface: str) -> list[Form]:
 
 def time_forms(
     value: str, language: str, options: Options = DEFAULT, part: bool = True, after: str = "",
-    surface: str = "",
+    surface: str = "", before: str = "",
 ) -> list[str]:
-    """`part` False leaves the part of the day out: the text says it, or nothing settles it."""
+    """`part` False leaves the part of the day out: the text says it, or nothing settles it. A clock word that
+    these words replace meant "at", which they then say themselves."""
     lang = spoken.lang_code(language)
     styles = ["plain", "colloquial"] if options.clock == "numbers" else ["colloquial", "plain"]
     if lang != "en":  # the short English form ends in PM, and the part of the day is always a word
@@ -555,9 +710,16 @@ def time_forms(
     if bent:  # "पाच तीस" before "वाजेपर्यंत"
         at, _, minutes = spoken._CLOCK[lang][5:]
         out = [t.removesuffix(f" {at}") for t in out if not t.endswith(minutes)] or out
-    eaten = time_beside("", after, language)[1]
-    if lang == "mr" and _AT_CLOCK.search(surface + after[:eaten]) and not _NOT_AT.match(after[eaten:]):
+    ahead, eaten = time_beside(before, after, language)
+    linked = lang != "en" and re.search(r"(?:को|ला)$", after[:eaten])
+    said, rest = surface + after[:eaten], after[eaten:]
+    if lang == "mr" and (linked or _AT_CLOCK.search(said)) and not _NOT_AT.match(rest):
         out = [re.sub("मिनिटे$", "मिनिटांनी", t) for t in out]
+    if lang == "hi" and (linked or _HI_AT.search(said)) and not _HI_NOT_AT.match(rest):
+        # A time that stands alone, on a card or in a list, is not "at" anything.
+        alone = not re.search(rf"[{_LETTER}]", before[: len(before) - ahead] + rest)
+        if linked or not (alone or _HI_THE_TIME.search(before)):
+            out = [re.sub("मिनट$", "मिनट पर", t) for t in out]
     if not part:
         word = spoken.day_part(int(value[:-3]), language, "v3")
         out = [t.removesuffix(f" {word}") if lang == "en" else t.removeprefix(f"{word} ") for t in out]
@@ -583,12 +745,34 @@ def part_beside(before: str, after: str, language: str) -> tuple[int | None, int
     return None, 0, 0
 
 
-def time_beside(before: str, after: str, language: str) -> tuple[int, int]:
+def time_beside(before: str, after: str, language: str, link: bool = True) -> tuple[int, int]:
+    """How much of the text before and after a time its words say already. link: with a "को" for "at"."""
     eat_after = 0
     while m := _AMPM_AFTER.match(after[eat_after:]) or CLOCK_AFTER.match(after[eat_after:]):
         eat_after += m.end()
     _, eat_before, more = part_beside(before, after[eat_after:], language)
-    return eat_before, eat_after + more
+    eat_after += more
+    at = _AT_LINK.get(spoken.lang_code(language)) if link else None
+    if at and (m := at.match(after[eat_after:])):
+        eat_after += m.end()
+    return eat_before, eat_after
+
+
+def half_is_known(value: str, language: str, surface: str, before: str, after: str) -> bool:
+    """Whether the text says which half of the day a time is in. "10:15 बजे" does not. A 24-hour
+    figure, AM or PM, a part of the day beside it, or a value that is not what is written does."""
+    hour, figures = int(value[:-3]), re.search(r"\d{1,2}", ascii_digits(surface))
+    if not surface or hour == 0 or hour > 12 or (figures and int(figures[0]) != hour):
+        return True
+    parts = _pattern(" ".join(_PART_WORDS.get(spoken.lang_code(language), ())) or "morning")
+    if _AMPM_AFTER.search(surface) or re.search(rf"{_EN_PART}|{parts}", surface, re.I):
+        return True
+    at = 0
+    while m := _AMPM_AFTER.match(after[at:]) or CLOCK_AFTER.match(after[at:]):
+        if m.re is _AMPM_AFTER:
+            return True
+        at += m.end()
+    return part_beside(before, after[at:], language)[0] is not None
 
 
 def _part_is_said(before: str, after: str, language: str) -> bool:
@@ -687,6 +871,16 @@ def beside(
     return 0, 0
 
 
+def ends_in_case(
+    kind: str, value: str, language: str, surface: str, before: str, after: str, options: Options = DEFAULT
+) -> bool:
+    """Whether an amount is said with a case ending that the text has on or after it: "पाचशे रुपयांचे"."""
+    if kind_of(str(kind), surface, before, after, language) != "amount":
+        return False
+    r = _read("amount", value, language, surface, before, after, options)
+    return bool(r.ending.case or r.ending.plain or r.tail.strip())
+
+
 def forms(
     kind: str,
     value: str,
@@ -696,8 +890,8 @@ def forms(
     after: str = "",
     options: Options = DEFAULT,
 ) -> list[Form]:
-    """The ways to say a marked value, first choice first, none twice. `surface` is the value as written,
-    `before` and `after` the text on either side of it."""
+    """The ways to say a marked value, first choice first, none twice, all in the words of `language`.
+    `surface` is the value as written, `before` and `after` the text on either side of it."""
     kind, lang = kind_of(str(kind), surface, before, after, language), spoken.lang_code(language)
     if kind == "phone":
         out = _phone_forms(value, language, surface, before)
@@ -705,12 +899,11 @@ def forms(
         out = _code_forms(value, language, surface)
     elif kind == "amount":
         r = _read(kind, value, language, surface, before, after, options)
-        ways = [_money(r, language), _money(r, language, separated=True)]
-        if lang != "en" and not r.bent and not r.ending.written:
-            ways.append(_money(r, "en-IN"))
+        ways = [_money(r, language), _money(r, language, halves=False),
+                _money(r, language, separated=True, halves=False)]  # fmt: skip
         out = []
-        for n, parts in enumerate(ways):
-            link = "and " if lang == "en" or n == 2 else ""
+        for parts in ways:
+            link = "and " if lang == "en" else ""
             text = f"{INNER}{link}".join(parts)
             first = len(parts[0])
             spans = [(0, first)] + ([(first + len(INNER), len(text))] if len(parts) > 1 else [])
@@ -718,11 +911,11 @@ def forms(
     elif kind == "quantity":
         r = _read(kind, value, language, surface, before, after, options)
         out = [Form(_quantity(r, language), []), Form(_quantity(r, language, halves=False), [])]
-        if lang != "en" and not r.scale:
-            out.append(Form(_quantity(r, "en-IN"), []))
     elif kind == "time":
         part = not _part_is_said(before, after, language)
-        out = [Form(t, []) for t in time_forms(value, language, options, part, after, surface)]
+        if options.part_of_day == "text":
+            part = part and half_is_known(value, language, surface, before, after)
+        out = [Form(t, []) for t in time_forms(value, language, options, part, after, surface, before)]
     else:
         out = [
             Form(t, [m.span() for m in re.finditer(r"[^,\s][^,]*", t)] if kind in ("date", "address") else [])

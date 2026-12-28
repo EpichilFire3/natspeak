@@ -1,5 +1,5 @@
 """The `style` option: v1, nothing changes; v2, pauses, gaps and pieces follow the listener's notes; v3, the
-house style, whose wordings are in tests/text/test_house_style.py."""
+default, is the house style, whose wordings are in tests/text/test_house_style.py."""
 
 from __future__ import annotations
 
@@ -49,9 +49,9 @@ def _cut(plan):
 @pytest.mark.parametrize("run, lines", [
     ("test-sarvam", 120), ("test-sarvam-v4flash", 120), ("test-eleven-v4", 120), ("test-eleven-v3", 40),
 ])  # fmt: skip
-def test_with_the_option_off_the_benchmark_texts_are_the_stored_ones(caps, run, lines):
-    """Style v1 is the default, so these runs replay from the cache: the plan of level 1, and every text the
-    adaptive arm sent, are rebuilt and compared with what the run recorded."""
+def test_the_benchmark_texts_in_style_v1_are_the_stored_ones(caps, run, lines):
+    """The benchmark names style v1, so these runs replay from the cache: the plan of level 1, and every text
+    the adaptive arm sent, are rebuilt and compared with what the run recorded."""
     path = RUNS / run / "traces.jsonl"
     if not path.exists():
         pytest.skip(f"{path} is not here")
@@ -65,19 +65,19 @@ def test_with_the_option_off_the_benchmark_texts_are_the_stored_ones(caps, run, 
         vendor = (caps, row["provider"], row["model"])
         plans = [a["plan"] for a in row["trace"]["attempts"]]
         if row["condition"] == "level1":
-            plan = make_plan(u, context, 1, *vendor)
+            plan = make_plan(u, context, 1, *vendor, style="v1")
             now = json.loads(plan.model_dump_json())
             assert {**now, "predicted_duration_s": None} == {**plans[0], "predicted_duration_s": None}
         else:
-            assert plans[0]["text"] == make_plan(u, context, 0, *vendor).text
+            assert plans[0]["text"] == make_plan(u, context, 0, *vendor, style="v1").text
             for stored in plans[1:]:
                 forms = {s["span_index"]: s.get("form", 0) for s in stored["spans"]}
-                assert make_plan(u, context, 1, *vendor, forms=forms).text == stored["text"]
+                assert make_plan(u, context, 1, *vendor, forms=forms, style="v1").text == stored["text"]
         same[row["condition"]] += 1
     assert same == {"level1": lines, "adaptive": lines}
 
 
-def test_style_is_written_only_when_it_is_not_the_default(caps):
+def test_style_is_written_only_when_it_is_not_v1(caps):
     u = _marked("en-IN", "Your code is AB1234.", ("code", "AB1234", "AB1234"))
     old, new = (make_plan(u, ListenerContext(), 1, caps, *FLASH, style=s) for s in ("v1", "v2"))
     assert "style" not in old.model_dump() and '"style"' not in old.model_dump_json()
@@ -105,7 +105,7 @@ def test_a_quantity_is_not_cut_from_its_unit(caps):
     u = _marked("hi-IN", "सफ़र में 4.5 घंटे लगेंगे।", ("quantity", "4.5", "4.5"))
     new = make_plan(u, ListenerContext(), 2, caps, *FLASH, style="v2")
     assert _cut(new) == ["सफ़र में,", "साढ़े चार घंटे लगेंगे।"]
-    old = make_plan(u, ListenerContext(), 2, caps, *FLASH)
+    old = make_plan(u, ListenerContext(), 2, caps, *FLASH, style="v1")
     assert _cut(old) == ["सफ़र में,", "चार दशमलव पाँच", "घंटे लगेंगे।"]
 
 
@@ -163,11 +163,12 @@ def test_v3_repeats_every_phone_and_code_after_its_sentence(caps):
     assert text == (
         "Code, A B dash, one two, or call, nine eight seven six five, four three two one zero, by, "
         "six thirty in the evening. I repeat, A B dash, one two. I repeat, nine eight seven six five, "
-        "four three two one zero. Pay, one lakh fifty thousand rupees."
+        "four three two one zero. Pay, one and a half lakh rupees."
     )
     assert Plan.model_validate_json(plan.model_dump_json()) == plan and plan.style == "v3"
     said = [" ".join(plan.text[s.char_start : s.char_end].split()) for s in plan.spans]
-    assert said[1] == "nine eight seven six five, four three two one zero" and said[3].startswith("one lakh")
+    assert said[1] == "nine eight seven six five, four three two one zero"
+    assert said[3] == "one and a half lakh rupees"
     assert "I repeat" not in _v3(u, caps, style_options={"repeat": False}).text
 
 
@@ -185,7 +186,7 @@ def test_v3_does_not_say_a_value_three_times(caps):
     ("3.45 लाख लोग", ("quantity", "3.45", "345000"), "तीन लाख पैंतालीस हज़ार लोग"),
     ("7.5% छूट", ("quantity", "7.5", "7.5"), "साढ़े सात प्रतिशत छूट"),
     ("शाम को 6:45 PM आएँ", ("time", "6:45", "18:45"), "शाम छह बजकर पैंतालीस मिनट, आएँ"),
-    ("शाम 4:05 बजे आएँ", ("time", "4:05", "16:05"), "दोपहर चार बजकर पाँच मिनट, आएँ"),
+    ("शाम 4:05 बजे आएँ", ("time", "4:05", "16:05"), "दोपहर चार बजकर पाँच मिनट पर, आएँ"),
 ])  # fmt: skip
 def test_v3_says_what_stands_beside_a_value_once(caps, text, mark, want):
     assert _v3(_marked("hi-IN", text, mark), caps).text == want
@@ -238,3 +239,15 @@ def test_the_loop_passes_the_options_on(caps, tmp_path):
                      style_options={"repeat": repeat}, recogniser=MockRecogniser("mock", seed=0),
                      out_dir=tmp_path / str(repeat))  # fmt: skip
         assert done.trace.attempts[1].plan.text.count("four five five four") == times
+
+
+def test_v3_half_a_range_marked_or_missed(caps):
+    text = "Pay ₹1-2 lakh now."
+    both = [("amount", "₹1", "100000"), ("amount", "2 lakh", "200000")]
+    u = _marked("en-IN", text, *both)
+    assert _v3(u, caps).text == "Pay, one to two lakh rupees, now."
+    assert _v3(u, caps, forms={0: 1}).text == "Pay, one lakh to two lakh rupees, now."  # after a miss
+    assert _v3(_marked("en-IN", text, ("amount", "₹1", "1"), both[1]), caps).text == _v3(u, caps).text
+    assert "one to" not in _v3(_marked("en-IN", text, both[1]), caps).text  # the other number is not marked
+    old = make_plan(u, ListenerContext(), 1, caps, *FLASH, style="v1").text
+    assert " to " not in old

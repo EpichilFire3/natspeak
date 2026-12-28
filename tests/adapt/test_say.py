@@ -54,3 +54,15 @@ def test_say_refuses_an_option_the_style_does_not_have(tmp_path):
     for more in (["--style", "v4"], ["--style", "v1", "--no-repeat"], ["--clock", "quarters"]):
         done = CliRunner().invoke(app, ["say", "Code 4554.", "--out", str(tmp_path), *more])
         assert done.exit_code == 1 and "error:" in done.output
+
+
+def test_say_adds_no_part_of_the_day_the_text_does_not_give(tmp_path):
+    said = {}
+    for text in ("जाँच 10:15 बजे तय है।", "जाँच 10:15 AM को तय है।"):
+        out = tmp_path / str(len(said))
+        done = CliRunner().invoke(app, ["say", text, "--out", str(out)])
+        assert done.exit_code == 0, done.output
+        trace = Trace.model_validate_json(next(out.glob("*/trace.json")).read_text("utf-8"))
+        said[len(said)] = " ".join(trace.attempts[trace.chosen].plan.text.replace(",", "").split())
+    assert said[0] == "जाँच दस बजकर पंद्रह मिनट पर तय है।"
+    assert said[1] == "जाँच सुबह दस बजकर पंद्रह मिनट पर तय है।"

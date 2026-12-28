@@ -1,8 +1,9 @@
 """Read numbers, dates, times, money, phone numbers and abbreviations as words, in hi, mr, gu and en.
 
-This module finds the values in running text; spoken.py knows how to say them. `normalize(style="v3")` finds
-and says them by the house style (docs/house-style.md): `_find` lists the values, `style_v3` has the words.
-Style v1 stays the default: the aligners, the segmenter and the stored benchmark runs depend on its words.
+This module finds the values in running text; spoken.py knows how to say them. `normalize` says them by the
+house style, v3 (docs/house-style.md): `_find` lists the values, `style_v3` has the words. style="v1" is the
+older reading. The aligners and the segmenter (through `spoken_tokens`), the syllable counts and the stored
+benchmark runs depend on its words, so they name it.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from . import spoken, style_v3
+from . import ranges, spoken, style_v3
 from .spoken import GU, HI, MR, WORDS  # noqa: F401  (the tables are part of this module's interface)
 from .tokens import DEVA, GUJR, TOKEN_RE, is_latin
 
@@ -320,12 +321,12 @@ def spoken_tokens(text: str, language: str) -> list[SpokenToken]:
 
 
 def normalize(
-    text: str, language: str, style: Literal["v1", "v3"] = "v1", **options: Any
+    text: str, language: str, style: Literal["v1", "v3"] = "v3", **options: Any
 ) -> NormalizedText:
     """Expand numbers and abbreviations. Latin words are kept and listed in latin_words.
 
-    style="v3" is the house style; `options` are the fields of `style_v3.Options` (number_system, date_order,
-    clock, repeat).
+    style="v3", the default, is the house style; `options` are the fields of `style_v3.Options`
+    (number_system, date_order, clock, repeat). style="v1" is the older reading and takes no options.
     """
     if style == "v3":
         out = _house_style(text, language, style_v3.Options(**options))
@@ -407,19 +408,9 @@ _HOUSE_WORD = re.compile(
 )
 
 
-def _month_words(lang: str) -> dict[str, int]:
-    """Month names as a text may write them: the language's own, and English ones with their short forms."""
-    out = {}
-    for n, name in enumerate(spoken.MONTHS["en"], 1):
-        out |= {name: n, name[:3]: n}
-    for n, name in enumerate(spoken.MONTHS[lang], 1):
-        out |= {_nfc(name): n, _nfc(name).replace("\u093c", ""): n}
-    return out
-
-
 def _named_dates(text: str, lang: str) -> list[_Value]:
     """9 January 2027, 9 जनवरी, January 9, 2027 and January 2027."""
-    months = _month_words(lang)
+    months = ranges.month_words(lang)
     name = "|".join(sorted(map(re.escape, months), key=len, reverse=True))
     end = rf"(?![{_LATIN}{_INDIC}])"
     found = []
@@ -457,7 +448,8 @@ def _times_in(text: str, language: str, options: style_v3.Options) -> list[_Valu
             part, _, _ = style_v3.part_beside("", rest, language)
         known = style_v3.to_24h(hour, ampm[1] if ampm else None, part)
         if known is None:  # nothing says which half of the day: no part of the day is made up
-            said = style_v3.time_forms(f"{hour:02d}:{minute:02d}", language, options, False, after)[0]
+            said = style_v3.time_forms(f"{hour:02d}:{minute:02d}", language, options, False, after,
+                                       before=text[: m.start()])[0]  # fmt: skip
             found.append(_Value(m.start(), m.end() + eaten, "", said=said))
         else:
             found.append(_Value(m.start(), m.end(), "time", f"{known:02d}:{minute:02d}"))
@@ -500,8 +492,18 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
         if all(v.end <= o.start or v.start >= o.end for o in found):
             found.append(v)
 
+    pairs = ranges.find_ranges(text, language)
+
+    def add_ranges(kinds: tuple[str, ...]) -> None:
+        for r in pairs:
+            if r.kind in kinds:
+                low, high, end = ranges.say(r, text, language, options)
+                add(_Value(r.start, end, "", said=f"{low[0]} {ranges.TO[lang]} {high.text}"))
+
     for m in _PLATE.finditer(text):
         add(_Value(m.start(), m.end(), "code", re.sub("[ -]", "", _ascii(m[0])), repeat=True))
+    # "10-12 बजे" before "12 बजे" is taken for a time of its own, "11 AM-2 PM" before "AM-2" is for a code
+    add_ranges(("time", "date"))
     for m in _A_CODE.finditer(text):
         value = re.sub(r"[^A-Z\d]", "", _ascii(m[0]))
         if re.search("[A-Z]", value) and re.search(r"\d", value) and not _NOT_A_CODE.fullmatch(m[0]):
@@ -526,6 +528,7 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
         add(v)
     for v in _named_dates(text, lang):
         add(v)
+    add_ranges(("amount", "quantity"))
     for m in _A_OF_B.finditer(text):
         before, after = text[: m.start()], text[m.end() :]
         near = _DATE_WORD_BEFORE.search(before) or _DATE_WORD_AFTER.match(after)
@@ -550,11 +553,11 @@ def _house_style(text: str, language: str, options: style_v3.Options) -> str:
         """The text up to `end`, its abbreviations read out, with what is said again after its sentence."""
         nonlocal out, pos
         for at in sorted(x for x in repeats if pos <= x <= end):
-            out += normalize(text[pos:at], language).text
+            out += normalize(text[pos:at], language, "v1").text
             for said in repeats.pop(at):
                 out += style_v3.again(said, language, out)
             pos = at
-        out += normalize(text[pos:end], language).text
+        out += normalize(text[pos:end], language, "v1").text
         pos = end
 
     for i, v in enumerate(values):
@@ -575,7 +578,8 @@ def _house_style(text: str, language: str, options: style_v3.Options) -> str:
         out += said
         pos = end
         spelled = v.kind in ("phone", "code")
-        if re.match(f"[{_LATIN}{_INDIC if spelled else ''}]", text[end : end + 1]):
+        apart = spelled or spoken.lang_code(language) == "hi"  # ₹500का: Hindi writes का as its own word
+        if re.match(f"[{_LATIN}{_INDIC if apart else ''}]", text[end : end + 1]):
             out += " "
         if spelled and v.repeat and options.repeat:
             repeats.setdefault(style_v3.sentence_end(text, v.end, taken), []).append(said)

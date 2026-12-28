@@ -5,10 +5,11 @@ comments are the rules of that table. None of the wordings has had a native revi
 """
 
 import random
+from decimal import Decimal
 
 import pytest
 
-from voice_ai.text import spoken, style_v2
+from voice_ai.text import spoken, style_v2, style_v3
 from voice_ai.text.entities import match
 
 LANGUAGES = ["hi-IN", "mr-IN", "gu-IN", "en-IN"]
@@ -55,7 +56,7 @@ HALF_WORDS = [
     # English says "point"; "and a half" was a known gap
     ("en-IN", "4.5", "four and a half hours|4 and a half hours|four point five hours|4½ hours|4 ½ hours"),
     ("en-IN", "4.25", "four and a quarter kilos"),
-    ("en-IN", "4.75", "four and three quarters"),
+    ("en-IN", "4.75", "four and three quarters|four and three quarter kilos"),
     ("en-IN", "0.5", "zero point five|0.5"),
 ]
 
@@ -75,6 +76,28 @@ def test_every_half_word_of_the_tables_is_read_as_its_own_value_only(language):
         near = "5" if part != "5" else "25"
         for other in (f"{int(whole) + 1}.{part}", whole, str(int(whole) + 1), f"{whole}.{near}"):
             assert not match("quantity", other, f"{said} किलो", language).found, (said, other)
+
+
+def test_every_english_half_and_quarter_is_read_as_its_own_value_only():
+    """What style v3 says for 1.25 to 98.75, alone and with each magnitude, in both modes."""
+    scales = {"": 1, "thousand": 10**3, "lakh": 10**5, "crore": 10**7, "million": 10**6, "billion": 10**9}
+    near = {"25": "5", "5": "75", "75": "25"}
+    for word, size in scales.items():
+        for n in range(1, 99):
+            for part, other in near.items():
+                if word == "thousand" and part != "5":
+                    continue  # not said: "one and a quarter thousand"
+
+                def value(whole, part, size=size):
+                    return format((Decimal(f"{whole}.{part}") * size).normalize(), "f")
+
+                written = f"{n}.{part} {word}".strip()
+                first = style_v3.forms("quantity", value(n, part), "en-IN", written)[0].text
+                assert " and " in first and "point" not in first
+                said = f"{first} cars"
+                check("quantity", value(n, part), said, "en-IN", True)
+                for wrong in (value(n + 1, part), value(n, other), value(n, "0"), value(n + 1, "0")):
+                    check("quantity", wrong, said, "en-IN", False)
 
 
 @pytest.mark.parametrize("language,value,phrases", [
@@ -134,7 +157,7 @@ WITH_MAGNITUDE = [
 @pytest.mark.parametrize("language,value,phrases", WITH_MAGNITUDE)
 def test_half_words_with_a_magnitude(language, value, phrases):
     check("quantity", value, phrases, language, True)
-    # an amount never says them, but a recogniser may write one that way
+    # an amount says them from a lakh up, and a recogniser may write any of them
     money = {"mr-IN": "रुपये", "gu-IN": "રૂપિયા", "en-IN": "rupees"}.get(language, "रुपये")
     words = "|".join(f"{p.rsplit(' ', 1)[0]} {money}" for p in phrases.split("|") if len(p.split()) > 2)
     if words:
@@ -367,6 +390,110 @@ def test_rupees_are_not_dollars():
     check("amount", "$0.54", "fifty four cents|54 सेंट", "en-IN", True)
     check("amount", "$1250", "$1,250|1,250 dollars|1250", "en-IN", True)
     check("amount", "$12", "₹12 for the centre", "en-IN", False, modes=(True,))
+
+
+# ---- an amount from a lakh up has the half and quarter words too
+
+
+@pytest.mark.parametrize("language,keys", [
+    ("hi-IN", ("lakh", "crore")), ("mr-IN", ("lakh", "crore")), ("gu-IN", ("lakh", "crore")),
+    ("en-IN", ("lakh", "crore", "million", "billion")),
+])  # fmt: skip
+def test_every_half_and_quarter_amount_is_read_as_its_own_value_only(language, keys):
+    near = {"25": "5", "5": "75", "75": "25"}
+    sizes = {"lakh": 10**5, "crore": 10**7, "million": 10**6, "billion": 10**9}
+    for key in keys:
+        western = key in ("million", "billion")
+        sign = "$" if western else ""
+        options = style_v3.Options(number_system="million" if western else "auto")
+
+        def value(whole, part, size=sizes[key], sign=sign):
+            return sign + format((Decimal(f"{whole}.{part}") * size).normalize(), "f")
+
+        for n in range(1, 99):
+            for part, other in near.items():
+                want = value(n, part)
+                figures = want.lstrip("$")
+                said, standard, *_ = style_v3.forms("amount", figures, language, want, options=options)
+                assert said.text != standard.text  # the half word first, standard notation after a miss
+                wrong = (value(n + 1, part), value(n, other), value(n, "0"), value(n + 1, "0"))
+                for strict in (False, True):
+                    assert match("amount", want, said.text, language, strict=strict).found, said.text
+                    for v in wrong:
+                        assert not match("amount", v, said.text, language, strict=strict).found, v
+
+
+# ---- a range carries both its numbers, and "₹1-2 lakh" is not one rupee
+
+
+@pytest.mark.parametrize("language,phrases", [
+    ("en-IN", "one to two lakh rupees|₹1-2 lakh|1 to 2 lakh rupees|one lakh to two lakh rupees|"
+              "₹1 lakh to ₹2 lakh"),
+    ("hi-IN", "एक से दो लाख रुपये|1 से 2 लाख रुपये|₹1-2 लाख|एक लाख से दो लाख रुपये"),
+    ("mr-IN", "एक ते दोन लाख रुपये|₹1 ते 2 लाख"), ("gu-IN", "એક થી બે લાખ રૂપિયા|₹1 થી 2 લાખ"),
+])  # fmt: skip
+def test_both_ends_of_a_range(language, phrases):
+    for value in ("100000", "200000"):
+        check("amount", value, phrases, language, True)
+    for wrong in ("1", "2", "12", "150000", "300000", "1000"):
+        check("amount", wrong, phrases, language, False)
+
+
+def test_other_ranges():
+    check("amount", "500", "five hundred to seven hundred rupees|₹500-700|₹500 to 700", "en-IN", True)
+    check("amount", "700", "five hundred to seven hundred rupees|₹500-700|₹500 to 700", "en-IN", True)
+    check("amount", "$500", "five hundred to seven hundred dollars|$500-700", "en-IN", True)
+    check("amount", "50000", "fifty thousand to one lakh rupees|₹50,000 to 1 lakh", "en-IN", True)
+    check("quantity", "10", "ten to twelve percent|10-12%|दस से बारह प्रतिशत", "en-IN", True)
+    check("quantity", "100000", "one to two lakh people|1-2 lakh people", "en-IN", True)
+    check("amount", "500", "seven hundred rupees to 500 people", "en-IN", False)
+
+
+def test_ranges_of_hours_and_days():
+    evening = "five to seven in the evening|5-7 PM|from 5 to 7 PM|शाम पाँच से सात बजे|સાંજે પાંચ થી સાત વાગ્યે"
+    check("time", "17:00", evening, "en-IN", True)
+    check("time", "19:00", evening, "en-IN", True)
+    for wrong in ("06:00", "18:00", "18:55"):
+        check("time", wrong, evening, "en-IN", False)
+    # "शाम पाँच से सात बजे": the default mode takes "सात बजे" for either half of the day, strict mode does not.
+    for wrong in ("05:00", "07:00"):
+        check("time", wrong, evening, "en-IN", False, modes=(True,))
+        check("time", wrong, "five to seven in the evening|5-7 PM", "en-IN", False)
+    day = "eleven in the morning to two in the afternoon|सुबह ग्यारह से दोपहर दो बजे"
+    check("time", "11:00", day, "en-IN", True)
+    check("time", "14:00", day, "en-IN", True)
+    for wrong in ("02:00", "23:00"):
+        check("time", wrong, day, "en-IN", False)
+    check("time", "20:00", "twenty to seven in the evening", "en-IN", False)
+    check("time", "18:45", "quarter to seven in the evening", "en-IN", True)
+    days = "tenth to twelfth January|10-12 January|दस से बारह जनवरी"
+    check("date", "0000-01-10", days, "en-IN", True)
+    check("date", "0000-01-12", days, "en-IN", True)
+    check("date", "0000-01-11", days, "en-IN", False)
+
+
+def test_lakh_crore_is_one_number():
+    said = ("one lakh fifty thousand crore rupees|₹1.5 lakh crore|1.5 lakh crore rupees|"
+            "एक लाख पचास हज़ार करोड़ रुपये")  # fmt: skip
+    check("amount", "1500000000000", said, "en-IN", True)
+    for wrong in ("150000", "10000000", "15000000", "1000000000000"):
+        check("amount", wrong, said, "en-IN", False)
+    check("amount", "500000000000", "fifty thousand crore rupees|₹50,000 crore", "en-IN", True)
+
+
+# ---- an ending on the rupees or the paise does not hide the amount
+
+
+@pytest.mark.parametrize("language,value,phrases", [
+    ("mr-IN", "12.50", "बारा रुपये पन्नास पैशांना|बारा रुपये पन्नास पैशांचे|बारा रुपये पन्नास पैशांपर्यंत|"
+                       "बारा रुपये पन्नास पैशांपेक्षा|१२ रुपये ५० पैशांत"),
+    ("gu-IN", "12.50", "બાર રૂપિયા પચાસ પૈસાના|બાર રૂપિયા પચાસ પૈસામાં|૧૨ રૂપિયા ૫૦ પૈસાનો"),
+    ("mr-IN", "500", "पाचशे रुपयांना|पाचशे रुपयांनी|पाचशे रुपयांत|500 रुपयांपर्यंत"),
+])  # fmt: skip
+def test_an_amount_with_an_ending(language, value, phrases):
+    check("amount", value, phrases, language, True)
+    for wrong in ("12", "50", "0.50", "12.05", "5", "501"):
+        check("amount", wrong, phrases, language, False)
 
 
 # ---- 9. English number words in the western system

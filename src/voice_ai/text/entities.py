@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from functools import cache, lru_cache
 
-from . import spoken
+from . import ranges, spoken
 
 NEEDS_NATIVE_REVIEW = True
 NAME_THRESHOLD = 0.85  # see tests/text/test_entities.py for the pairs that set it
@@ -267,6 +267,8 @@ def _lexicon() -> dict[str, tuple[str, object]]:
     entries += _words("rupee", None, "रुपीज़ रुपीझ रुपीस रुपी रुपे रुपय रुपई रुपयेस रुपिया "
                       "રુપીઝ રુપીજ રૂપીસ રૂપી રૂપ્યા રૂપયા")
     entries += _words("paise", None, "पैसे पैसा पैशे પૈસા પૈસો પઇસા પઈસા paise paisa")
+    # Marathi before an ending: पन्नास पैशांचे, पैशांना. The two after them are not in _ENDINGS.
+    entries += _words("paise", None, "पैशां पैशा पैशांवर पैशांपेक्षा पैसेच पैसेही")
     entries += _words("percent", None, "प्रतिशत परसेंट फ़ीसदी टक्के टक्का टका ટકા પર્સન્ટ percent")
     entries += _words("part", 0, "सुबह सवेरे सकाळी સવારે morning")
     entries += _words("part", 1, "दोपहर दुपारी બપોરે afternoon")
@@ -340,7 +342,7 @@ _ENDINGS = tuple(
     ).split()
 )
 # A short ending on a short stem is usually another word (बारात, સોનું), so numbers need three letters.
-_ENDING_CATS = {"month", "scale", "part", "minute", "measure", "rupee", "hundred", "unit", "fused",
+_ENDING_CATS = {"month", "scale", "part", "minute", "measure", "rupee", "paise", "hundred", "unit", "fused",
                 "fused_frac"}  # fmt: skip
 
 
@@ -453,7 +455,7 @@ _HUNDREDS = frozenset(range(100, 1000, 100))
 def _number(text: str, toks: list[_Token], i: int) -> tuple[Decimal, str, int, str] | None:
     """Read one number starting at token i: (value, characters, next index, "unit" or "ordinal")."""
     total, cur, last_scale = Decimal(0), None, None
-    after_hundred = tens = False
+    after_hundred = tens = crores = False
     kind = "unit"
     j, n = i, len(toks)
 
@@ -530,7 +532,11 @@ def _number(text: str, toks: list[_Token], i: int) -> tuple[Decimal, str, int, s
             cur, after_hundred = Decimal(t.val), True
         elif cat == "scale":
             if last_scale is not None and t.val >= last_scale:
-                break
+                apart = cur is not None and toks[j - 1].type == "num"  # "5 lakh 2 crore" is two numbers
+                if t.val != 10**7 or crores or last_scale == 10**6 or apart:
+                    break
+                total, cur = Decimal(0), total + (cur or 0)  # "1.5 lakh crore", "fifty thousand crore"
+            crores = crores or t.val >= 10**7
             total += (1 if cur is None else cur) * t.val
             cur, last_scale, after_hundred = None, t.val, False
         elif cat == "point" and cur is not None and cur == int(cur):
@@ -574,7 +580,7 @@ _PARTS_OF_ONE = {
 }
 _BILLION = {_fold(w) for w in "अरब अब्ज અબજ".split()}  # only after a number: "अरब" is also Arab
 _WRITTEN_PARTS = {"\u00bd": Decimal("0.5"), "\u00bc": Decimal("0.25"), "\u00be": Decimal("0.75")}  # ½ ¼ ¾
-_AND_A_PART = re.compile(r"and\s+(?:(?:a|one)\s+(?P<one>half|quarter)|(?P<three>three\s+quarters))\b", re.I)
+_AND_A_PART = re.compile(r"and\s+(?:(?:a|one)\s+(?P<one>half|quarter)|(?P<three>three\s+quarters?))\b", re.I)
 _HALF_A = re.compile(r"half\s+an?\b", re.I)
 
 
@@ -1215,6 +1221,8 @@ def _times(text: str, items: list[_Item], loose: bool = False) -> list[_Found]:
         else:
             for j in range(first - 1, max(first - 4, -1), -1):
                 if cat(j) == "part":
+                    if out and out[-1].clock[3] == items[j].start and part_after(last) is not None:
+                        break  # "eleven in the morning to two in the afternoon": each has its own
                     part, start = items[j].val, items[j].start
                     part_at = start
                     break
@@ -1243,15 +1251,29 @@ def _decimal(v: Decimal) -> str:
 
 
 def _money_value(v: Decimal) -> str:
-    return str(int(v)) if v == int(v) else f"{v:.2f}"
+    if v == int(v):
+        return str(int(v))
+    return f"{v:.2f}" if v == round(v, 2) else _decimal(v)  # ₹96.725 a litre is not 96 rupees 72
+
+
+def _money_as_rupees(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """`text` with its dollars and cents respelled as rupees and paise at the same length, and where they are.
+    A text with no dollars is left alone: "cent" is then not money."""
+    if not _DOLLAR.search(text):
+        return text, []
+    text = re.sub(r"\b(per )cent\b", r"\1sent", text, flags=re.I)  # "10 per cent" is not money
+    return _dollars_as_rupees(text), [m.span() for form in (_DOLLAR, _CENT) for m in form.finditer(text)]
 
 
 def find_entities(text: str, language: str) -> list[Entity]:
     """Amounts, dates, times, phone numbers, codes and quantities, in text order.
 
     Names and addresses are not found: that needs more than word lists. `language` is accepted for the
-    contract; digits and number words of all four languages are read whatever it is.
+    contract; digits and number words of all four languages are read whatever it is. The value of an amount is
+    the number alone, in dollars too: the currency is in the text it covers.
     """
+    pairs = ranges.find_ranges(text, language)
+    text, foreign = _money_as_rupees(text)
     items = _items(text)
     out: list[Entity] = []
 
@@ -1262,14 +1284,26 @@ def find_entities(text: str, language: str) -> list[Entity]:
         if free(a, b):
             out.append(Entity(kind, value, a, b))
 
+    for r in pairs:  # "10-12 बजे", "10-12 January": two hours, two days
+        if r.kind in ("time", "date"):
+            add(r.kind, r.low, r.start, r.low_end)
+            add(r.kind, r.high, r.high_start, r.end)
     for d in _dates(text, items):
         y, m, day = d.value
         add("date", f"{y:04d}-{m:02d}-{day:02d}", d.start, d.end)
     for t in _times(text, items):
         add("time", f"{t.value[0]:02d}:{t.value[1]:02d}", t.start, t.end)
+    for r in pairs:  # "₹1-2 lakh" is 100000 and 200000, "10-12 people" is not the code 1012
+        if r.kind in ("amount", "quantity") and free(r.start, r.end):
+            write = _money_value if r.kind == "amount" else _decimal
+            add(r.kind, write(Decimal(r.low)), r.start, r.low_end)
+            add(r.kind, write(Decimal(r.high)), r.high_start, r.end)
     for a in _amounts(text, items):
         if a.marked:
-            add("amount", _money_value(a.value), a.start, a.end)
+            end = next((e for s, e in foreign if s < a.end <= e), a.end)  # "रु" stands for all of "dollars"
+            if text[a.start] == "₹" == text[a.end - 1] and re.match(r"\s*\d", text[a.end :]):
+                end = a.start + len(text[a.start : a.end - 1].rstrip(" ,-\u2013"))  # the sign of the next one
+            add("amount", _money_value(a.value), a.start, end)
 
     percent_after = {items[k - 1].start for k, it in enumerate(items) if k and it.cat == "percent"}
     for run in _runs(text, items):
@@ -1676,12 +1710,86 @@ def _match_sequence(want: str, heard: str, phone: bool) -> Match:
     return _closest(want, options, "different characters")
 
 
+_RANGE_WORDS = _word_set("to से ते થી")
+
+
+def _ranges_heard(text: str, items: list[_Item]) -> list[tuple[_Found, _Found]]:
+    """The two numbers of each range said: "one to two lakh rupees", "₹500-700". A magnitude on the second
+    alone counts for the first."""
+    out = []
+    for k, low in enumerate(items):
+        h = next((j for j in range(k + 1, min(k + 4, len(items))) if items[j].cat == "unit"), None)
+        if low.cat != "unit" or h is None:
+            continue
+        high, between = items[h], items[k + 1 : h]
+        words = [it for it in between if _fold(it.text) in _RANGE_WORDS]
+        gap = text[low.end : high.start]
+        for it in between:
+            gap = gap.replace(it.text, "", 1)
+        if len(words) + sum(it.cat == "rupee" for it in between) != len(between) or len(words) > 1:
+            continue
+        if gap.strip() not in (("",) if words else ("-", "\u2013")):
+            continue
+        value, scales = low.val, [t.val for t in _tokens(high.text) if t.cat == "scale"]
+        if len(scales) == 1 and not any(t.cat == "scale" for t in _tokens(low.text)):
+            value = value * scales[0] if value * scales[0] < high.val else value
+        if value < high.val:
+            out.append((_Found(value, low.start, low.end), _Found(high.val, high.start, high.end)))
+    return out
+
+
+def _before_range(text: str, items: list[_Item], at: int) -> _Item | None:
+    """The first number of a range whose second one starts at `at`: "ten" of "ten to twelve o'clock"."""
+    h = next((k for k, it in enumerate(items) if it.start == at), 0)
+    j = h - 2 if h > 1 and _fold(items[h - 1].text) in _RANGE_WORDS else h - 1
+    if j < 0 or items[j].cat not in ("unit", "ordinal") or items[j].val != int(items[j].val):
+        return None
+    gap = text[items[j].end : at].strip()
+    return items[j] if gap in (["-", "\u2013"] if j == h - 1 else [items[h - 1].text]) else None
+
+
+def _with_first_hours(text: str, items: list[_Item], times: list[_Found]) -> list[_Found]:
+    """The times, and the first hour of "ten to twelve o'clock", which has no clock word of its own. Its half
+    of the day is the second's: the last such hour before it. "Twenty to seven" is not a range of hours."""
+    out = list(times)
+    for f in times:
+        first = _before_range(text, items, f.clock[1])
+        if first is None or f.value[1] or any(t.clock[1] == first.start for t in times):
+            continue
+        hour, high, known = int(first.val), *f.value[::2]
+        if hour < 1 or (hour > 12 and hour >= f.clock[0]):
+            continue
+        clock = (hour, first.start, None, -1)
+        if known and hour <= 12:
+            hour = (high - ((high - hour) % 12 or 12)) % 24
+            clock = (int(first.val), first.start, "am" if hour < 12 else "pm", f.clock[3])
+        out.append(_Found((hour, 0, known), first.start, first.end, True, clock))
+    return out
+
+
+def _with_first_days(text: str, items: list[_Item], dates: list[_Found]) -> list[_Found]:
+    """The dates, and the first day of "tenth to twelfth January"."""
+    out = list(dates)
+    for f in dates:
+        first = _before_range(text, items, f.start) if f.value[2] else None
+        if first is not None and 0 < first.val < f.value[2]:
+            out.append(_Found((*f.value[:2], int(first.val)), first.start, f.end, True))
+    return out
+
+
 def _match_number(kind: str, value: str, heard: str) -> Match:
     want = Decimal(value.replace(",", ""))
     items = _items(heard, parts=True)
     found = _amounts(heard, items)
     if kind == "amount":
         marked = [f for f in found if f.marked]
+        for ends in _ranges_heard(heard, items):  # money on one end of a range is money on both
+            beside = [next((f for f in marked if f.start <= e.start < f.end), None) for e in ends]
+            if any(beside):
+                if beside[0] and beside[0].value < ends[0].value:  # "₹1-2 lakh" does not say one rupee
+                    marked.remove(beside[0])
+                    beside[0] = None
+                marked += [e for e, f in zip(ends, beside, strict=True) if f is None]
         others = [] if marked else _dates(heard, items, loose=True) + _times(heard, items)
         spans = [(f.start, f.end) for f in others]
         found = marked or [f for f in found if not any(a <= f.start < b for a, b in spans)]
@@ -1693,6 +1801,7 @@ def _match_number(kind: str, value: str, heard: str) -> Match:
                     found.append(_Found(Decimal(chars), run[0].start, run[-1].end))
     else:
         found = [_Found(i.val, i.start, i.end) for i in items if i.cat in ("unit", "ordinal")]
+        found += [low for low, _ in _ranges_heard(heard, items)]
     for f in found:
         if f.value == want:
             return Match(True, heard[f.start : f.end], 1.0, "number")
@@ -1703,7 +1812,8 @@ def _match_number(kind: str, value: str, heard: str) -> Match:
 def _match_date(value: str, heard: str) -> Match:
     y, m, d = (int(x) for x in value.split("-"))
     best = Match(False, None, 0.0, "no date")
-    for f in _dates(heard, _items(heard), loose=True):
+    items = _items(heard)
+    for f in _with_first_days(heard, items, _dates(heard, items, loose=True)):
         hy, hm, hd = f.value
         parts = [(m, hm)] + ([(d, hd)] if d else []) + ([(y, hy)] if y else [])
         score = sum(a == b for a, b in parts) / len(parts)
@@ -1721,7 +1831,8 @@ def _match_time(value: str, heard: str) -> Match:
     text = _time_text(heard)
     best = Match(False, None, 0.0, "no time")
     loose = None
-    for f in _times(text, _items(text), loose=True):
+    items = _items(text)
+    for f in _with_first_hours(text, items, _times(text, items, loose=True)):
         h, mi, known = f.value
         said = _original(heard, text, f.start, f.end)
         if (h, mi) == (hour, minute):
@@ -1831,7 +1942,7 @@ def _match_time_strict(value: str, heard: str) -> Match:
     hour, minute = (int(x) for x in value.split(":"))
     text = _time_text(heard)
     items = _items(text)
-    times = _times(text, items, loose=True)
+    times = _with_first_hours(text, items, _times(text, items, loose=True))
     ends = [m.end() for m in _SENTENCE.finditer(text)]
 
     def sentence(at: int) -> int:
@@ -1874,7 +1985,7 @@ def _match_date_strict(value: str, heard: str) -> Match:
     items = _items(heard)
     months = [it.start for it in items if it.cat == "month"]
     best = Match(False, None, 0.0, "no date")
-    for f in _dates(heard, items, loose=True):
+    for f in _with_first_days(heard, items, _dates(heard, items, loose=True)):
         hy, hm, hd = f.value
         said = heard[f.start : f.end]
         named = any(f.start <= at < f.end for at in months)

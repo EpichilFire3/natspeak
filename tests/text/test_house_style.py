@@ -1,7 +1,9 @@
 """The house style (style v3): how each kind of value is said, rule by rule.
 
-The rules are the table in docs/house-style.md, in its order. Each is
-quoted above its cases. A case is (language, what is written, what is said).
+The rules are the table in docs/house-style.md, in its order, with the
+answers of 28 Dec. Each is quoted above its cases. A case is (language, what is written, what is said).
+
+Style v3 is what the kit does when no style is named, so no call here names one.
 
 There are two paths, and both are checked:
 - free text: the kit finds the values in a plain sentence by itself -> `free(...)`
@@ -13,12 +15,15 @@ a comma between them.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from voice_ai.adapt.capabilities import load_capabilities
 from voice_ai.adapt.models import ListenerContext
 from voice_ai.adapt.policy import make_plan
 from voice_ai.contracts import CriticalSpan, Utterance
+from voice_ai.text.entities import find_entities
 from voice_ai.text.normalize import normalize
 from voice_ai.text.style_v3 import Options, forms
 
@@ -26,7 +31,7 @@ HI, MR, GU, EN = "hi-IN", "mr-IN", "gu-IN", "en-IN"
 
 
 def free(text, language, **options):
-    return normalize(text, language, style="v3", **options).text
+    return normalize(text, language, **options).text
 
 
 def tagged(kind, written, value, language, **options):
@@ -34,10 +39,20 @@ def tagged(kind, written, value, language, **options):
     return " ".join(said.split())  # the long pauses are line breaks
 
 
+def tagged_line(text, language, kind, written, value, form=0):
+    """The whole line, with `written` marked in it: `form` 1 and up are what is said after a miss."""
+    start = text.index(written)
+    span = CriticalSpan(kind=kind, value=value, char_start=start, char_end=start + len(written))
+    line = Utterance(id="r", language=language, text=text, spans=[span])
+    voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
+    return " ".join(make_plan(line, ListenerContext(), 1, *voice, forms={0: form}).text.split())
+
+
 # ======================================================================================== AMOUNT, whole
 
 
-# "Standard notation in words. Hindi, Marathi, Gujarati: always lakh and crore."
+# "Standard notation in words. Hindi, Marathi, Gujarati: always lakh and crore." The exception, a round
+# half or quarter of a lakh or crore, has its own section below.
 @pytest.mark.parametrize("language, written, said", [
     (HI, "₹3,45,000", "तीन लाख पैंतालीस हज़ार रुपये"),
     (HI, "₹345,000", "तीन लाख पैंतालीस हज़ार रुपये"),  # western commas change nothing
@@ -54,16 +69,16 @@ def test_amount_regional_languages_count_in_lakh(language, written, said):
 # "English: the currency symbol decides first (₹, Rs, Rs., INR, /- give lakh; $ gives million), the comma
 #  placement overrides it (3,45,000 lakh, 345,000 thousand and million), and with no signal en-IN uses lakh."
 @pytest.mark.parametrize("language, written, value, said", [
-    (EN, "₹1250000", "1250000", "twelve lakh fifty thousand rupees"),
-    (EN, "Rs 1250000", "1250000", "twelve lakh fifty thousand rupees"),
-    (EN, "Rs. 1250000", "1250000", "twelve lakh fifty thousand rupees"),
-    (EN, "INR 1250000", "1250000", "twelve lakh fifty thousand rupees"),
-    (EN, "1250000/-", "1250000", "twelve lakh fifty thousand rupees"),
-    (EN, "$1250000", "1250000", "one million two hundred and fifty thousand dollars"),
+    (EN, "₹1260000", "1260000", "twelve lakh sixty thousand rupees"),
+    (EN, "Rs 1260000", "1260000", "twelve lakh sixty thousand rupees"),
+    (EN, "Rs. 1260000", "1260000", "twelve lakh sixty thousand rupees"),
+    (EN, "INR 1260000", "1260000", "twelve lakh sixty thousand rupees"),
+    (EN, "1260000/-", "1260000", "twelve lakh sixty thousand rupees"),
+    (EN, "$1260000", "1260000", "one million two hundred and sixty thousand dollars"),
     (EN, "₹3,45,000", "345000", "three lakh forty five thousand rupees"),
     (EN, "₹345,000", "345000", "three hundred and forty five thousand rupees"),
-    (EN, "₹1,250,000", "1250000", "one million two hundred and fifty thousand rupees"),
-    (EN, "1250000 rupees", "1250000", "twelve lakh fifty thousand rupees"),
+    (EN, "₹1,260,000", "1260000", "one million two hundred and sixty thousand rupees"),
+    (EN, "1260000 rupees", "1260000", "twelve lakh sixty thousand rupees"),
 ])  # fmt: skip
 def test_amount_english_lakh_or_million(language, written, value, said):
     assert free(written, language) == said
@@ -80,19 +95,14 @@ def test_amount_number_system_option(system, said):
     assert tagged("amount", "₹345000", "345000", EN, number_system=system) == said
 
 
-# "A magnitude written with a decimal (₹3.45 लाख, ₹1.5 lakh) is expanded."
-# "Never a half or quarter word in an amount."
+# "A magnitude written with a decimal (₹3.45 लाख) is expanded."
 @pytest.mark.parametrize("language, written, value, said", [
     (HI, "₹3.45 लाख", "345000", "तीन लाख पैंतालीस हज़ार रुपये"),
-    (HI, "₹1.5 लाख", "150000", "एक लाख पचास हज़ार रुपये"),  # not डेढ़ लाख
-    (HI, "₹2.5 करोड़", "25000000", "दो करोड़ पचास लाख रुपये"),  # not ढाई करोड़
-    (HI, "1.5 लाख रुपये", "150000", "एक लाख पचास हज़ार रुपये"),
+    (HI, "₹1.2 करोड़", "12000000", "एक करोड़ बीस लाख रुपये"),
     (MR, "₹3.45 लाख", "345000", "तीन लाख पंचेचाळीस हजार रुपये"),
-    (MR, "₹1.5 लाख", "150000", "एक लाख पन्नास हजार रुपये"),
     (GU, "₹3.45 લાખ", "345000", "ત્રણ લાખ પિસ્તાલીસ હજાર રૂપિયા"),
-    (GU, "₹1.5 લાખ", "150000", "એક લાખ પચાસ હજાર રૂપિયા"),
-    (EN, "₹1.5 lakh", "150000", "one lakh fifty thousand rupees"),
-    (EN, "$1.5 million", "1500000", "one million five hundred thousand dollars"),
+    (EN, "₹3.45 lakh", "345000", "three lakh forty five thousand rupees"),
+    (EN, "$1.2 million", "1200000", "one million two hundred thousand dollars"),
     (EN, "₹1.5 lakh crore", "1500000000000", "one lakh fifty thousand crore rupees"),
 ])  # fmt: skip
 def test_amount_with_a_magnitude_is_expanded(language, written, value, said):
@@ -100,23 +110,82 @@ def test_amount_with_a_magnitude_is_expanded(language, written, value, said):
     assert tagged("amount", written, value, language) == said
 
 
+# 28 Dec: "we overturned the 'dedh' avoidance in amounts after lakhs". An exact half or quarter of a lakh or a
+# crore (million or billion) takes the half or quarter word, however it is written. This replaces the rule of
+# 27 Dec, "never a half or quarter word in an amount".
+@pytest.mark.parametrize("language, written, value, said", [
+    (HI, "₹1.5 लाख", "150000", "डेढ़ लाख रुपये"),
+    (HI, "₹1,50,000", "150000", "डेढ़ लाख रुपये"),
+    (HI, "1.5 लाख रुपये", "150000", "डेढ़ लाख रुपये"),
+    (HI, "₹1.25 लाख", "125000", "सवा लाख रुपये"),
+    (HI, "₹6.25 लाख", "625000", "सवा छह लाख रुपये"),
+    (HI, "₹4.75 लाख", "475000", "पौने पाँच लाख रुपये"),
+    (HI, "₹2.5 करोड़", "25000000", "ढाई करोड़ रुपये"),
+    (HI, "₹3.5 करोड़", "35000000", "साढ़े तीन करोड़ रुपये"),
+    (MR, "₹1.5 लाख", "150000", "दीड लाख रुपये"),
+    (MR, "₹6.25 लाख", "625000", "सव्वा सहा लाख रुपये"),
+    (MR, "₹4.75 लाख", "475000", "पावणे पाच लाख रुपये"),
+    (MR, "₹2.5 कोटी", "25000000", "अडीच कोटी रुपये"),
+    (MR, "₹3.5 कोटी", "35000000", "साडेतीन कोटी रुपये"),
+    (GU, "₹1.5 લાખ", "150000", "દોઢ લાખ રૂપિયા"),
+    (GU, "₹6.25 લાખ", "625000", "સવા છ લાખ રૂપિયા"),
+    (GU, "₹4.75 લાખ", "475000", "પોણા પાંચ લાખ રૂપિયા"),
+    (GU, "₹2.5 કરોડ", "25000000", "અઢી કરોડ રૂપિયા"),
+    (GU, "₹3.5 કરોડ", "35000000", "સાડા ત્રણ કરોડ રૂપિયા"),
+    (EN, "₹1.5 lakh", "150000", "one and a half lakh rupees"),
+    (EN, "₹1,50,000", "150000", "one and a half lakh rupees"),
+    (EN, "₹6.25 lakh", "625000", "six and a quarter lakh rupees"),
+    (EN, "₹4.75 lakh", "475000", "four and three quarter lakh rupees"),
+    (EN, "₹2.5 crore", "25000000", "two and a half crore rupees"),
+    (EN, "$1.5 million", "1500000", "one and a half million dollars"),
+    (EN, "$1,250,000", "1250000", "one and a quarter million dollars"),
+    (EN, "$2.5 billion", "2500000000", "two and a half billion dollars"),
+])  # fmt: skip
+def test_amount_half_words_from_a_lakh_up(language, written, value, said):
+    assert free(written, language) == said
+    assert tagged("amount", written, value, language) == said
+
+
+# Everything else stays in standard notation: below one lakh, with something left over, or with paise.
+@pytest.mark.parametrize("language, written, value, said", [
+    (HI, "₹1,500", "1500", "एक हज़ार पाँच सौ रुपये"),  # not डेढ़ हज़ार
+    (HI, "₹2,500", "2500", "दो हज़ार पाँच सौ रुपये"),
+    (HI, "₹1,50,500", "150500", "एक लाख पचास हज़ार पाँच सौ रुपये"),
+    (HI, "₹1,50,000.50", "150000.50", "एक लाख पचास हज़ार रुपये पचास पैसे"),
+    (HI, "₹12.50", "12.50", "बारह रुपये पचास पैसे"),
+    (MR, "₹2,500", "2500", "दोन हजार पाचशे रुपये"),
+    (GU, "₹2,500", "2500", "બે હજાર પાંચસો રૂપિયા"),
+    (EN, "₹2,500", "2500", "two thousand five hundred rupees"),
+    (EN, "₹1,50,500", "150500", "one lakh fifty thousand five hundred rupees"),
+    (EN, "$2,500", "2500", "two thousand five hundred dollars"),
+])  # fmt: skip
+def test_amount_otherwise_has_no_half_words(language, written, value, said):
+    assert free(written, language) == said
+    assert tagged("amount", written, value, language).replace(",", "") == said
+
+
 # The same when the magnitude word carries a case ending: the ending moves to the rupee word.
 @pytest.mark.parametrize("language, written, value, said", [
-    (MR, "₹6.25 लाखांचे", "625000", "सहा लाख पंचवीस हजार रुपयांचे"),
-    (MR, "₹6.25 लाखाचे", "625000", "सहा लाख पंचवीस हजार रुपयांचे"),
-    (MR, "₹6.25 लाखांची", "625000", "सहा लाख पंचवीस हजार रुपयांची"),
-    (MR, "₹6.25 लाखांचा", "625000", "सहा लाख पंचवीस हजार रुपयांचा"),
+    (MR, "₹6.25 लाखांचे", "625000", "सव्वा सहा लाख रुपयांचे"),
+    (MR, "₹6.25 लाखाचे", "625000", "सव्वा सहा लाख रुपयांचे"),
+    (MR, "₹6.25 लाखांची", "625000", "सव्वा सहा लाख रुपयांची"),
+    (MR, "₹6.25 लाखांचा", "625000", "सव्वा सहा लाख रुपयांचा"),
+    (MR, "₹6.35 लाखांचे", "635000", "सहा लाख पस्तीस हजार रुपयांचे"),
     (MR, "₹1.2 कोटींचे", "12000000", "एक कोटी वीस लाख रुपयांचे"),
     (MR, "₹1.2 कोटीचे", "12000000", "एक कोटी वीस लाख रुपयांचे"),
+    (MR, "₹2.5 कोटींची", "25000000", "अडीच कोटी रुपयांची"),
     (MR, "₹2 कोटींची", "20000000", "दोन कोटी रुपयांची"),
     (MR, "₹7.5 हजारांचे", "7500", "सात हजार पाचशे रुपयांचे"),
-    (MR, "₹1.5 लाखांपर्यंत", "150000", "एक लाख पन्नास हजार रुपयांपर्यंत"),
-    (MR, "$1.5 लाखांचे", "150000", "एक लाख पन्नास हजार डॉलरचे"),
-    (HI, "₹6.25 लाख का", "625000", "छह लाख पच्चीस हज़ार रुपये का"),
-    (HI, "₹6.25 लाखका", "625000", "छह लाख पच्चीस हज़ार रुपये का"),
+    (MR, "₹1.5 लाखांपर्यंत", "150000", "दीड लाख रुपयांपर्यंत"),
+    (MR, "₹1.5 लाखाला", "150000", "दीड लाख रुपयांना"),
+    (MR, "₹1.5 लाखला", "150000", "दीड लाख रुपयांना"),
+    (MR, "₹1.5 लाखांनी", "150000", "दीड लाख रुपयांनी"),
+    (MR, "$1.5 लाखांचे", "150000", "दीड लाख डॉलरचे"),
+    (HI, "₹6.25 लाख का", "625000", "सवा छह लाख रुपये का"),
+    (HI, "₹6.25 लाखका", "625000", "सवा छह लाख रुपये का"),
     (HI, "₹1.2 करोड़ों का", "12000000", "एक करोड़ बीस लाख रुपयों का"),
-    (GU, "₹6.25 લાખના", "625000", "છ લાખ પચ્ચીસ હજાર રૂપિયાના"),
-    (GU, "₹6.25 લાખનું", "625000", "છ લાખ પચ્ચીસ હજાર રૂપિયાનું"),
+    (GU, "₹6.25 લાખના", "625000", "સવા છ લાખ રૂપિયાના"),
+    (GU, "₹6.25 લાખનું", "625000", "સવા છ લાખ રૂપિયાનું"),
     (GU, "₹1.2 કરોડની", "12000000", "એક કરોડ વીસ લાખ રૂપિયાની"),
 ])  # fmt: skip
 def test_amount_magnitude_with_an_ending(language, written, value, said):
@@ -125,10 +194,42 @@ def test_amount_magnitude_with_an_ending(language, written, value, said):
     # Tagged, the application may mark the figures only, or the magnitude word with them.
     start = len(number)
     for end in (start, start + 1 + len(word)):
-        span = CriticalSpan(kind="amount", value=value, char_start=0, char_end=end)
-        line = Utterance(id="r", language=language, text=written, spans=[span])
-        voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
-        assert make_plan(line, ListenerContext(), 1, *voice, style="v3").text == said
+        assert tagged_line(written, language, "amount", written[:end], value) == said
+
+
+# 28 Dec, not in the table: an ending written on the figures goes on the rupee word, which bends for it.
+# Marathi ₹500ला is "पाचशे रुपयांना" (it was "रुपयेला"). One rupee keeps the singular ending.
+@pytest.mark.parametrize("language, written, value, said", [
+    (MR, "₹500चे", "500", "पाचशे रुपयांचे"),
+    (MR, "₹500ची", "500", "पाचशे रुपयांची"),
+    (MR, "₹500चा", "500", "पाचशे रुपयांचा"),
+    (MR, "₹500च्या", "500", "पाचशे रुपयांच्या"),
+    (MR, "₹500ला", "500", "पाचशे रुपयांना"),
+    (MR, "₹500 ला", "500", "पाचशे रुपयांना"),
+    (MR, "₹500ने", "500", "पाचशे रुपयांनी"),
+    (MR, "₹500त", "500", "पाचशे रुपयांत"),
+    (MR, "₹500साठी", "500", "पाचशे रुपयांसाठी"),
+    (MR, "₹500 साठी", "500", "पाचशे रुपयांसाठी"),
+    (MR, "₹500पर्यंत", "500", "पाचशे रुपयांपर्यंत"),
+    (MR, "₹500पेक्षा", "500", "पाचशे रुपयांपेक्षा"),
+    (MR, "₹500च", "500", "पाचशे रुपयेच"),  # "only": the word does not bend
+    (MR, "₹1ला", "1", "एक रुपयाला"),
+    (MR, "₹1ने", "1", "एक रुपयाने"),
+    (MR, "$500ला", "500", "पाचशे डॉलरला"),
+    (HI, "₹500का", "500", "पाँच सौ रुपये का"),  # Hindi writes it as its own word
+    (HI, "₹500 को", "500", "पाँच सौ रुपये को"),
+    (HI, "₹500 में", "500", "पाँच सौ रुपये में"),
+    (HI, "₹1 की", "1", "एक रुपये की"),  # not "एक रुपया की"
+    (HI, "₹1", "1", "एक रुपया"),
+    (GU, "₹500ના", "500", "પાંચસો રૂપિયાના"),
+    (GU, "₹500ની", "500", "પાંચસો રૂપિયાની"),
+    (GU, "₹1નો", "1", "એક રૂપિયાનો"),  # not "એક રૂપિયોનો"
+    (GU, "₹1", "1", "એક રૂપિયો"),
+])  # fmt: skip
+def test_amount_with_an_ending_on_the_figures(language, written, value, said):
+    figures = re.match(r"[₹$][\d.]+", written)[0]
+    assert free(f"{written} x", language) == f"{said} x"
+    assert tagged_line(f"{written} x", language, "amount", figures, value).replace(",", "") == f"{said} x"
 
 
 # ======================================================================================== AMOUNT, decimal
@@ -166,6 +267,26 @@ def test_amount_tagged_has_a_pause_before_the_paise(language, written, value, sa
     assert tagged("amount", written, value, language) == said
 
 
+# The same amount written in words of its own: each part is said once, and an ending goes on the last word.
+@pytest.mark.parametrize("language, written, value, said", [
+    (MR, "₹12.50ला", "12.50", "बारा रुपये पन्नास पैशांना"),
+    (MR, "₹12.50चे", "12.50", "बारा रुपये पन्नास पैशांचे"),
+    (MR, "12.50 रुपयांचे", "12.50", "बारा रुपये पन्नास पैशांचे"),
+    (MR, "500 रुपयांचे", "500", "पाचशे रुपयांचे"),
+    (HI, "12 रुपये 50 पैसे", "12.50", "बारह रुपये पचास पैसे"),
+    (GU, "₹12.50ના", "12.50", "બાર રૂપિયા પચાસ પૈસાના"),
+    (EN, "50 rupees and 54 paise", "50.54", "fifty rupees and fifty four paise"),
+    (EN, "50 dollars and 54 cents", "50.54", "fifty dollars and fifty four cents"),
+    (EN, "50 paise", "0.50", "fifty paise"),
+    (EN, "500₹", "500", "five hundred rupees"),
+    (EN, "500$", "500", "five hundred dollars"),
+    (EN, "5 US dollars", "5", "five dollars"),
+])  # fmt: skip
+def test_amount_each_part_is_said_once(language, written, value, said):
+    assert free(written, language) == said
+    assert tagged("amount", written, value, language).replace(",", "") == said
+
+
 # "Three or more decimals fall back to point and digits."
 @pytest.mark.parametrize("language, written, value, said", [
     (HI, "₹96.725", "96.725", "छियानवे पॉइंट सात दो पाँच रुपये"),
@@ -176,6 +297,102 @@ def test_amount_tagged_has_a_pause_before_the_paise(language, written, value, sa
 def test_amount_three_decimals_use_point(language, written, value, said):
     assert free(written, language) == said
     assert tagged("amount", written, value, language) == said
+
+
+# ======================================================================================== RANGE
+
+
+# 28 Dec, not in the table: two numbers with one unit are said with "to" between them and the unit once. Where
+# the text writes the magnitude once, so does the voice: "₹1-2 lakh" is not one rupee.
+@pytest.mark.parametrize("language, written, said", [
+    (EN, "₹1-2 lakh", "one to two lakh rupees"),
+    (HI, "₹1-2 लाख", "एक से दो लाख रुपये"),
+    (MR, "₹1-2 लाख", "एक ते दोन लाख रुपये"),
+    (GU, "₹1-2 લાખ", "એક થી બે લાખ રૂપિયા"),
+    (EN, "₹500-700", "five hundred to seven hundred rupees"),
+    (HI, "₹500-₹700", "पाँच सौ से सात सौ रुपये"),
+    (MR, "₹500-700ला", "पाचशे ते सातशे रुपयांना"),
+    (GU, "₹500-700ના", "પાંચસો થી સાતસો રૂપિયાના"),
+    (EN, "$1-2 million", "one to two million dollars"),
+    (HI, "₹1.5-2.5 लाख", "डेढ़ से ढाई लाख रुपये"),
+    (EN, "₹1,000-2,000", "one thousand to two thousand rupees"),  # not "one to two thousand"
+    (EN, "₹50,000-1 lakh", "fifty thousand to one lakh rupees"),
+    (EN, "₹1-1.2 crore", "one crore to one crore twenty lakh rupees"),
+    (EN, "10-12%", "ten to twelve percent"),
+    (HI, "10-12%", "दस से बारह प्रतिशत"),
+    (MR, "10-12%ने", "दहा ते बारा टक्क्यांनी"),
+    (GU, "10-12%", "દસ થી બાર ટકા"),
+    (EN, "10-12 people", "ten to twelve people"),
+    (HI, "150-200 लोग", "डेढ़ सौ से दो सौ लोग"),
+    (MR, "2.5-3.5 लाख लोक", "अडीच ते साडेतीन लाख लोक"),
+    (GU, "2-3 દિવસ", "બે થી ત્રણ દિવસ"),
+    (EN, "1.5-2.5 lakh people", "one and a half to two and a half lakh people"),
+])  # fmt: skip
+def test_range(language, written, said):
+    assert free(written, language) == said
+    # Tagged: the application marks the two numbers, each with its own value.
+    spans = [CriticalSpan(kind=e.kind, value=e.value, char_start=e.char_start, char_end=e.char_end)
+             for e in find_entities(written, language)]  # fmt: skip
+    assert len(spans) == 2
+    line = Utterance(id="r", language=language, text=written, spans=spans)
+    voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
+    assert make_plan(line, ListenerContext(), 1, *voice).text == said
+
+
+# 28 Dec, the same for hours and days. One half of the day settles the other; with none, none is added.
+@pytest.mark.parametrize("language, written, said", [
+    (HI, "10-12 बजे आएँ", "दस से बारह बजे आएँ"),
+    (HI, "शाम 5-7 बजे आएँ", "शाम पाँच से सात बजे आएँ"),
+    (HI, "5-7 PM को आएँ", "शाम पाँच से सात बजे आएँ"),
+    (HI, "11 AM-2 PM", "सुबह ग्यारह से दोपहर दो बजे"),  # "AM-2" is not a code
+    (HI, "10-14 बजे", "सुबह दस से दोपहर दो बजे"),
+    (MR, "10-12 वाजता या", "दहा ते बारा वाजता या"),
+    (MR, "10-12 वाजेपर्यंत", "दहा ते बारा वाजेपर्यंत"),
+    (GU, "સાંજે 5-7 વાગ્યે", "સાંજે પાંચ થી સાત વાગ્યે"),
+    (EN, "10-12 o'clock", "ten to twelve o'clock"),
+    (EN, "5-7 PM", "five to seven in the evening"),
+    (EN, "11-2 PM", "eleven in the morning to two in the afternoon"),
+    (HI, "10-12 जनवरी को आएँ", "दस से बारह जनवरी को आएँ"),
+    (MR, "10-12 जानेवारी", "दहा ते बारा जानेवारी"),
+    (GU, "10-12 જાન્યુઆરી", "દસ થી બાર જાન્યુઆરી"),
+    (EN, "10-12 January", "tenth to twelfth January"),
+    (EN, "January 10-12, 2027", "tenth to twelfth January twenty twenty seven"),
+])  # fmt: skip
+def test_range_of_hours_and_days(language, written, said):
+    assert free(written, language) == said
+    spans = [CriticalSpan(kind=e.kind, value=e.value, char_start=e.char_start, char_end=e.char_end)
+             for e in find_entities(written, language)]  # fmt: skip
+    assert len(spans) == 2
+    line = Utterance(id="r", language=language, text=written, spans=spans)
+    voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
+    plan = make_plan(line, ListenerContext(), 1, *voice, style_options={"part_of_day": "text"})
+    assert " ".join(plan.text.replace(",", "").split()) == said
+
+
+# An application's own hours are 24-hour ones, so they say the half of the day the text leaves out.
+def test_range_of_hours_marked_by_the_application():
+    text = "10-12 बजे आएँ"
+    spans = [CriticalSpan(kind="time", value="22:00", char_start=0, char_end=2),
+             CriticalSpan(kind="time", value="00:00", char_start=3, char_end=9)]  # fmt: skip
+    line = Utterance(id="r", language=HI, text=text, spans=spans)
+    plan = make_plan(line, ListenerContext(), 1, load_capabilities(), "sarvam", "bulbul:v4-flash")
+    assert " ".join(plan.text.replace(",", "").split()) == "रात दस से बारह बजे आएँ"
+
+
+# A hyphen in a code, a phone number, a date or after a label ("room", "code") is not a range.
+@pytest.mark.parametrize("language, written, said", [
+    (EN, "code 10-12 now", "code one zero dash, one two now"),
+    (HI, "कोड 10-12 है", "कोड एक शून्य डैश, एक दो है"),
+    (EN, "KE-22-33 bags", "K E dash, two two dash, three three bags"),
+    (EN, "98765-43210 calls", "nine eight seven six five, four three two one zero calls"),
+    (EN, "10-12-2027", "tenth December twenty twenty seven"),
+    (EN, "12-10 January", "twelve-ten January"),
+    (EN, "room 10-12 people", "room ten-twelve people"),
+    (EN, "9-5 job", "nine-five job"),  # the second number is smaller
+    (EN, "10-12 is taken", "ten-twelve is taken"),  # nothing says what is counted
+])  # fmt: skip
+def test_not_a_range(language, written, said):
+    assert free(written, language, repeat=False) == said
 
 
 # ======================================================================================== DATE
@@ -282,6 +499,49 @@ def test_time_marathi_at(written, said):
     assert free(written, MR) == said
 
 
+# 28 Dec, the same in Hindi: "10:15 बजे" means "at 10:15", so "मिनट" is followed by पर. Not before another
+# postposition, and not where the sentence says what the time is.
+@pytest.mark.parametrize("written, said", [
+    ("जाँच 10:15 बजे तय है", "जाँच दस बजकर पंद्रह मिनट पर तय है"),
+    ("जाँच सुबह 10:15 बजे तय है", "जाँच सुबह दस बजकर पंद्रह मिनट पर तय है"),
+    ("जाँच 10:15 AM बजे है", "जाँच सुबह दस बजकर पंद्रह मिनट पर है"),
+    ("5:30 बजे शाम को आएँ", "शाम पाँच बजकर तीस मिनट पर आएँ"),
+    ("सुबह 10:00 बजे आएँ", "सुबह दस बजे आएँ"),  # बजे is still there
+    ("सुबह 10:15 बजे से पहले", "सुबह दस बजकर पंद्रह मिनट से पहले"),
+    ("सुबह 10:15 बजे तक", "सुबह दस बजकर पंद्रह मिनट तक"),
+    ("सुबह 10:15 बजे वाली बस", "सुबह दस बजकर पंद्रह मिनट वाली बस"),
+    ("नया समय रात 12:50 बजे है", "नया समय रात बारह बजकर पचास मिनट है"),
+    ("जाँच 10:15 AM है", "जाँच सुबह दस बजकर पंद्रह मिनट है"),  # no "at" in the text
+    ("सुबह 10:15 बजे", "सुबह दस बजकर पंद्रह मिनट"),  # a time on its own
+    ("मिलते हैं सुबह 10:15 बजे।", "मिलते हैं सुबह दस बजकर पंद्रह मिनट पर।"),
+])  # fmt: skip
+def test_time_hindi_at(written, said):
+    assert free(written, HI) == said
+
+
+# 28 Dec: a word for "at" after AM or PM is said by the time itself, and not left behind it.
+@pytest.mark.parametrize("language, written, said", [
+    (HI, "जाँच 10:15 AM को तय है", "जाँच सुबह दस बजकर पंद्रह मिनट पर तय है"),
+    (HI, "10 AM को आएँ", "सुबह दस बजे आएँ"),
+    (HI, "शाम 6:45 को आएँ", "शाम छह बजकर पैंतालीस मिनट पर आएँ"),
+    (MR, "10:15 AM ला या", "सकाळी दहा वाजून पंधरा मिनिटांनी या"),
+    (GU, "10:15 AM પર આવો", "સવારે દસ વાગીને પંદર મિનિટે આવો"),
+    (GU, "10:15 AMએ આવો", "સવારે દસ વાગીને પંદર મિનિટે આવો"),
+])  # fmt: skip
+def test_time_with_a_word_for_at(language, written, said):
+    assert free(written, language) == said
+
+
+# Marathi and Gujarati, with the part of the day on either side.
+@pytest.mark.parametrize("language, written, said", [
+    (MR, "5:30 वाजता संध्याकाळी या", "संध्याकाळी पाच वाजून तीस मिनिटांनी या"),
+    (GU, "સવારે 10:15 વાગ્યે આવો", "સવારે દસ વાગીને પંદર મિનિટે આવો"),  # મિનિટે is "at"
+    (GU, "10:15 વાગ્યે આવો", "દસ વાગીને પંદર મિનિટે આવો"),
+])  # fmt: skip
+def test_time_at_is_kept(language, written, said):
+    assert free(written, language) == said
+
+
 # "05:00 to 11:59 morning, 12:00 to 16:59 afternoon, 17:00 to 19:59 evening, 20:00 to 04:59 night."
 @pytest.mark.parametrize("value, hi, mr, gu, en", [
     ("04:59", "रात", "रात्री", "રાત્રે", "at night"),
@@ -323,6 +583,18 @@ def test_time_colloquial_option(language, quarter_past, half_past, quarter_to):
 ])  # fmt: skip
 def test_time_an_unknown_half_of_the_day_is_not_made_up(language, written, said):
     assert free(written, language) == said
+
+
+# A marked time is a 24-hour one and does say it, unless its value was only read from the text (`pkit say`).
+@pytest.mark.parametrize("written, value, from_value, from_text", [
+    ("10:15", "10:15", "सुबह दस बजकर पंद्रह मिनट", "दस बजकर पंद्रह मिनट"),
+    ("6:45", "18:45", "शाम छह बजकर पैंतालीस मिनट", "शाम छह बजकर पैंतालीस मिनट"),
+    ("10:15 AM", "10:15", "सुबह दस बजकर पंद्रह मिनट", "सुबह दस बजकर पंद्रह मिनट"),
+    ("18:45", "18:45", "शाम छह बजकर पैंतालीस मिनट", "शाम छह बजकर पैंतालीस मिनट"),
+])  # fmt: skip
+def test_time_half_of_the_day_from_the_value_or_the_text(written, value, from_value, from_text):
+    assert tagged("time", written, value, HI) == from_value
+    assert tagged("time", written, value, HI, part_of_day="text") == from_text
 
 
 # Not in the spec: an ending written on बजे, वाजता, रुपये or लाख stays, and what it says is not said twice.
@@ -396,6 +668,28 @@ def test_code_of_digits_after_its_word(language, written, said):
     assert free(written, language, repeat=False) == said
 
 
+# 28 Dec: the words stay the language's own after a miss too. A code or phone is then said in smaller groups,
+# and last one character at a time. Until 28 Dec the last try was in English ("five B five P").
+@pytest.mark.parametrize("language, kind, written, tries", [
+    (HI, "code", "5B5P", ["पाँच B पाँच P", "पाँच B, पाँच P", "पाँच, B, पाँच, P"]),
+    (MR, "code", "5B5P", ["पाच B पाच P", "पाच B, पाच P", "पाच, B, पाच, P"]),
+    (GU, "code", "5B5P", ["પાંચ B પાંચ P", "પાંચ B, પાંચ P", "પાંચ, B, પાંચ, P"]),
+    (HI, "phone", "98440 01177", [
+        "नौ आठ चार चार शून्य, शून्य एक एक सात सात", "नौ आठ, चार चार शून्य, शून्य एक, एक सात सात",
+        "नौ, आठ, चार, चार, शून्य, शून्य, एक, एक, सात, सात"]),
+    (HI, "amount", "₹1.5 लाख", [
+        "डेढ़ लाख रुपये", "एक लाख पचास हज़ार रुपये", "एक लाख, पचास हज़ार रुपये"]),
+    (HI, "quantity", "7.5", ["साढ़े सात", "सात पॉइंट पाँच"]),
+    (EN, "quantity", "7.5", ["seven and a half", "seven point five"]),
+])  # fmt: skip
+def test_what_is_said_after_a_miss_stays_in_the_language(language, kind, written, tries):
+    value = {"₹1.5 लाख": "150000"}.get(written, written.replace(" ", ""))
+    said = [" ".join(f.text.split()) for f in forms(kind, value, language, written)]
+    assert said == tries
+    for n, text in enumerate(tries):
+        assert text in tagged_line(f"{written} x", language, kind, written, value, form=n)
+
+
 # ======================================================================================== REPEAT
 
 
@@ -432,7 +726,7 @@ def test_repeat_after_the_sentence_tagged(language, text, mark, said):
     span = CriticalSpan(kind=kind, value=written.replace(" ", ""), char_start=start,
                         char_end=start + len(written))  # fmt: skip
     line = Utterance(id="r", language=language, text=text, spans=[span])
-    plan = make_plan(line, ListenerContext(), 1, load_capabilities(), "sarvam", "bulbul:v4-flash", style="v3")
+    plan = make_plan(line, ListenerContext(), 1, load_capabilities(), "sarvam", "bulbul:v4-flash")
     # This path also puts pauses around the value, and leaves words outside the marked value alone.
     without_pauses = " ".join(plan.text.replace(",", " ").split())
     assert without_pauses == " ".join(said.replace(",", " ").replace("Doctor", "Dr.").split())
@@ -499,27 +793,57 @@ def test_quantity_magnitude_with_an_ending(language, written, said):
     assert free(written, language) == said
 
 
-# The rule as given: always डेढ़ लाख गाड़ी, but एक लाख पचास हज़ार रुपये.
+# From a lakh up a quantity and an amount now sound alike; below it only the quantity has half words.
 def test_a_quantity_is_not_an_amount():
-    assert free("1.5 लाख गाड़ियाँ, ₹1.5 लाख", HI) == "डेढ़ लाख गाड़ियाँ, एक लाख पचास हज़ार रुपये"
-    assert free("1.5 लाख गाड्या, ₹1.5 लाख", MR) == "दीड लाख गाड्या, एक लाख पन्नास हजार रुपये"
-    assert free("1.5 લાખ ગાડી, ₹1.5 લાખ", GU) == "દોઢ લાખ ગાડી, એક લાખ પચાસ હજાર રૂપિયા"
-    assert free("1.5 lakh cars, ₹1.5 lakh", EN) == "one point five lakh cars, one lakh fifty thousand rupees"
+    assert free("1.5 लाख गाड़ियाँ, ₹1.5 लाख", HI) == "डेढ़ लाख गाड़ियाँ, डेढ़ लाख रुपये"
+    assert free("2,500 गाड़ियाँ, ₹2,500", HI) == "ढाई हज़ार गाड़ियाँ, दो हज़ार पाँच सौ रुपये"
+    assert free("2,500 गाड्या, ₹2,500", MR) == "अडीच हजार गाड्या, दोन हजार पाचशे रुपये"
+    assert free("2,500 ગાડી, ₹2,500", GU) == "અઢી હજાર ગાડી, બે હજાર પાંચસો રૂપિયા"
+    assert free("2,500 cars, ₹2,500", EN) == "two and a half thousand cars, two thousand five hundred rupees"
 
 
 # "English keeps a written 3.45 lakh as 'three point four five lakh'. Number system as for amounts, with no
 #  currency signal."
 @pytest.mark.parametrize("language, written, value, said", [
     (EN, "3.45 lakh", "345000", "three point four five lakh"),
-    (EN, "1.5 million", "1500000", "one point five million"),
     (EN, "3,45,000", "345000", "three lakh forty five thousand"),
     (EN, "345,000", "345000", "three hundred and forty five thousand"),
-    (EN, "1,250,000", "1250000", "one million two hundred and fifty thousand"),
     (EN, "345000", "345000", "three lakh forty five thousand"),
 ])  # fmt: skip
 def test_quantity_english(language, written, value, said):
     assert free(written, language) == said
     assert tagged("quantity", written, value, language) == said
+
+
+# 28 Dec: "keep half/quarter words even beyond 1 lakh. also make it true for english too".
+@pytest.mark.parametrize("language, written, value, said", [
+    (EN, "1.5 lakh", "150000", "one and a half lakh"),
+    (EN, "1,50,000", "150000", "one and a half lakh"),
+    (EN, "1.25 lakh", "125000", "one and a quarter lakh"),
+    (EN, "1.75 lakh", "175000", "one and three quarter lakh"),
+    (EN, "3.5 crore", "35000000", "three and a half crore"),
+    (EN, "3,50,00,000", "35000000", "three and a half crore"),
+    (EN, "1.5 million", "1500000", "one and a half million"),
+    (EN, "1,250,000", "1250000", "one and a quarter million"),
+    (EN, "2.5 billion", "2500000000", "two and a half billion"),
+    (EN, "2.5 thousand", "2500", "two and a half thousand"),
+    (EN, "2,500", "2500", "two and a half thousand"),
+    (EN, "12,500", "12500", "twelve and a half thousand"),
+    # Kept plain, because it is not English: half and quarter hundreds, quarter thousands, parts of one.
+    (EN, "150", "150", "one hundred and fifty"),
+    (EN, "1.25 thousand", "1250", "one point two five thousand"),
+    (EN, "1,250", "1250", "one thousand two hundred and fifty"),
+    (EN, "0.5 million", "500000", "zero point five million"),
+    # A magnitude that is written stays the one that is said.
+    (EN, "150 lakh", "15000000", "one hundred and fifty lakh"),
+    (EN, "2500 crore", "25000000000", "two thousand five hundred crore"),
+])  # fmt: skip
+def test_quantity_english_half_words_with_a_magnitude(language, written, value, said):
+    assert free(written, language) == said
+    assert tagged("quantity", written, value, language) == said
+    figures, _, word = written.partition(" ")
+    if word:  # the figures alone are marked, and the word stays in the text
+        assert tagged_line(f"{written} cars", language, "quantity", figures, value) == f"{said} cars"
 
 
 # ======================================================================================== QUANTITY, decimal
@@ -548,16 +872,29 @@ def test_quantity_quarters_alone(language, quarter, three_quarters):
     assert free("0.75", language) == three_quarters
 
 
-# "Every other decimal: 'point' in all four languages (पॉइंट, પોઇન્ટ), then the digits one at a time. English
-#  always says 'point'."
+# 28 Dec, English: "nine and a half hours". With nothing before the point it stays "zero point five".
+@pytest.mark.parametrize("language, written, value, said", [
+    (EN, "9.5 hours", "9.5", "nine and a half hours"),
+    (EN, "1.5 kg", "1.5", "one and a half kg"),
+    (EN, "1.25 kg", "1.25", "one and a quarter kg"),
+    (EN, "1.75 kg", "1.75", "one and three quarters kg"),
+    (EN, "0.5 kg", "0.5", "zero point five kg"),
+    (EN, "0.25 kg", "0.25", "zero point two five kg"),
+    (EN, "120.5 kg", "120.5", "one hundred and twenty point five kg"),  # 100 and over, as in Hindi
+    (EN, "5.7 kilos", "5.7", "five point seven kilos"),
+])  # fmt: skip
+def test_quantity_english_half_and_quarter_words(language, written, value, said):
+    assert free(written, language) == said
+    assert tagged("quantity", written, value, language) == said
+
+
+# "Every other decimal: 'point' in all four languages (पॉइंट, પોઇન્ટ), then the digits one at a time."
 @pytest.mark.parametrize("language, written, said", [
     (HI, "7.54", "सात पॉइंट पाँच चार"),
     (HI, "120.5", "एक सौ बीस पॉइंट पाँच"),  # 100 and over: no half word
     (MR, "7.54", "सात पॉइंट पाच चार"),
     (GU, "7.54", "સાત પોઇન્ટ પાંચ ચાર"),
     (EN, "7.54", "seven point five four"),
-    (EN, "7.5", "seven point five"),
-    (EN, "2.25", "two point two five"),
 ])  # fmt: skip
 def test_quantity_point(language, written, said):
     assert free(written, language) == said
@@ -566,11 +903,31 @@ def test_quantity_point(language, written, said):
 
 @pytest.mark.parametrize("language, written, said", [
     (HI, "7.5%", "साढ़े सात प्रतिशत"), (MR, "7.6%", "सात पॉइंट सहा टक्के"), (GU, "7.6%", "સાત પોઇન્ટ છ ટકા"),
-    (EN, "7.5%", "seven point five percent"),
+    (EN, "7.5%", "seven and a half percent"), (EN, "7.6%", "seven point six percent"),
 ])  # fmt: skip
 def test_quantity_percent(language, written, said):
     assert free(written, language) == said
     assert tagged("quantity", written, written.strip("%"), language) == said
+
+
+# 28 Dec, not in the table: a Marathi ending on a percent. 7.5%ने is "साडेसात टक्क्यांनी"; one percent is टक्का.
+@pytest.mark.parametrize("language, written, value, said", [
+    (MR, "7.5%ने", "7.5", "साडेसात टक्क्यांनी"),
+    (MR, "10%ला", "10", "दहा टक्क्यांना"),
+    (MR, "10%चे", "10", "दहा टक्क्यांचे"),
+    (MR, "10% ची", "10", "दहा टक्क्यांची"),
+    (MR, "10%पर्यंत", "10", "दहा टक्क्यांपर्यंत"),
+    (MR, "100%ने", "100", "शंभर टक्क्यांनी"),
+    (MR, "10%च", "10", "दहा टक्केच"),
+    (MR, "1%", "1", "एक टक्का"),
+    (MR, "1%ने", "1", "एक टक्क्याने"),
+    (HI, "7.5%की", "7.5", "साढ़े सात प्रतिशत की"),
+    (GU, "7.5%નો", "7.5", "સાડા સાત ટકાનો"),
+])  # fmt: skip
+def test_quantity_percent_with_an_ending(language, written, value, said):
+    marked = written[: written.index("%") + 1]
+    assert free(f"{written} x", language) == f"{said} x"
+    assert tagged_line(f"{written} x", language, "quantity", marked, value) == f"{said} x"
 
 
 # ======================================================================================== the seven faults
@@ -579,7 +936,7 @@ def test_quantity_percent(language, written, said):
 # What the free-text path got wrong on 27 Dec, and says now.
 @pytest.mark.parametrize("language, written, said", [
     (EN, "345,000", "three hundred and forty five thousand"),
-    (EN, "1,250,000", "one million two hundred and fifty thousand"),
+    (EN, "1,350,000", "one million three hundred and fifty thousand"),
     (EN, "$1,250.54", "one thousand two hundred and fifty dollars and fifty four cents"),
     (EN, "2027-01-09", "ninth January twenty twenty seven"),
     (HI, "₹3.45 लाख", "तीन लाख पैंतालीस हज़ार रुपये"),
@@ -592,9 +949,16 @@ def test_the_faults_found_on_27_december(language, written, said):
     assert free(written, language) == said
 
 
-def test_style_v1_is_still_the_default_of_normalize():
-    assert normalize("345,000", EN).text == "three lakh forty five thousand"
-    assert normalize("6:45 PM", HI).text == "छह बजकर पैंतालीस मिनट PM"
+# 28 Dec: this style is the default everywhere a caller names none. The benchmark names v1, the older one.
+def test_the_house_style_is_the_default():
+    assert normalize("345,000", EN) == normalize("345,000", EN, style="v3")
+    assert normalize("345,000", EN, style="v1").text == "three lakh forty five thousand"
+    assert normalize("6:45 PM", HI, style="v1").text == "छह बजकर पैंतालीस मिनट PM"
+    span = CriticalSpan(kind="code", value="AB12", char_start=0, char_end=5)
+    line = Utterance(id="r", language=EN, text="AB-12", spans=[span])
+    voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
+    plans = [make_plan(line, ListenerContext(), 1, *voice, **how) for how in ({}, {"style": "v3"})]
+    assert plans[0] == plans[1] and plans[0].style == "v3"
 
 
 @pytest.mark.parametrize("bad", [{"clock": "quarters"}, {"date_order": "DYM"}, {"number_system": "indian"}])

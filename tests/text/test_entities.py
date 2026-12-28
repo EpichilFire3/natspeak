@@ -3,6 +3,7 @@ import json
 import random
 import re
 from collections import Counter
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ from voice_ai.text import spoken
 from voice_ai.text.entities import Entity, find_entities, match, name_similarity
 from voice_ai.text.normalize import normalize
 
+# These cases are style v1, which the stored benchmark runs were made in; v3 is in test_house_style_match*.py.
+normalize, make_plan = partial(normalize, style="v1"), partial(make_plan, style="v1")
 LANGUAGES = ["hi-IN", "mr-IN", "gu-IN", "en-IN"]
 KINDS = "amount date time phone code quantity name address".split()
 FINDABLE = "amount date time phone code quantity".split()
@@ -1061,3 +1064,52 @@ def test_shapes_seen_in_pilot_and_loop_transcripts(kind, value, phrases, strict)
 def test_new_shapes_do_not_reach_too_far(kind, value, heard):
     for strict in (False, True):
         assert not match(kind, value, heard, "hi-IN", strict=strict).found
+
+
+# ---------------------------------------------------------------- dollars, and amounts the finder misread
+
+
+@pytest.mark.parametrize("text,want", [
+    ("Pay $1,250.54 now", [("amount", "1250.54", "$1,250.54")]),
+    ("US$ 500 due", [("amount", "500", "US$ 500")]),
+    ("USD 500 and ₹700", [("amount", "500", "USD 500"), ("amount", "700", "₹700")]),
+    ("1250 dollars and 54 cents due", [("amount", "1250.54", "1250 dollars and 54 cents")]),
+    ("$1.5 million raised", [("amount", "1500000", "$1.5 million")]),
+    ("12 डॉलर 50 सेंट दें", [("amount", "12.50", "12 डॉलर 50 सेंट")]),
+    ("$500ના બિલ", [("amount", "500", "$500")]),
+    ("$5 and 10 per cent off", [("amount", "5", "$5"), ("quantity", "10", "10")]),
+    ("50 cents", [("quantity", "50", "50")]),  # no dollar beside it: left as it was
+    ("$500-$600", [("amount", "500", "$500"), ("amount", "600", "$600")]),
+    ("₹1.5 lakh-₹2.5 lakh", [("amount", "150000", "₹1.5 lakh"), ("amount", "250000", "₹2.5 lakh")]),
+    ("Petrol is ₹96.725 a litre", [("amount", "96.725", "₹96.725")]),  # not rounded to paise
+    ("₹12.5 only", [("amount", "12.50", "₹12.5")]),
+])  # fmt: skip
+def test_an_amount_in_dollars_is_found_as_an_amount(text, want):
+    assert [(e.kind, e.value, text[e.char_start : e.char_end]) for e in find_entities(text, "en-IN")] == want
+
+
+@pytest.mark.parametrize("text,want", [
+    # a range before what it counts
+    ("10-12 people came", [("quantity", "10", "10"), ("quantity", "12", "12")]),
+    ("100-150 लोग आए", [("quantity", "100", "100"), ("quantity", "150", "150")]),
+    ("10-12 લોકો", [("quantity", "10", "10"), ("quantity", "12", "12")]),
+    ("10-12% off", [("quantity", "10", "10"), ("quantity", "12", "12%")]),
+    ("₹1-2 lakh", [("amount", "100000", "₹1"), ("amount", "200000", "2 lakh")]),
+    ("₹500-700", [("amount", "500", "₹500"), ("amount", "700", "700")]),
+    # a code, by its letters or its label
+    ("OTP 45-67", [("code", "4567", "45-67")]),
+    ("Your code is 10-12", [("code", "1012", "10-12")]),
+    ("room 10-12 is free", [("code", "1012", "10-12")]),
+    ("reference number 100-150 bags", [("code", "100150", "100-150")]),
+    ("कोड 10-12 बताएँ", [("code", "1012", "10-12")]),
+    ("KE-22-33 bags", [("code", "KE2233", "KE-22-33")]),
+    ("Quote 100-150 for help", [("code", "100150", "100-150")]),
+    ("98765-43210 calls", [("phone", "9876543210", "98765-43210")]),
+    ("12-10-2027 visit", [("date", "2027-10-12", "12-10-2027")]),
+    # one amount, not two
+    ("₹1.5 lakh crore deal", [("amount", "1500000000000", "₹1.5 lakh crore")]),
+    ("₹2 लाख करोड़ का बजट", [("amount", "2000000000000", "₹2 लाख करोड़")]),
+    ("₹50,000 crore", [("amount", "500000000000", "₹50,000 crore")]),
+])  # fmt: skip
+def test_ranges_and_codes_and_lakh_crore(text, want):
+    assert [(e.kind, e.value, text[e.char_start : e.char_end]) for e in find_entities(text, "en-IN")] == want
