@@ -12,14 +12,16 @@ import sys
 import time
 import zlib
 
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "onnxruntime-gpu==1.32.0", "onnx-asr==0.13.0"], check=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "onnxruntime-gpu==1.32.0", "onnx-asr==0.13.0"],
+               check=True)
 
-import numpy as np
-import soundfile as sf
-import torch
-import torchaudio
-from huggingface_hub import snapshot_download
-from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+# E402: these imports must come after the install above.
+import numpy as np  # noqa: E402
+import soundfile as sf  # noqa: E402
+import torch  # noqa: E402
+import torchaudio  # noqa: E402
+from huggingface_hub import snapshot_download  # noqa: E402
+from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor  # noqa: E402
 
 T0 = time.time()
 RUN_ID = "__RUN_ID__"
@@ -27,7 +29,8 @@ OUT = "/kaggle/working"
 WHISPER = "openai/whisper-large-v3"
 INDIC = "OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-{}-onnx"
 
-found = [p for p in glob.glob("/kaggle/input/**/run_id.txt", recursive=True) if open(p).read().strip() == RUN_ID]
+found = [p for p in glob.glob("/kaggle/input/**/run_id.txt", recursive=True)
+         if open(p).read().strip() == RUN_ID]
 assert found, f"attached dataset is stale: no run_id.txt with {RUN_ID}"
 ROOT = os.path.dirname(found[0])
 items = [json.loads(x) for x in open(f"{ROOT}/manifest.jsonl", encoding="utf-8") if x.strip()]
@@ -119,7 +122,8 @@ if "indic" in engines:
             t = time.time()
             repo = INDIC.format(code)
             path = snapshot_download(repo, local_dir=f"/tmp/indic-{code}", ignore_patterns=["*.int8.onnx"])
-            providers = ort.InferenceSession(f"{path}/model.onnx", providers=["CUDAExecutionProvider"]).get_providers()
+            providers = ort.InferenceSession(
+                f"{path}/model.onnx", providers=["CUDAExecutionProvider"]).get_providers()
             print(code, "onnxruntime providers", providers, flush=True)
             assert providers[0] == "CUDAExecutionProvider", "IndicConformer would run on the CPU"
             asr = onnx_asr.load_model("nemo-conformer-ctc", path, providers=["CUDAExecutionProvider"])

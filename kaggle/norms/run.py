@@ -1,4 +1,7 @@
-"""Align read speech with MMS_FA and dump words, frame energy and Silero VAD; analyse.py does the statistics."""
+"""Align read speech with MMS_FA and dump words, frame energy and Silero VAD.
+
+analyse.py does the statistics.
+"""
 import gzip
 import io
 import json
@@ -14,18 +17,19 @@ import unicodedata
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "uroman"], check=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "silero-vad"], check=True)
 
-import numpy as np
-import pyarrow.parquet as pq
-import soundfile as sf
-import torch
-import torchaudio
-import uroman
-from silero_vad import load_silero_vad
-from huggingface_hub import hf_hub_download
+# E402: these imports must come after the installs above.
+import numpy as np  # noqa: E402
+import pyarrow.parquet as pq  # noqa: E402
+import soundfile as sf  # noqa: E402
+import torch  # noqa: E402
+import torchaudio  # noqa: E402
+import uroman  # noqa: E402
+from huggingface_hub import hf_hub_download  # noqa: E402
+from silero_vad import load_silero_vad  # noqa: E402
 
 # __INCLUDE__ src/voice_ai/text/spoken.py as SPOKEN_SRC
 spoken = {"__name__": "spoken"}
-exec(SPOKEN_SRC, spoken)
+exec(SPOKEN_SRC, spoken)  # noqa: F821 - kaggle_run.py fills it in from the line above
 
 T0 = time.time()
 random.seed(7)
@@ -35,7 +39,8 @@ DEFAULT_LIMIT_S = 12 * 60
 SPEAKER_CAP = 100                 # utterances per Common Voice speaker
 CV_FILES = 3
 SR = 16000
-LANGS = {"hi-IN": ("hi_in", "hin"), "mr-IN": ("mr_in", "mar"), "gu-IN": ("gu_in", "guj"), "en-IN": (None, "eng")}
+LANGS = {"hi-IN": ("hi_in", "hin"), "mr-IN": ("mr_in", "mar"), "gu-IN": ("gu_in", "guj"),
+         "en-IN": (None, "eng")}
 
 dev = torch.device("cuda")
 bundle = torchaudio.pipelines.MMS_FA
@@ -143,8 +148,10 @@ def align(x, words_tokens):
 
 def fleurs(cfg):
     for split in ("train", "dev"):
-        tsv = hf_hub_download("google/fleurs", f"data/{cfg}/{split}.tsv", repo_type="dataset", local_dir="/tmp/fl")
-        tar = hf_hub_download("google/fleurs", f"data/{cfg}/audio/{split}.tar.gz", repo_type="dataset", local_dir="/tmp/fl")
+        tsv = hf_hub_download("google/fleurs", f"data/{cfg}/{split}.tsv", repo_type="dataset",
+                              local_dir="/tmp/fl")
+        tar = hf_hub_download("google/fleurs", f"data/{cfg}/audio/{split}.tar.gz", repo_type="dataset",
+                              local_dir="/tmp/fl")
         root = f"/tmp/fl/x/{cfg}"
         with tarfile.open(tar) as t:
             t.extractall(root, filter="data")
@@ -154,7 +161,8 @@ def fleurs(cfg):
                 f = line.rstrip("\n").split("\t")
                 path = f"{root}/{split}/{f[1]}"
                 if os.path.exists(path):
-                    yield {"id": f"{split}/{f[1]}", "text": f[2], "path": path, "speaker": None, "split": split}
+                    yield {"id": f"{split}/{f[1]}", "text": f[2], "path": path, "speaker": None,
+                           "split": split}
 
 
 def common_voice_india():
@@ -209,7 +217,7 @@ dump = gzip.open(f"{OUT}/aligned.jsonl.gz", "wt", encoding="utf-8", compressleve
 def flush(pending):
     if not pending:
         return
-    for (row, _), p in zip(pending, speech_probs([x for _, x in pending])):
+    for (row, _), p in zip(pending, speech_probs([x for _, x in pending]), strict=False):
         row["vad"] = [int(v) for v in np.round(p * 100)]
         dump.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
     pending.clear()
@@ -221,7 +229,8 @@ for lang, (cfg, lcode) in LANGS.items():
     print(lang, "items", len(items), "download", round(time.time() - t_dl), "s", flush=True)
     if cfg:
         take = {"hi-IN": 4, "mr-IN": 3, "gu-IN": 3}[lang]
-        for k, it in enumerate(sorted((i for i in items if i["split"] == "dev"), key=lambda i: i["id"])[:take]):
+        for k, it in enumerate(
+                sorted((i for i in items if i["split"] == "dev"), key=lambda i: i["id"])[:take]):
             name = f"{lang[:2]}-{k}.wav"
             sf.write(f"{OUT}/judge_proof/{name}", load(it), SR, subtype="PCM_16")
             proof.append({"id": name[:-4], "path": name, "language": lang, "text": it["text"]})
@@ -251,7 +260,7 @@ for lang, (cfg, lcode) in LANGS.items():
             if al is None:
                 drop["align_failed"] += 1
                 continue
-            for t, a in zip(toks, al):
+            for t, a in zip(toks, al, strict=False):
                 t.update({k: round(a[k], 3) for k in ("start", "end", "last_start", "first_end", "score")})
             used[spk] = used.get(spk, 0) + 1
             n_ok += 1
@@ -266,7 +275,8 @@ for lang, (cfg, lcode) in LANGS.items():
                 print("ERR", lang, it["id"], repr(e), flush=True)
     flush(pending)
     info[lang] = {
-        "corpus": "FLEURS " + cfg + " train+dev" if cfg else "Common Voice English, accent 'India and South Asia'",
+        "corpus": "FLEURS " + cfg + " train+dev" if cfg
+                  else "Common Voice English, accent 'India and South Asia'",
         "utterances_available": len(items), "aligned": n_ok, "speakers": len(speakers), "dropped": drop,
     }
     nums, amb = set(), set(spoken["cardinal"](1, lang).lower().split())

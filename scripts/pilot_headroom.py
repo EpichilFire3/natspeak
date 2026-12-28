@@ -5,7 +5,14 @@ Every vendor answer is cached under out/pilot/cache, so reruns are free.
 """
 from __future__ import annotations
 
-import base64, csv, hashlib, io, json, sys, time, zlib
+import base64
+import csv
+import hashlib
+import io
+import json
+import sys
+import time
+import zlib
 from math import gcd
 from pathlib import Path
 
@@ -16,7 +23,7 @@ from scipy.signal import resample_poly
 
 from voice_ai.channel import sim
 from voice_ai.config import get_settings
-from voice_ai.text import entities, spoken
+from voice_ai.text import spoken
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out/pilot"
@@ -42,7 +49,8 @@ def utterances():
         rows = {r["id"]: r for r in map(json.loads, open(ROOT / f"data/bench/{lang}.jsonl"))}
         frozen = OUT / f"utterances_{lang}.json"  # the bench files are still being edited by others
         if not frozen.exists():
-            frozen.write_text(json.dumps([rows[f"{lang}-b{i}"] for i in ids.split()], ensure_ascii=False, indent=1))
+            chosen = [rows[f"{lang}-b{i}"] for i in ids.split()]
+            frozen.write_text(json.dumps(chosen, ensure_ascii=False, indent=1))
         out[lang] = json.loads(frozen.read_text())
     return out
 
@@ -173,7 +181,8 @@ def channel(x, sr, name, uid, U, http):
         return load16or8(x, sr, 16000), 16000
     y = sim._band_limit(load16or8(x, sr, 8000), 8000, (300, 3400))
     if name.startswith("snr"):
-        rng = np.random.default_rng([zlib.crc32(uid.encode()), 7])  # same noise for every condition and vendor
+        # same noise for every condition and vendor
+        rng = np.random.default_rng([zlib.crc32(uid.encode()), 7])
         others = [v for i, v in babble_pool(U, http) if i != uid]
         noise = np.zeros(len(y))
         for j in rng.permutation(len(others))[:8]:
@@ -197,16 +206,19 @@ def groq_asr(x, sr, lang, http):
     if path.exists():
         return json.loads(path.read_text())["text"]
     key = get_settings().groq_api_key.get_secret_value().strip()
-    for attempt in range(40):
+    for _ in range(40):
         time.sleep(max(0, _last[0] + 6.1 - time.time()))  # 10 requests a minute on this account
         _last[0] = time.time()
         try:
             r = http.post("https://api.groq.com/openai/v1/audio/transcriptions",
-                          headers={"Authorization": f"Bearer {key}"}, files={"file": ("a.wav", data, "audio/wav")},
+                          headers={"Authorization": f"Bearer {key}"},
+                          files={"file": ("a.wav", data, "audio/wav")},
                           data={"model": "whisper-large-v3", "language": lang, "temperature": "0",
                                 "response_format": "json"})
         except httpx.HTTPError as e:
-            print("net", type(e).__name__, flush=True); time.sleep(10); continue
+            print("net", type(e).__name__, flush=True)
+            time.sleep(10)
+            continue
         if r.status_code == 200:
             text = r.json()["text"].strip()
             path.write_text(json.dumps({"text": text}, ensure_ascii=False))
@@ -214,7 +226,8 @@ def groq_asr(x, sr, lang, http):
         if r.status_code == 429 or r.status_code >= 500:
             wait = float(r.headers.get("retry-after", 20))
             print(f"groq {r.status_code}, waiting {wait:.0f}s", r.text[:200], flush=True)
-            time.sleep(min(wait + 1, 300)); continue
+            time.sleep(min(wait + 1, 300))
+            continue
         raise SystemExit(f"groq {r.status_code}: {r.text[:300]}")
     raise SystemExit("groq: gave up")
 
@@ -233,7 +246,8 @@ def jobs(U, first_only):
 
 # (conditions, channels), most decisive first: a stopped run still answers the questions in order
 PHASES = [(["default"], ["wideband", "phone", "snr5"]), (["slow", "shaped"], ["snr5"]),
-          (["slow", "shaped"], ["wideband"]), (["slow", "shaped"], ["phone"]), (["default"], ["snr10", "snr0"]),
+          (["slow", "shaped"], ["wideband"]), (["slow", "shaped"], ["phone"]),
+          (["default"], ["snr10", "snr0"]),
           (["slow", "shaped"], ["snr0", "snr10"])]
 
 
@@ -243,7 +257,7 @@ def run():
     with httpx.Client(timeout=90) as http:
         babble_pool(U, http)
         for p, (conds, channels) in enumerate(PHASES):
-            for n, (vendor, u, i) in enumerate(jobs(U, False)):
+            for n, (vendor, u, _) in enumerate(jobs(U, False)):
                 lang = u["language"].split("-")[0]
                 for cond in conds:
                     wav, sent = synth(vendor, u, cond, http)
@@ -262,10 +276,10 @@ def run():
                         for s in u["spans"]:
                             if s["kind"] in KINDS:
                                 rows.append(dict(
-                                    utterance=u["id"], language=lang, vendor=vendor, condition=cond, channel=ch,
-                                    kind=s["kind"], expected=s["value"],
-                                    written=u["text"][s["char_start"]:s["char_end"]], sent=sent, transcript=heard,
-                                    clip_seconds=round(len(x) / sr, 3)))
+                                    utterance=u["id"], language=lang, vendor=vendor, condition=cond,
+                                    channel=ch, kind=s["kind"], expected=s["value"],
+                                    written=u["text"][s["char_start"]:s["char_end"]], sent=sent,
+                                    transcript=heard, clip_seconds=round(len(x) / sr, 3)))
                 write(rows)
                 print("phase", p, n, vendor, u["id"], flush=True)
 
@@ -273,7 +287,9 @@ def run():
 def write(rows):
     if rows:
         with open(OUT / "results_raw.csv", "w", newline="") as f:
-            w = csv.DictWriter(f, rows[0].keys()); w.writeheader(); w.writerows(rows)
+            w = csv.DictWriter(f, rows[0].keys())
+            w.writeheader()
+            w.writerows(rows)
 
 
 def verbatim():
@@ -282,7 +298,7 @@ def verbatim():
     key = get_settings().sarvam_api_key.get_secret_value().strip()
     out, seconds = [], 0.0
     with httpx.Client(timeout=90) as http:
-        for vendor, u, i in jobs(U, False):
+        for vendor, u, _ in jobs(U, False):
             for cond in (["default", "shaped"] if vendor == "elevenlabs" else ["default"]):
                 wav, _ = synth(vendor, u, cond, http)
                 if wav is None:
@@ -293,12 +309,17 @@ def verbatim():
                 seconds += info.duration
                 if not path.exists():
                     x, sr = sf.read(wav, dtype="float32")
-                    buf = io.BytesIO(); sf.write(buf, load16or8(x, sr, 16000), 16000, format="WAV", subtype="PCM_16")
-                    r = http.post("https://api.sarvam.ai/speech-to-text", headers={"api-subscription-key": key},
+                    buf = io.BytesIO()
+                    sf.write(buf, load16or8(x, sr, 16000), 16000, format="WAV", subtype="PCM_16")
+                    r = http.post("https://api.sarvam.ai/speech-to-text",
+                                  headers={"api-subscription-key": key},
                                   files={"file": ("a.wav", buf.getvalue(), "audio/wav")},
-                                  data={"model": "saaras:v4", "mode": "verbatim", "language_code": u["language"]})
+                                  data={"model": "saaras:v4", "mode": "verbatim",
+                                        "language_code": u["language"]})
                     if r.status_code != 200:
-                        print("stt", r.status_code, r.text[:200]); time.sleep(5); continue
+                        print("stt", r.status_code, r.text[:200])
+                        time.sleep(5)
+                        continue
                     path.write_text(json.dumps({"text": r.json()["transcript"]}, ensure_ascii=False))
                     time.sleep(0.5)
                 out.append(dict(vendor=vendor, utterance=u["id"], condition=cond, sent=u["text"],
@@ -310,7 +331,8 @@ def verbatim():
 if __name__ == "__main__":
     mode = sys.argv[1]
     if mode == "show":
-        U = utterances(); total = {"sarvam": 0, "elevenlabs": 0}
+        U = utterances()
+        total = {"sarvam": 0, "elevenlabs": 0}
         for lang in LANGS:
             for i, u in enumerate(U[lang]):
                 print(u["id"], reshape(u))
@@ -322,7 +344,7 @@ if __name__ == "__main__":
     elif mode == "synth":
         U = utterances()
         with httpx.Client(timeout=90) as http:
-            for vendor, u, i in jobs(U, False):
+            for vendor, u, _ in jobs(U, False):
                 for cond in CONDS:
                     if synth(vendor, u, cond, http)[0] is None:
                         print("cap", vendor, u["id"], cond)

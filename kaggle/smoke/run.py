@@ -20,8 +20,10 @@ for p in ("/kaggle/working", "/tmp"):
     u = shutil.disk_usage(p)
     print(f"disk {p}: free {u.free / 1e9:.1f} GB of {u.total / 1e9:.1f} GB")
 sh("free -g; nproc")
-sh("pip list 2>/dev/null | grep -i -E '^(transformers|faster.whisper|ctranslate2|soundfile|librosa|uroman|onnxruntime|nemo|huggingface|pyarrow|jiwer) '")
-for url in ("https://huggingface.co/api/datasets/google/fleurs", "https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/dictionary.txt"):
+sh("pip list 2>/dev/null | grep -i -E '^(transformers|faster.whisper|ctranslate2|soundfile|"
+   "librosa|uroman|onnxruntime|nemo|huggingface|pyarrow|jiwer) '")
+for url in ("https://huggingface.co/api/datasets/google/fleurs",
+            "https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/dictionary.txt"):
     try:
         print("internet OK", url, urllib.request.urlopen(url, timeout=30).status)
     except Exception as e:  # noqa: BLE001

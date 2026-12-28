@@ -22,22 +22,23 @@ COMMA = set(",，、")
 SENT = set(".?!।॥|…")
 
 METHOD = (
-    "Word-level forced alignment with torchaudio MMS_FA (20 ms frames) on uroman-romanised text; digit tokens are "
-    "expanded to words first. Silence = longest non-speech run (Silero VAD, probability < 0.5, 32 ms chunks) between "
-    "the last letter of one word and the first letter of the next; the *_energy fields repeat this with a 10 ms "
-    "energy threshold max(p95-35 dB, min(p5+10 dB, p95-15 dB)) as a cross-check. A pause is a silence >= 150 ms. "
-    "Articulation rate = syllables / (speech onset to offset minus pauses), per utterance; syllables are vowel groups "
-    "in the romanised text (approximate). Word-slot rate = syllables / (word onset to next word onset minus silence). "
-    "Number groups = adjacent digit tokens or spelled number words (a lone 'one' is ignored). Silence before/after "
-    "numbers counts only unpunctuated boundaries. Utterances with mean token probability < 0.5 or rate outside 1-12 "
-    "syl/s are dropped. Common Voice speakers are capped at 100 utterances. Percentiles are over boundaries, "
-    "utterances or number groups."
+    "Word-level forced alignment with torchaudio MMS_FA (20 ms frames) on uroman-romanised text; digit "
+    "tokens are expanded to words first. Silence = longest non-speech run (Silero VAD, probability < 0.5, "
+    "32 ms chunks) between the last letter of one word and the first letter of the next; the *_energy "
+    "fields repeat this with a 10 ms energy threshold max(p95-35 dB, min(p5+10 dB, p95-15 dB)) as a "
+    "cross-check. A pause is a silence >= 150 ms. Articulation rate = syllables / (speech onset to offset "
+    "minus pauses), per utterance; syllables are vowel groups in the romanised text (approximate). "
+    "Word-slot rate = syllables / (word onset to next word onset minus silence). Number groups = adjacent "
+    "digit tokens or spelled number words (a lone 'one' is ignored). Silence before/after numbers counts "
+    "only unpunctuated boundaries. Utterances with mean token probability < 0.5 or rate outside 1-12 "
+    "syl/s are dropped. Common Voice speakers are capped at 100 utterances. Percentiles are over "
+    "boundaries, utterances or number groups."
 )
 
 
 def runs(mask: np.ndarray) -> list[tuple[int, int]]:
     edges = np.flatnonzero(np.diff(np.concatenate(([0], mask.astype(np.int8), [0]))))
-    return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
+    return list(zip(edges[::2].tolist(), edges[1::2].tolist(), strict=False))
 
 
 def energy_silence(db: np.ndarray) -> np.ndarray:
@@ -63,7 +64,7 @@ def boundary_class(a: dict, b: dict) -> str:
 
 def boundary_silences(toks: list[dict], silent: np.ndarray) -> list[int]:
     out = []
-    for a, b in zip(toks, toks[1:]):
+    for a, b in zip(toks, toks[1:], strict=False):
         lo, hi = max(0, int(a["last_start"] * 100)), int(b["first_end"] * 100) + 1
         out.append(max(((e - s) * 10 for s, e in runs(silent[lo:hi])), default=0))
     return out
@@ -74,7 +75,7 @@ def dist(values: list, digits: int = 0) -> dict:
         return {"n": 0}
     q = np.percentile(values, [10, 25, 50, 75, 90])
     keys = ("p10", "p25", "median", "p75", "p90")
-    return {"n": len(values), **{k: round(float(v), digits) for k, v in zip(keys, q)}}
+    return {"n": len(values), **{k: round(float(v), digits) for k, v in zip(keys, q, strict=False)}}
 
 
 def pause_stats(values: list) -> dict:
@@ -90,7 +91,8 @@ class Lang:
         self.egaps = {c: [] for c in classes}
         self.rates, self.erates, self.scores, self.slots = [], [], [], []
         self.spk_rate, self.spk_comma = {}, {}
-        self.num = {k: {"rate": [], "neighbour_rate": [], "ratio": [], "silence_before": [], "silence_after": []}
+        self.num = {k: {"rate": [], "neighbour_rate": [], "ratio": [], "silence_before": [],
+                        "silence_after": []}
                     for k in ("words", "digits")}
         self.low_score = self.implausible = self.used = 0
         self.seconds = 0.0
@@ -201,7 +203,8 @@ def main(raw: Path, out: Path) -> None:
     for lang, s in stats.items():
         i = info[lang]
         summary[lang] = {
-            "corpus": i["corpus"], "utterances_used": s.used, "utterances_available": i["utterances_available"],
+            "corpus": i["corpus"], "utterances_used": s.used,
+            "utterances_available": i["utterances_available"],
             "audio_hours": round(s.seconds / 3600, 2),
             "dropped": {**i["dropped"], "low_score": s.low_score, "implausible_rate": s.implausible},
             "alignment_score": dist(s.scores, 3),
@@ -224,14 +227,16 @@ def main(raw: Path, out: Path) -> None:
         if s.spk_rate:
             summary[lang]["speaker_balanced"] = {
                 "speakers": len(s.spk_rate),
-                "rate_median_of_speaker_medians": round(float(np.median([np.median(v) for v in s.spk_rate.values()])), 2),
+                "rate_median_of_speaker_medians":
+                    round(float(np.median([np.median(v) for v in s.spk_rate.values()])), 2),
                 "speakers_with_commas": len(s.spk_comma),
                 "comma_pause_median_of_speaker_medians_ms":
                     round(float(np.median([np.median(v) for v in s.spk_comma.values()]))),
             }
     out.mkdir(parents=True, exist_ok=True)
     (out / "human_norms.json").write_text(
-        json.dumps({"method": METHOD, "languages": summary}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        json.dumps({"method": METHOD, "languages": summary}, indent=1, ensure_ascii=False) + "\n",
+        encoding="utf-8")
 
     random.seed(7)
     random.shuffle(rows)
@@ -258,11 +263,13 @@ def main(raw: Path, out: Path) -> None:
                 line += (f"\n  {name}{tag}: n={p['all_ms']['n']} median={p['all_ms'].get('median')} "
                          f"p75={p['all_ms'].get('p75')} share={p['share_paused']} "
                          f"paused_median={p['when_paused_ms'].get('median')}")
-        line += f"\n  rate={v['articulation_rate_syl_per_s']}\n  rate(energy)={v['articulation_rate_syl_per_s_energy']}"
+        line += (f"\n  rate={v['articulation_rate_syl_per_s']}"
+                 f"\n  rate(energy)={v['articulation_rate_syl_per_s_energy']}")
         for k, n in v["numbers"].items():
             line += (f"\n  num {k}: {n['groups']} rate={n['rate_syl_per_s'].get('median')} "
                      f"ratio={n['rate_ratio_to_neighbours'].get('median')} "
-                     f"before_share={n['silence_before_ms']['share_paused']} after_share={n['silence_after_ms']['share_paused']}")
+                     f"before_share={n['silence_before_ms']['share_paused']} "
+                     f"after_share={n['silence_after_ms']['share_paused']}")
         line += f"\n  dropped={v['dropped']} {v.get('speaker_balanced', '')}"
         print(line)
 

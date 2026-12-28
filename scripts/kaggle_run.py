@@ -85,7 +85,8 @@ def run_kernel(kernel_dir: Path, timeout_s: int, datasets: list[str] | None = No
     with tempfile.TemporaryDirectory() as tmp:
         ref = stage(kernel_dir, Path(tmp), user, run_id, datasets or [])
         for _ in range(60):  # the account allows two GPU sessions at once; wait for a slot
-            out = kg("kernels", "push", "-p", tmp, "--accelerator", "NvidiaTeslaT4", "-t", str(timeout_s), check=False)
+            out = kg("kernels", "push", "-p", tmp, "--accelerator", "NvidiaTeslaT4", "-t", str(timeout_s),
+                     check=False)
             if "session count" not in out:
                 break
             print("both GPU slots are busy; retrying in 60 s", flush=True)
@@ -141,7 +142,8 @@ def read_log(log: str) -> tuple[str, float]:
 def words(text: str) -> list[str]:
     text = unicodedata.normalize("NFC", text).lower()
     text = "".join(str(unicodedata.digit(c)) if unicodedata.category(c) == "Nd" else c for c in text)
-    kept = "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in text if c not in "'’\u200c\u200d")
+    kept = "".join(c if unicodedata.category(c)[0] in "LMN" else " "
+                   for c in text if c not in "'’\u200c\u200d")
     return kept.split()
 
 
