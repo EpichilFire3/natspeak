@@ -80,6 +80,16 @@ def test_speech_level_is_preserved(speech, preset, gain):
     assert active_level_dbfs(out, out_sr) == pytest.approx(active_level_dbfs(audio * gain, sr), abs=0.3)
 
 
+def test_a_quiet_line_is_the_phone_line_20_db_down_before_the_codec(speech):
+    quiet, sr = simulate(*speech, PRESETS["phone_quiet"])
+    phone, _ = simulate(*speech, PRESETS["phone"])
+    assert active_level_dbfs(phone, sr) - active_level_dbfs(quiet, sr) == pytest.approx(20.0, abs=0.3)
+    # The codec meets the quiet signal: this is not the phone clip turned down afterwards.
+    assert not np.allclose(quiet, phone * 0.1, atol=1e-6)
+    with pytest.raises(ValueError, match="gain_db"):
+        ChannelSpec("louder", gain_db=3.0)
+
+
 def test_filters_do_not_shift_the_audio(speech):
     wide, _ = simulate(*speech, replace(PRESETS["wideband"], sample_rate=8000))
     phone, _ = simulate(*speech, PRESETS["phone"])

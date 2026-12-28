@@ -1,6 +1,7 @@
 """Degrade a clip the way a phone line does, the same way every time.
 
-Order: resample, band-limit, put the speech back to its level, add noise, code and decode, lose packets.
+Order: resample, band-limit, put the speech back to its level, add noise, apply the line's gain, code and
+decode, lose packets.
 
 What this leaves out: echo, automatic gain control, jitter, and the concealment real receivers apply to a lost
 packet. A lost packet is 20 ms of silence here, which is harsher than most real calls.
@@ -58,6 +59,7 @@ class ChannelSpec:
     noise: str = "none"  # or one of noise.NOISES
     snr_db: float | None = None  # required with noise
     packet_loss: float = 0.0  # share of the 20 ms frames
+    gain_db: float = 0.0  # of the whole line, before the codec; below 0 is a quieter line
     seed: int = 0
 
     def __post_init__(self):
@@ -77,6 +79,8 @@ class ChannelSpec:
                 raise ValueError(f"noise {self.noise!r} needs a finite snr_db")
         if not 0 <= self.packet_loss <= 1:
             raise ValueError(f"packet_loss must be from 0 to 1, got {self.packet_loss}")
+        if not (np.isfinite(self.gain_db) and self.gain_db <= 0):
+            raise ValueError(f"gain_db must be finite and not above 0, got {self.gain_db}")
 
 
 PRESETS = {
@@ -86,6 +90,9 @@ PRESETS = {
         ChannelSpec("phone", codec="mulaw"),
         ChannelSpec("phone_noisy", codec="mulaw", noise="babble", snr_db=10.0),
         ChannelSpec("phone_bad", codec="mulaw", noise="street", snr_db=5.0, packet_loss=0.03),
+        # 20 dB down is assumed, not measured on a call. No noise is added, so only codec resolution is lost:
+        # a recogniser that sets its own input level may not notice.
+        ChannelSpec("phone_quiet", codec="mulaw", gain_db=-20.0),
     )
 }
 
@@ -179,8 +186,8 @@ def simulate(audio: np.ndarray, sr: int, spec: ChannelSpec) -> tuple[np.ndarray,
 
     - The same input and spec always give the same output. The noise and the lost frames depend only on the
       seed and the clip's length, so two renderings of equal length meet the same line.
-    - The speech keeps the active level it came in with. Noise comes on top, so peaks can pass 1.0: write the
-      result as float, or scale it before converting to PCM16.
+    - The speech keeps the active level it came in with, moved only by gain_db. Noise comes on top, so peaks
+      can pass 1.0: write the result as float, or scale it before converting to PCM16.
     - snr_db is the speech's active level (pauses left out) over the noise's RMS across the whole clip, both
       inside the channel's band. A 300 to 3400 Hz line therefore carries hum as its upper harmonics.
     - packet_loss silences round(share * frames) frames, picked at random; a clip too short to
@@ -208,6 +215,8 @@ def simulate(audio: np.ndarray, sr: int, spec: ChannelSpec) -> tuple[np.ndarray,
             noise = _band_limit(noise, rate, spec.band_hz)
         rms = np.sqrt(np.mean(noise**2))
         x = x + noise * 10 ** ((level - spec.snr_db) / 20) / max(rms, 1e-12)
+    if spec.gain_db:
+        x = x * 10 ** (spec.gain_db / 20)
     if spec.codec is not None:
         x = _code(x, rate, spec.codec)
     if spec.packet_loss:

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -28,9 +29,10 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, get_args
 
 import numpy as np
 import soundfile as sf
@@ -44,16 +46,19 @@ from voice_ai.adapt.models import (
     Condition,
     Level,
     ListenerContext,
+    Need,
     Plan,
     Recogniser,
     SpanScore,
     StopReason,
+    Style,
     Trace,
     VendorRef,
     span_rate,
 )
 from voice_ai.analysis.spans import measure_span
 from voice_ai.audio import read_wav, write_wav
+from voice_ai.bench.data import DATA_DIR, BenchItem
 from voice_ai.cache.store import OFFLINE_PROVIDERS, CacheDamaged, CacheStore
 from voice_ai.channel.sim import PRESETS, ChannelSpec, simulate
 from voice_ai.contracts.models import Timing, Utterance
@@ -63,8 +68,11 @@ from voice_ai.quality.loudness import normalise_loudness
 from voice_ai.text.entities import match
 
 UNSCORED = "not scored yet"
-# The texts of every benchmark run were made in style v1, and its audio is cached under them.
-STYLE = "v1"
+# The texts of the runs on data/bench were made in style v1, and their audio is cached under them.
+STYLE: Style = "v1"
+ROOT = Path(__file__).resolve().parents[3]
+# The voice a run is filed under when each line has its own; `record["line"]` has the real one.
+BY_LINE = "by-line"
 CONDITION_ORDER = list(Condition)
 _OPEN_LOOP = {Condition.level1: Level.text, Condition.level2: Level.native, Condition.level3: Level.warp}
 # The judge's line is not the loop's: other noise, and a seed per utterance (design, section 7).
@@ -80,6 +88,80 @@ _ACCOUNT = ("401:", "402:", "403:", "429:")  # bad key, no credit, rate limit: n
 
 class NotRun(RuntimeError):
     """A condition could not be run as designed. Nothing is recorded for it, so a rerun tries again."""
+
+
+class LineCondition(StrEnum):
+    """Lines a clip is only judged through. Audio is not made for them: the loop and the targets know no such
+    line, so they are not in `Channel`."""
+
+    phone_bad = "phone_bad"
+    phone_quiet = "phone_quiet"
+
+
+def line_condition(name: str) -> Channel | LineCondition:
+    known = {c.value: c for kind in (Channel, LineCondition) for c in kind}
+    if name not in known:
+        raise ValueError(f"unknown channel {str(name)!r}; choose from {', '.join(known)}")
+    return known[name]
+
+
+class RunRow(BenchRow):
+    channel: Channel | LineCondition
+
+
+@dataclass(frozen=True)
+class Line:
+    """The narrator and vendor speed of one line, the same in every condition. None: the run's voice; no speed
+    sent."""
+
+    voice: str | None = None
+    speed: float | None = None
+    speed_param: str | None = None  # the vendor's name for it
+
+
+def load_lines(folder: Path, language: str) -> list[BenchItem]:
+    """One language of a set in the form of data/bench, with its tags."""
+    path = Path(folder) / f"{language.split('-')[0]}.jsonl"
+    if not path.exists():
+        raise ValueError(f"{folder} has no {path.name}")
+    return [BenchItem.model_validate_json(x) for x in path.read_text("utf-8").split("\n") if x.strip()]
+
+
+def folder_name(folder: Path) -> str:
+    """How run.json names a data folder: from the repo root where it is inside it."""
+    folder = Path(folder).resolve()
+    return folder.relative_to(ROOT).as_posix() if folder.is_relative_to(ROOT) else str(folder)
+
+
+def _tag(item: Utterance, name: str) -> str:
+    found = [t.partition(":")[2] for t in getattr(item, "tags", []) if t.startswith(f"{name}:")]
+    if len(found) != 1:
+        raise ValueError(f"{item.id} should have one {name!r} tag, not {len(found)}: the wrong data folder?")
+    return found[0]
+
+
+def _line_settings(
+    items: Iterable[Utterance], vendor: VendorRef, caps: Any, voices: dict[str, list[str]], speeds: bool
+) -> dict[str, Line]:
+    """What each line's `voice:N` and `pace:X` tags ask for, checked before anything is bought."""
+    out = {}
+    for item in items:
+        voice = speed = param = None
+        if voices:
+            slot, named = _tag(item, "voice"), voices.get(item.language, [])
+            if not (slot.isdigit() and 1 <= int(slot) <= len(named)):
+                raise ValueError(f"{item.id} wants voice {slot} of {item.language}: {len(named)} are named")
+            voice = named[int(slot) - 1]
+        if speeds:
+            speed = float(_tag(item, "pace"))
+            row = caps.lookup(vendor.provider, vendor.model, voice or vendor.voice, Need.request_pace)
+            param = row.native
+            if param is None:
+                raise ValueError(f"{vendor.provider} {vendor.model} has no speed setting")
+            if not (math.isfinite(speed) and (row.lo or 0) <= speed <= (row.hi or math.inf)):
+                raise ValueError(f"{item.id} wants speed {speed}; {vendor.model} takes {row.lo} to {row.hi}")
+        out[item.id] = Line(voice, speed, param)
+    return out
 
 
 def _setup_failure(trace: Trace) -> str | None:
@@ -145,7 +227,7 @@ def _append(path: Path, records: list[dict[str, Any]]) -> None:
 
 
 def load_rows(run_dir: Path) -> list[BenchRow]:
-    return [BenchRow.model_validate(r) for r in read_jsonl(Path(run_dir) / "rows.jsonl")]
+    return [RunRow.model_validate(r) for r in read_jsonl(Path(run_dir) / "rows.jsonl")]
 
 
 def save_rows(run_dir: Path, rows: list[BenchRow]) -> None:
@@ -197,7 +279,7 @@ def refuse_same(scorer_name: str, scorer_models: Iterable[str | None], loops: li
             raise ValueError(f"the scorer runs {mine}, the model of the loop's recogniser {loop['name']!r}")
 
 
-def scoring_spec(channel: Channel, utterance_id: str) -> ChannelSpec:
+def scoring_spec(channel: Channel | LineCondition, utterance_id: str) -> ChannelSpec:
     """The channel a clip is judged through. Its seed follows the utterance alone: conditions stay paired."""
     spec = PRESETS[channel.value]
     seed = 1 + int(_digest(utterance_id)[:7], 16)
@@ -235,7 +317,7 @@ def _score(
     how = {"strict": True} if strict else {}
     found = match(row.kind, value, first.heard_text, row.language, **how)
     in_all = match(row.kind, value, full.heard_text, row.language, **how).found
-    return BenchRow.model_validate(
+    return RunRow.model_validate(
         row.model_dump()
         | {
             "correct": row.handled and found.found,
@@ -351,13 +433,22 @@ class _Job:
     adaptive_start: Level = Level.default
     text_only: bool = False
     when_no_rephrase: str = "stop"
+    style: Style = STYLE
+    lines: dict[str, Line] | None = None
+
+    def _line(self, utterance: Utterance) -> Line:
+        return (self.lines or {}).get(utterance.id, Line())
+
+    def _who(self, utterance: Utterance, vendor: VendorRef) -> dict[str, str]:
+        voice = self._line(utterance).voice or vendor.voice
+        return {"provider": vendor.provider, "model": vendor.model, "voice": voice}
 
     def open_loop(
         self, utterance: Utterance, vendor: VendorRef, condition: Condition, baseline_s: float | None,
         out_dir: Path,
     ) -> tuple[Trace, Timing | None]:
         """One level applied once, with no checks. Level 3 warps the level 1 reading."""
-        who = {"provider": vendor.provider, "model": vendor.model, "voice": vendor.voice}
+        who, line = self._who(utterance, vendor), self._line(utterance)
         attempts: list[Attempt] = []
         friction = []
         previous = None
@@ -367,13 +458,25 @@ class _Job:
         for level in levels:
             plan = self.engine.make_plan(
                 utterance, self.context, level, self.caps, **who,
-                baseline_s=None if level is Level.default else baseline_s, style=STYLE,
+                baseline_s=None if level is Level.default else baseline_s, style=self.style,
             )
+            sent = plan
+            if line.speed not in (None, 1.0):
+                # The line's speed belongs to the request, in both arms alike: it is no lever of the plan. A
+                # plan of level 0 or 1 refuses a parameter, so the request goes out as level 2 and the attempt
+                # keeps the plan it was made from. 1.0 is the vendor's default, so nothing is sent.
+                sent = plan.model_copy(
+                    update={"level": Level.native, "params": {line.speed_param: line.speed}}
+                )
             attempt, timing, events = self.engine.realise(
-                plan, utterance, **who, caps=self.caps, attempt_index=len(attempts), out_dir=out_dir,
+                sent, utterance, **who, caps=self.caps, attempt_index=len(attempts), out_dir=out_dir,
                 store=self.store, guard=self.guard, previous=previous,
             )
+            if sent is not plan:
+                attempt = attempt.model_copy(update={"plan": plan})
             attempts.append(attempt)
+            if line.voice:  # filed under the run's voice, as its rows are, so that the report finds them
+                events = [e.model_copy(update={"voice": vendor.voice}) for e in events]
             friction += events
             previous = (attempt, timing)
             if attempt.audio_path is None:
@@ -390,7 +493,7 @@ class _Job:
         self, utterance: Utterance, vendor: VendorRef, condition: Condition, baseline_s: float | None,
         out_dir: Path,
     ) -> Trace:
-        who = {"provider": vendor.provider, "model": vendor.model, "voice": vendor.voice}
+        who = self._who(utterance, vendor)
         only, context, budget = None, self.context, self.budget
         if condition is Condition.adaptive and self.adaptive_start is Level.text:
             # `slow_pace` is the loop's own way to start a rung up. It changes no level 1 text or parameter.
@@ -403,13 +506,13 @@ class _Job:
             how = {} if _timing_gates(self.text_only, self.adaptive_start) else {"slow_pace": True}
             only = self.engine.make_plan(
                 utterance, self.context.model_copy(update=how), self.redraw_level, self.caps, **who,
-                baseline_s=baseline_s, style=STYLE,
+                baseline_s=baseline_s, style=self.style,
             )
         return self.engine.adapt(
             utterance, context, **who, caps=self.caps, recogniser=self.loop_recogniser,
             budget=budget, out_dir=out_dir, store=self.store, guard=self.guard, only_plan=only,
             on_readback_miss=self.on_miss, max_level=Level.text if self.text_only else None,
-            when_no_rephrase=self.when_no_rephrase, style=STYLE,
+            when_no_rephrase=self.when_no_rephrase, style=self.style,
         ).trace
 
     def unit(
@@ -424,6 +527,11 @@ class _Job:
             "repeat_start_s": None, "duration_s": None, "say_twice": False,
             "simulated": _from_simulation(vendor.provider, condition, [_identity(self.loop_recogniser)]),
         }
+        if self.lines is not None:
+            line = self._line(utterance)
+            record["line"] = {
+                "voice": line.voice or vendor.voice, "speed": line.speed, "param": line.speed_param,
+            }
         out_dir = self.run_dir / "work" / name
         try:
             return self._record(record, utterance, vendor, condition, baseline_s, out_dir, name)
@@ -506,7 +614,9 @@ def _write_flac(path: Path, audio: np.ndarray, sr: int) -> None:
     os.replace(tmp, path)
 
 
-def _make_clip(record: dict[str, Any], utterance: Utterance, channel: Channel) -> dict[str, Any]:
+def _make_clip(
+    record: dict[str, Any], utterance: Utterance, channel: Channel | LineCondition
+) -> dict[str, Any]:
     cid = clip_id(utterance.id, record["provider"], record["model"], record["voice"], record["condition"],
                   channel.value)
     return {
@@ -523,7 +633,7 @@ def clip_audio(run_dir: Path, clip: dict[str, Any], first: bool = False) -> tupl
     """A clip as the judge hears it: the finished audio through its channel. `first`: the first reading alone,
     where there is a second."""
     audio, sr = read_wav(Path(run_dir) / clip["source"])
-    heard, rate = simulate(audio, sr, scoring_spec(Channel(clip["channel"]), clip["utterance_id"]))
+    heard, rate = simulate(audio, sr, scoring_spec(line_condition(clip["channel"]), clip["utterance_id"]))
     if first and clip["first_s"] is not None:  # the simulator removes its own delay: the same time cuts
         heard = heard[: round(clip["first_s"] * rate)]
     return heard, rate
@@ -544,7 +654,7 @@ def _possible(conditions: list[Condition], vendor: VendorRef, redraw_level: Leve
 def run_bench(
     items: list[Utterance],
     vendors: list[VendorRef],
-    channels: list[Channel],
+    channels: list[Channel | LineCondition],
     conditions: list[Condition],
     loop_recogniser: Recogniser,
     scorer: Recogniser | None,
@@ -563,6 +673,10 @@ def run_bench(
     length_cap: float | None = None,
     text_only: bool = False,
     when_no_rephrase: str = "stop",
+    style: Style = STYLE,
+    data: Path = DATA_DIR,
+    line_voices: dict[str, list[str]] | None = None,
+    line_speeds: bool = False,
     progress: Callable[[str], None] | None = None,
 ) -> Path:
     """Run what is missing from `out_dir` and return it. With `scorer=None` rows are left unscored.
@@ -584,6 +698,12 @@ def run_bench(
 
     Audio is made once per vendor, condition and utterance, with the targets of `synth_channel`
     (`phone_noisy` when it is one of the channels), then judged through every channel.
+
+    `style` is how level 1 and above word a value; `data` only names the folder the items came from.
+    `line_voices` (language -> the names of voice slots 1, 2, ...) and `line_speeds` take the narrator and the
+    vendor's speed from each item's `voice:N` and `pace:X` tags, the same in every condition. With line voices
+    the rows are filed under the voice "by-line". Speeds are for level0 and level1 only, and are the one
+    delivery setting `text_only` lets through: items without the tag (data/bench has none) are refused.
     """
     if split not in ("dev", "test"):
         raise ValueError(f"split must be dev or test, not {split!r}")
@@ -600,34 +720,51 @@ def run_bench(
     loop = _identity(loop_recogniser)
     if scorer is not None:
         refuse_same(scorer.name, [getattr(scorer, "model", None)], [loop])
-    channels = [Channel(c) for c in channels]
+    channels = [line_condition(c) for c in channels]
     conditions = sorted({Condition(c) for c in conditions}, key=CONDITION_ORDER.index)
+    if style not in get_args(Style):
+        raise ValueError(f"style is one of {', '.join(get_args(Style))}, not {style!r}")
+    caps = _engine().load_capabilities() if caps is None else caps
+    lines = None
+    if line_voices or line_speeds:
+        if len(vendors) != 1:
+            raise ValueError("voices and speeds from the lines go with one vendor a run")
+        if line_voices and vendors[0].voice != "default":
+            raise ValueError(f"the voice is given twice: {vendors[0].voice}, and one for each line")
+        if line_speeds and not set(conditions) <= {Condition.level0, Condition.level1}:
+            raise ValueError("speeds from the lines go with level0 and level1 only")
+        lines = _line_settings(items, vendors[0], caps, line_voices or {}, line_speeds)
+        if line_voices:
+            vendors = [vendors[0].model_copy(update={"voice": BY_LINE})]
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    synth_channel = synth_channel or (
-        Channel.phone_noisy if Channel.phone_noisy in channels else channels[0]
-    )
+    if synth_channel is None:
+        made_for = [c for c in channels if isinstance(c, Channel)] or [Channel.phone]
+        synth_channel = Channel.phone_noisy if Channel.phone_noisy in made_for else made_for[0]
     budget = budget or Budget()
     from voice_ai.adapt.policy import readback_setting
 
     on_miss = readback_setting()  # config/adapt_targets.yaml; one run uses one
 
     meta_path = out_dir / "run.json"
-    meta = load_meta(out_dir) if meta_path.exists() else {
+    source = {"style": style, "data": folder_name(data), "line_voices": line_voices or {},
+              "line_speeds": line_speeds}
+    meta = load_meta(out_dir) if meta_path.exists() else source | {
         "run_id": uuid.uuid4().hex[:10], "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
         "budget": budget.model_dump(), "loop_recognisers": [], "on_readback_miss": on_miss,
         "adaptive_start": int(adaptive_start), "length_cap": length_cap, "text_only": text_only,
         "when_no_rephrase": when_no_rephrase, "timing_gates": _timing_gates(text_only, adaptive_start),
     }
-    fixed = {"split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
+    fixed = source | {"split": split, "synth_channel": synth_channel.value, "redraw_level": int(redraw_level),
              "budget": budget.model_dump(), "on_readback_miss": on_miss,
              "adaptive_start": int(adaptive_start), "length_cap": length_cap, "text_only": text_only,
              "when_no_rephrase": when_no_rephrase,
              "timing_gates": _timing_gates(text_only, adaptive_start)}
     meta.setdefault("on_readback_miss", "slow")  # a folder from before the setting existed slowed on a miss
     meta = {"adaptive_start": 0, "length_cap": listener.max_length_ratio, "text_only": False,
-            "when_no_rephrase": "stop", "timing_gates": True} | meta
+            "when_no_rephrase": "stop", "timing_gates": True, "style": STYLE, "data": folder_name(DATA_DIR),
+            "line_voices": {}, "line_speeds": False} | meta
     for key, value in fixed.items():
         if meta[key] != value:
             raise ValueError(f"{out_dir} was run with {key}={meta[key]!r}, not {value!r}; use another folder")
@@ -653,8 +790,7 @@ def run_bench(
     job = _Job(
         engine, out_dir, ListenerContext(channel=synth_channel, max_length_ratio=length_cap), budget,
         redraw_level, loop_recogniser,
-        engine.load_capabilities() if caps is None else caps, store, guard, keep_failures,
-        on_miss, adaptive_start, text_only, when_no_rephrase,
+        caps, store, guard, keep_failures, on_miss, adaptive_start, text_only, when_no_rephrase, style, lines,
     )
 
     mixed = [v.provider for v in vendors if v.provider not in OFFLINE_PROVIDERS]
@@ -707,7 +843,7 @@ def run_bench(
                     if simulated is None:
                         simulated = _from_simulation(vendor.provider, condition, [loop])
                     batch = [
-                        BenchRow(
+                        RunRow(
                             run_id=meta["run_id"], utterance_id=utterance.id, language=utterance.language,
                             scenario=utterance.scenario, **vendor.model_dump(), channel=channel,
                             condition=condition, span_index=i, kind=span.kind,
@@ -925,7 +1061,7 @@ def score_panel(run_dir: Path, judged: list[Path]) -> dict[str, int]:
         def majority(field: str, given: dict = given, seats_here: int = len(votes)) -> bool:
             return 2 * sum(getattr(v, field) is True for v in given.values()) > seats_here
 
-        out.append(BenchRow.model_validate(row.model_dump() | {
+        out.append(RunRow.model_validate(row.model_dump() | {
             "correct": majority("correct"), "correct_full": majority("correct_full"),
             "transcript": " / ".join(f"{n}: {v.transcript if v else '(no answer)'}"
                                      for n, v in votes.items()),
@@ -948,7 +1084,7 @@ def score_panel(run_dir: Path, judged: list[Path]) -> dict[str, int]:
 def ceiling(
     items: list[Utterance], vendor: VendorRef, conditions: list[Condition], *, max_attempts: int = 5,
     redraw_level: Level = Level.text, synth_channel: Channel = Channel.phone_noisy, caps: Any = None,
-    adaptive_start: Level = Level.default,
+    adaptive_start: Level = Level.default, style: Style = STYLE,
 ) -> dict[str, float]:
     """The most a run into an empty cache can bill, from the plans the policy makes. No vendor is called.
 
@@ -966,7 +1102,7 @@ def ceiling(
         def plan(level: Level, say_twice: int | None = None, form: int = 0, u: Utterance = u) -> str:
             forms = dict.fromkeys(range(len(u.spans)), form)
             return engine.make_plan(
-                u, context, level, caps, **who, say_twice=say_twice, forms=forms, style=STYLE
+                u, context, level, caps, **who, say_twice=say_twice, forms=forms, style=style
             ).text
 
         texts = {level: plan(level) for level in Level}

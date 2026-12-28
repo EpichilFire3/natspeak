@@ -50,7 +50,7 @@ from voice_ai.adapt.report import (
 )
 from voice_ai.adapt.sim import MockRecogniser
 from voice_ai.audio import write_wav
-from voice_ai.bench.data import load
+from voice_ai.bench.data import LANGUAGES, BenchItem, load
 from voice_ai.cli import app
 from voice_ai.contracts import CriticalSpan, SynthStatus, Utterance
 from voice_ai.stt.base import Transcript
@@ -740,3 +740,167 @@ def test_the_report_puts_costs_on_one_basis_and_counts_unanswered_clips(tmp_path
     assert "Making it costs INR 1.00 for 2 utterances" in text and "leave out 2 utterances" in text
     assert "| b | acme v1 | adaptive | 0.0% (0/4) [0.0, 49.0] | 4 |" in text
     assert "`adaptive` 2, `redraw` 2" in text and "differs in 0 utterances" in text
+
+
+# ---------------------------------------------------------------- the generated set: data/evalset
+
+EVALSET = Path(__file__).resolve().parents[2] / "data" / "evalset"
+SYNTHETIC = VendorRef(provider="synthetic", model="synthetic-v1")
+TWO_ARMS = [Condition.level0, Condition.level1]
+QUIET, BAD = bench_run.LineCondition.phone_quiet, bench_run.LineCondition.phone_bad
+
+
+def tagged(uid: str, *tags: str) -> BenchItem:
+    return BenchItem(**utterance(uid).model_dump(), tags=list(tags))
+
+
+def test_the_generated_set_loads_with_its_tags():
+    items = [u for language in LANGUAGES for u in bench_run.load_lines(EVALSET, language)]
+    assert (len(items), sum(len(u.spans) for u in items)) == (672, 1600)
+    voices = {language: ["a", "b", "c", "d"] for language in LANGUAGES}
+    from voice_ai.adapt.capabilities import load_capabilities
+
+    flash = VendorRef(provider="sarvam", model="bulbul:v4-flash")
+    lines = bench_run._line_settings(items, flash, load_capabilities(), voices, True)
+    assert {(x.voice, x.speed) for x in lines.values()} == {(v, s) for v in "abcd" for s in (0.7, 1.0, 1.3)}
+    assert {x.speed_param for x in lines.values()} == {"pace"}
+    with pytest.raises(ValueError, match="no hi.jsonl"):
+        bench_run.load_lines(EVALSET.parent, "hi-IN")
+
+
+def test_the_bad_and_the_quiet_line_are_judged_and_reported(tmp_path, engine):
+    lines = ["phone", "phone_bad", QUIET]  # by name or by member
+    out = run(tmp_path / "run", Scripted(), conditions=TWO_ARMS, channels=lines, items=1)
+    rows = load_rows(out)
+    assert {r.channel for r in rows} == {Channel.phone, BAD, QUIET} and all(r.correct for r in rows)
+    clips = {c["channel"]: clip_audio(out, c)[0] for c in load_clips(out).values()
+             if c["condition"] == "level0"}
+    level = {name: np.sqrt(np.mean(x**2)) for name, x in clips.items()}
+    assert level["phone_quiet"] == pytest.approx(level["phone"] / 10, rel=0.05)
+    assert (clips["phone_bad"] == 0).mean() > 0.02  # the lost packets
+    assert "phone_quiet" in write_report(out, out / "report").read_text("utf-8")
+    # Audio is never made for them, and an unknown name says which there are.
+    only_bad = run(tmp_path / "bad", conditions=TWO_ARMS, channels=[BAD], items=1)
+    assert bench_run.load_meta(only_bad)["synth_channel"] == "phone"
+    with pytest.raises(ValueError, match="phone_quiet"):
+        run(tmp_path / "x", channels=["phone_lost"])
+
+
+def test_the_style_is_the_runs_and_a_folder_keeps_to_one(tmp_path):
+    items = bench_run.load_lines(EVALSET, "hi-IN")[:1]
+    asked = dict(items=items, vendors=[SYNTHETIC], channels=[Channel.phone], conditions=TWO_ARMS,
+                 loop_recogniser=MockRecogniser("mock"), scorer=None, out_dir=tmp_path, data=EVALSET)
+    run_bench(**asked, style="v3")
+    plans = [r["trace"]["attempts"][0]["plan"] for r in bench_run.read_jsonl(tmp_path / "traces.jsonl")]
+    assert plans[0]["text"] == items[0].text and plans[1]["style"] == "v3"
+    meta = bench_run.load_meta(tmp_path)
+    assert (meta["style"], meta["data"]) == ("v3", "data/evalset")
+    with pytest.raises(ValueError, match="style='v3'"):
+        run_bench(**asked)
+    with pytest.raises(ValueError, match="data="):
+        run_bench(**asked | {"data": bench_run.DATA_DIR}, style="v3")
+    with pytest.raises(ValueError, match="style is one of"):
+        run_bench(**asked, style="v9")
+
+
+def test_a_folder_from_before_these_options_reads_as_style_v1_on_data_bench(tmp_path, engine):
+    run(tmp_path, conditions=TWO_ARMS, items=1)
+    path = tmp_path / "run.json"
+    new = {"style", "data", "line_voices", "line_speeds"}
+    path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k not in new}))
+    run(tmp_path, conditions=TWO_ARMS, items=2)
+    assert len(load_rows(tmp_path)) == 2 * 2 * 3 * 2
+    assert not any("line" in r for r in bench_run.read_jsonl(tmp_path / "traces.jsonl"))
+    with pytest.raises(ValueError, match="style='v1'"):
+        run(tmp_path, conditions=TWO_ARMS, style="v3")
+
+
+def test_voice_and_speed_come_from_the_tags_and_are_the_same_in_both_arms(tmp_path, monkeypatch):
+    from voice_ai.adapt import realise as realiser
+
+    sent = []
+    real = realiser.cached_synth
+
+    def spy(provider, req, *a):
+        sent.append((req.voice, req.params, req.text))
+        return real(provider, req, *a)
+
+    monkeypatch.setattr(realiser, "cached_synth", spy)
+    items = [tagged("u0", "voice:2", "pace:0.7"), tagged("u1", "voice:1", "pace:1.0")]
+    how = dict(line_voices={"en-IN": ["asha", "ravi"]}, line_speeds=True, text_only=True)
+    asked = (items, [SYNTHETIC], [Channel.phone], TWO_ARMS, MockRecogniser("mock"), None, tmp_path)
+    out = run_bench(*asked, **how)
+    assert [s[:2] for s in sent] == [("ravi", {"pace": 0.7})] * 2 + [("asha", {})] * 2
+    assert sent[0][2] != sent[1][2]  # only the words differ between the arms
+    records = bench_run.read_jsonl(out / "traces.jsonl")
+    assert records[0]["line"] == {"voice": "ravi", "speed": 0.7, "param": "pace"}
+    assert {r["voice"] for r in records} == {"by-line"} == {r.voice for r in load_rows(out)}
+    assert [r["trace"]["voice"] for r in records] == ["ravi", "ravi", "asha", "asha"]
+    assert bench_run.delivery_levers(out) == []  # the plans themselves still ask for words only
+    slow, plain = (r["duration_s"] for r in records if r["condition"] == "level0")
+    assert slow > 1.2 * plain
+    made = len(sent)
+    run_bench(*asked, **how)
+    assert len(sent) == made
+    with pytest.raises(ValueError, match="line_speeds=True"):
+        run_bench(*asked, **how | {"line_speeds": False})
+    write_report(out, out / "report", allow_unscored=True)
+    text = (out / "report" / "report.md").read_text("utf-8")
+    assert "en-IN asha, ravi" in text and "synthetic-v1 (by-line)" in text
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"items": [tagged("u0", "voice:1")]}, "one 'pace' tag"),
+    ({"items": [utterance("u0")]}, "one 'voice' tag"),
+    ({"items": [tagged("u0", "voice:3", "pace:1.0")]}, "wants voice 3"),
+    ({"items": [tagged("u0", "voice:1", "pace:2.5")]}, "takes 0.5 to 2.0"),
+    ({"conditions": [Condition.level0, Condition.redraw]}, "level0 and level1 only"),
+    ({"conditions": [Condition.level2]}, "level0 and level1 only"),
+    ({"vendors": [SYNTHETIC, SYNTHETIC]}, "one vendor"),
+    ({"vendors": [SYNTHETIC.model_copy(update={"voice": "x"})]}, "given twice"),
+])  # fmt: skip
+def test_line_settings_that_cannot_be_kept_are_refused_before_anything_is_made(tmp_path, change, why):
+    asked = dict(items=[tagged("u0", "voice:1", "pace:0.7")], vendors=[SYNTHETIC], channels=[Channel.phone],
+                 conditions=TWO_ARMS, loop_recogniser=MockRecogniser("mock"), scorer=None,
+                 out_dir=tmp_path / "run", line_voices={"en-IN": ["a", "b"]}, line_speeds=True)
+    with pytest.raises(ValueError, match=why):
+        run_bench(**asked | change)
+    assert not (tmp_path / "run").exists()
+
+
+def test_the_benchmark_set_has_no_speeds_to_take(tmp_path):
+    cli = CliRunner()
+    args = ["bench", "run", "-o", str(tmp_path / "run"), "--n", "1", "--condition", "level0", "--text-only"]
+    done = cli.invoke(app, [*args, "--line-speed", "--data", str(bench_run.DATA_DIR)])
+    assert done.exit_code == 1 and "one 'pace' tag" in done.output
+
+
+def test_cli_runs_and_prices_the_generated_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("KIT_CACHE_MODE", "replay")
+    cli = CliRunner()
+    arms = ["--condition", "level0", "--condition", "level1", "--synth-channel", "phone", "--style", "v3",
+            "--data", str(EVALSET)]
+
+    def invoke(*argv, code=0):
+        done = cli.invoke(app, ["bench", *argv])
+        assert done.exit_code == code, done.output
+        return done.output
+
+    picked = ["--line", "ev-hi-0005", "--line", "ev-en-0002"]
+    out = tmp_path / "run"
+    invoke("run", "-o", str(out), *arms, *picked, "--channel", "phone", "--channel", "phone_quiet",
+           "--text-only", "--line-speed", "--line-voice", "hi-IN=a,b,c,d", "--line-voice", "en-IN=e,f,g,h")
+    records = bench_run.read_jsonl(out / "traces.jsonl")
+    tagged_pace = {}  # the speed each line's own "pace:" tag asks for, read from the set (it is regenerated)
+    for name in ("hi", "en"):
+        for row in bench_run.read_jsonl(EVALSET / f"{name}.jsonl"):
+            pace = next(t for t in row["tags"] if t.startswith("pace:"))
+            tagged_pace[row["id"]] = float(pace.split(":")[1])
+    assert [(r["utterance_id"], r["line"]["speed"]) for r in records] == [
+        (i, tagged_pace[i]) for i in ("ev-hi-0005", "ev-hi-0005", "ev-en-0002", "ev-en-0002")]
+    chars = sum(len(r["trace"]["attempts"][0]["plan"]["text"]) for r in records)
+    priced = invoke("ceiling", "--vendor", "sarvam:bulbul:v4-flash", *arms, *picked)
+    assert f"speech: {chars} characters, INR {chars * 20 / 10000:.2f}" in priced and "0 clips" in priced
+    assert "no such line" in invoke("run", "-o", str(out), *arms, "--line", "ev-xx-1", code=1)
+    assert "leave out --data" in invoke("run", "-o", str(out), *arms, "--dev", code=1)
+    assert "once a language" in invoke("run", "-o", str(out), *arms, "--line-voice", "hi-IN=a,,b", code=1)
