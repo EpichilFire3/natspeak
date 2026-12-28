@@ -14,7 +14,6 @@ from voice_ai.contracts import SynthResult, SynthStatus
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK, SITE = ROOT / "site/check", ROOT / "site/wording"
-PAGE = ("index.html", "style.css", "app.js")
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 
@@ -151,8 +150,11 @@ def test_nothing_is_sent_in_replay_or_over_the_ceiling(tmp_path):
 
 @pytest.mark.skipif(not (SITE / "key.json").exists(), reason="site/wording is not built")
 def test_the_built_page_is_the_by_ear_page_with_its_own_clips():
-    for name in PAGE:
+    for name in ("style.css", "app.js"):
         assert (SITE / name).read_bytes() == (CHECK / name).read_bytes(), name
+    html = (SITE / "index.html").read_text(encoding="utf-8")
+    assert html == build.page_html()  # the by-ear page but for the scorer it names
+    assert "python scripts/score_wording.py /mnt/c/" in html and "score_check" not in html
     manifest, key = manifest_of(SITE), json.loads((SITE / "key.json").read_text(encoding="utf-8"))
     assert manifest["build"] == key["build"]
     count = {lang: len(one["trials"]) for lang, one in manifest["sets"].items()}

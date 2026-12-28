@@ -9,7 +9,8 @@ this script from normalize(text, language, style="v3"). One plain request a line
 defaults, no delivery lever, no read-back, no phone line. Clips come through the kit's cache, so a second run
 costs nothing and gives the same files (KIT_CACHE_MODE=replay, the default, never calls the vendor). To make
 clips, set KIT_CACHE_MODE=record and the caps that --texts prints. Any refusal stops the run; nothing is sent
-twice. The page (index.html, style.css, app.js) is a copy of site/check/.
+twice. The page (index.html, style.css, app.js) is a copy of site/check/, but its last screen names
+score_wording.py, the scorer of this page.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from build_check import PAGE, to_mp3  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 LINES = ROOT / "out/house-style/lines.json"
 SITE, OUT = ROOT / "site/check", ROOT / "site/wording"
+CHECK_SCORER, SCORER = "scripts/score_check.py", "scripts/score_wording.py"
 PROVIDER, MODEL = "sarvam", "bulbul:v4-flash"
 LANGS = ("hi", "mr", "gu", "en")
 SEED = 20261227
@@ -82,6 +84,14 @@ def order(lines: list[dict], lang: str) -> list[dict]:
     return mine
 
 
+def page_html() -> str:
+    """The by-ear page with this page's own scorer in the command on its last screen."""
+    html = (SITE / "index.html").read_text(encoding="utf-8")
+    if html.count(CHECK_SCORER) != 1:
+        raise SystemExit(f"{SITE}/index.html does not name {CHECK_SCORER} exactly once")
+    return html.replace(CHECK_SCORER, SCORER)
+
+
 def write_page(lines: list[dict], audio: dict[str, Path], out: Path) -> str:
     """The page folder, from the vendor's audio of every line. Returns the build."""
     import soundfile as sf
@@ -90,6 +100,7 @@ def write_page(lines: list[dict], audio: dict[str, Path], out: Path) -> str:
     (out / "clips").mkdir(parents=True)
     for name in PAGE:
         shutil.copyfile(SITE / name, out / name)
+    (out / "index.html").write_text(page_html(), encoding="utf-8")
     stamp, sets, trials = hashlib.sha256(), {}, {}
     for lang in LANGS:
         shown, seconds = [], 0.0
