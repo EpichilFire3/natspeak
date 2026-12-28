@@ -1,6 +1,7 @@
-"""The scoring matcher must find every value the house style says, or a later score undercounts it.
+"""The scoring matcher must find every value that natural speech (style v3) says, or a later score undercounts
+it.
 
-The wordings themselves are in test_house_style.py. Here each value is said in style v3 and looked for with
+The wordings themselves are in test_natural_speech.py. Here each value is said in style v3 and looked for with
 `strict=True`, the rule the scores use.
 """
 
@@ -86,7 +87,9 @@ def test_the_matcher_finds_a_value_said_twice(kind, written, value, language):
 
 # The matcher wants "$" on a value in dollars.
 @pytest.mark.parametrize("language", LANGUAGES)
-@pytest.mark.parametrize("written, value", [("$1,250.54", "$1250.54"), ("$500", "$500")])
+@pytest.mark.parametrize("written, value", [
+    ("$1,250.54", "$1250.54"), ("$500", "$500"), ("$1.5 trillion", "$1500000000000"),
+])
 def test_the_matcher_finds_dollars(written, value, language):
     said = normalize(written, language, style="v3").text
     assert match("amount", value, said, language, strict=True).found, said

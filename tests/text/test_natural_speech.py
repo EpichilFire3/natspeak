@@ -1,6 +1,6 @@
-"""The house style (style v3): how each kind of value is said, rule by rule.
+"""Natural speech (style v3): how each kind of value is said, rule by rule.
 
-The rules are the table in docs/house-style.md, in its order, with the
+The rules are the table in docs/natural-speech.md, in its order, with the
 answers of 28 Dec. Each is quoted above its cases. A case is (language, what is written, what is said).
 
 Style v3 is what the kit does when no style is named, so no call here names one.
@@ -161,6 +161,17 @@ def test_amount_with_a_magnitude_is_expanded(language, written, value, said):
     (EN, "$1.5 million", "1500000", "one and a half million dollars"),
     (EN, "$1,250,000", "1250000", "one and a quarter million dollars"),
     (EN, "$2.5 billion", "2500000000", "two and a half billion dollars"),
+    # added on 29 Dec: a trillion, which the other languages count as a lakh crore, like a million as ten lakh
+    (EN, "$1.5 trillion", "1500000000000", "one and a half trillion dollars"),
+    (EN, "$2 trillion", "2000000000000", "two trillion dollars"),
+    (EN, "$1.2 trillion", "1200000000000", "one trillion two hundred billion dollars"),
+    (EN, "1.5 trillion dollars", "1500000000000", "one and a half trillion dollars"),
+    (HI, "$1.5 ट्रिलियन", "1500000000000", "डेढ़ लाख करोड़ डॉलर"),
+    (HI, "$1.5 trillion", "1500000000000", "डेढ़ लाख करोड़ डॉलर"),
+    (MR, "$1.5 ट्रिलियन", "1500000000000", "दीड लाख कोटी डॉलर"),
+    (GU, "$1.5 ટ્રિલિયન", "1500000000000", "દોઢ લાખ કરોડ ડૉલર"),
+    (HI, "$1.5 बिलियन", "1500000000", "डेढ़ सौ करोड़ डॉलर"),
+    (HI, "$1.5 मिलियन", "1500000", "पंद्रह लाख डॉलर"),
 ])  # fmt: skip
 def test_amount_half_words(language, written, value, said):
     assert free(written, language) == said
@@ -380,6 +391,8 @@ def test_amount_three_decimals_use_point(language, written, value, said):
     (HI, "₹1500-2000 करोड़", "डेढ़ हज़ार से दो हज़ार करोड़ रुपये"),
     (HI, "₹1.5-2.5 लाख करोड़", "डेढ़ से ढाई लाख करोड़ रुपये"),
     (EN, "₹1-2 lakh crore", "one to two lakh crore rupees"),
+    (EN, "$1-2 trillion", "one to two trillion dollars"),
+    (HI, "$1-2 ट्रिलियन", "एक से दो लाख करोड़ डॉलर"),
     (EN, "₹100-150 lakh", "one to one and a half crore rupees"),
     (EN, "5 kg-10 kg", "five to ten kg"),
     (EN, "5KG-10KG", "five to ten KG"),
@@ -424,17 +437,17 @@ def test_range(language, written, said):
     (EN, "January 10-12, 2027", "tenth to twelfth January twenty twenty seven"),
     # added on 28 Dec, 22:40: minutes
     (EN, "10:30-11:30 AM", "ten thirty to eleven thirty in the morning"),
-    (HI, "10:30-11:30 AM", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट"),
-    (MR, "10:30-11:30 AM", "सकाळी दहा वाजून तीस मिनिटे ते अकरा वाजून तीस मिनिटे"),
-    (GU, "10:30-11:30 AM", "સવારે દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટે"),
-    (HI, "10:30-11:30 बजे आएँ", "दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट आएँ"),
+    (HI, "10:30-11:30 AM", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट तक"),
+    (MR, "10:30-11:30 AM", "सकाळी दहा वाजून तीस मिनिटे ते अकरा वाजून तीस मिनिटांपर्यंत"),
+    (GU, "10:30-11:30 AM", "સવારે દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટ સુધી"),
+    (HI, "10:30-11:30 बजे आएँ", "दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट तक आएँ"),
     (MR, "10:30-11:30 वाजेपर्यंत", "दहा तीस ते अकरा तीस वाजेपर्यंत"),
-    (HI, "शाम 5:30-7:30 बजे", "शाम पाँच बजकर तीस मिनट से सात बजकर तीस मिनट"),
+    (HI, "शाम 5:30-7:30 बजे", "शाम पाँच बजकर तीस मिनट से सात बजकर तीस मिनट तक"),
     (EN, "10-11:30 AM", "ten to eleven thirty in the morning"),
-    (HI, "10-11:30 AM", "सुबह दस बजे से ग्यारह बजकर तीस मिनट"),
+    (HI, "10-11:30 AM", "सुबह दस बजे से ग्यारह बजकर तीस मिनट तक"),
     (EN, "10:30 AM-2:30 PM", "ten thirty in the morning to two thirty in the afternoon"),
-    (HI, "सुबह 10:30-दोपहर 2:30 बजे", "सुबह दस बजकर तीस मिनट से दोपहर दो बजकर तीस मिनट"),
-    (HI, "11:45 PM-12:15 AM", "रात ग्यारह बजकर पैंतालीस मिनट से बारह बजकर पंद्रह मिनट"),
+    (HI, "सुबह 10:30-दोपहर 2:30 बजे", "सुबह दस बजकर तीस मिनट से दोपहर दो बजकर तीस मिनट तक"),
+    (HI, "11:45 PM-12:15 AM", "रात ग्यारह बजकर पैंतालीस मिनट से बारह बजकर पंद्रह मिनट तक"),
     (EN, "9.30-10.30 AM", "nine thirty to ten thirty in the morning"),
     (EN, "10:30-11:30", "ten thirty to eleven thirty"),  # nothing says which half of the day
     (EN, "22:00-06:00", "ten at night to six in the morning"),
@@ -461,6 +474,103 @@ def test_range_of_hours_and_days(language, written, said):
     voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
     plan = make_plan(line, ListenerContext(), 1, *voice, style_options={"part_of_day": "text"})
     assert " ".join(plan.text.replace(",", "").split()) == said
+
+
+# 29 Dec: a range that says minutes ends with "until" (तक, पर्यंत, સુધી), or the last minutes hang in the air.
+# Not twice, and not before a word it does not go with. "दस से बारह बजे" needs none.
+@pytest.mark.parametrize("language, written, said", [
+    (HI, "सुबह 10:30-11:30 बजे आएँ", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट तक आएँ"),
+    (HI, "10:30-11:30 AM तक आएँ", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट तक आएँ"),
+    (HI, "10:30-11:30 AM के बीच आएँ", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट के बीच आएँ"),
+    (HI, "10:30-11:30 AM को आएँ", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट तक आएँ"),
+    (HI, "10:30 से 11:30 AM आएँ", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट तक आएँ"),
+    (HI, "10:30-11:30 AM में आएँ", "सुबह दस बजकर तीस मिनट से ग्यारह बजकर तीस मिनट में आएँ"),
+    (HI, "10:30-12 बजे आएँ", "दस बजकर तीस मिनट से बारह बजे तक आएँ"),
+    (HI, "10-12 बजे आएँ", "दस से बारह बजे आएँ"),
+    (MR, "10:30-11:30 AM या", "सकाळी दहा वाजून तीस मिनिटे ते अकरा वाजून तीस मिनिटांपर्यंत या"),
+    (MR, "10:30-11:30 AM पर्यंत या", "सकाळी दहा वाजून तीस मिनिटे ते अकरा वाजून तीस मिनिटांपर्यंत या"),
+    (MR, "10:30-11:30 AM दरम्यान या", "सकाळी दहा वाजून तीस मिनिटे ते अकरा वाजून तीस मिनिटांच्या दरम्यान या"),
+    (MR, "10:30-12 वाजता या", "दहा वाजून तीस मिनिटे ते बारा वाजेपर्यंत या"),
+    (GU, "10:30-11:30 AM આવો", "સવારે દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટ સુધી આવો"),
+    (GU, "10:30-11:30 AM સુધી આવો", "સવારે દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટ સુધી આવો"),
+    (GU, "10:30-11:30 AM વચ્ચે આવો", "સવારે દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટ વચ્ચે આવો"),
+    (GU, "10:30-12 વાગ્યે આવો", "દસ વાગીને ત્રીસ મિનિટ થી બાર વાગ્યા સુધી આવો"),
+    (MR, "सकाळी 10-11 पर्यंत या", "सकाळी दहा ते अकरा वाजेपर्यंत या"),  # the text's own "until"
+    (GU, "સવારે 10-11 સુધી આવો", "સવારે દસ થી અગિયાર વાગ્યા સુધી આવો"),
+    # hours with only the part of the day to mark them, before a verb
+    (HI, "शाम 5-7 आएँ", "शाम पाँच से सात बजे आएँ"),
+    (MR, "संध्याकाळी 5-7 या", "संध्याकाळी पाच ते सात वाजता या"),
+    (GU, "સાંજે 5-7 આવો", "સાંજે પાંચ થી સાત વાગ્યે આવો"),
+])  # fmt: skip
+def test_range_of_times_ends_with_until(language, written, said):
+    test_range_of_hours_and_days(language, written, said)
+
+
+# 29 Dec: the larger number may come first in money, percent and degrees, and a unit sign marks a range.
+@pytest.mark.parametrize("language, written, said", [
+    (EN, "₹700-500", "seven hundred to five hundred rupees"),
+    (HI, "₹700-500 के बीच", "सात सौ से पाँच सौ रुपये के बीच"),
+    (MR, "₹700-₹500", "सातशे ते पाचशे रुपये"),
+    (GU, "₹700-500", "સાતસો થી પાંચસો રૂપિયા"),
+    (EN, "₹700-500 per day", "seven hundred to five hundred rupees per day"),
+    (EN, "₹20-15 lakh", "twenty to fifteen lakh rupees"),
+    (EN, "₹1,600-1,200 crore", "one thousand six hundred to one thousand two hundred crore rupees"),
+    (EN, "₹90000-70000", "ninety thousand to seventy thousand rupees"),  # not a phone number
+    (EN, "12-10%", "twelve to ten percent"),
+    (EN, "10-12°C", "ten to twelve°C"),
+    (HI, "10-12°C रहेगा", "दस से बारह°C रहेगा"),
+    (MR, "10-12 °C", "दहा ते बारा °C"),
+    (GU, "12-10°C", "બાર થી દસ°C"),
+    (EN, "10°C-12°C", "ten to twelve°C"),
+    (EN, "10-12°F", "ten to twelve°F"),
+    # two bare numbers with a word that goes with a range
+    (EN, "from 9-5", "from nine to five"),
+    (EN, "open 9-5 daily", "open nine to five daily"),
+    (EN, "open 12-1", "open twelve to one"),
+    (EN, "between 10-12", "between ten to twelve"),
+    (HI, "दुकान 9-5 तक खुली है", "दुकान नौ से पाँच तक खुली है"),
+    (HI, "10-12 के बीच आएँ", "दस से बारह के बीच आएँ"),
+    (HI, "समय: 9-5", "समय: नौ से पाँच"),
+    (MR, "9-5 दरम्यान या", "नऊ ते पाच दरम्यान या"),
+    (GU, "9-5 વચ્ચે આવો", "નવ થી પાંચ વચ્ચે આવો"),
+])  # fmt: skip
+def test_range_by_its_unit_sign_or_the_word_beside_it(language, written, said):
+    test_range_of_hours_and_days(language, written, said)  # it leaves out the pauses of the tagged path
+
+
+# 29 Dec: days of the week and floors. In free text only, because an application cannot mark them. A short
+# name is said in full, and an English one in the language of the line.
+@pytest.mark.parametrize("language, written, said", [
+    (EN, "Open Mon-Fri 9-5", "Open Monday to Friday nine to five"),
+    (EN, "Monday \u2013 Thursday", "Monday to Thursday"),
+    (HI, "सोमवार-शुक्रवार खुला है", "सोमवार से शुक्रवार खुला है"),
+    (HI, "सोम-शनि 9-5", "सोमवार से शनिवार नौ से पाँच"),
+    (HI, "Mon-Fri खुला है", "सोमवार से शुक्रवार खुला है"),
+    (MR, "मंगळ-शुक्र", "मंगळवार ते शुक्रवार"),
+    (MR, "सोमवार-शुक्रवारी या", "सोमवार ते शुक्रवारी या"),
+    (GU, "સોમવાર-શુક્રવારે આવો", "સોમવાર થી શુક્રવારે આવો"),
+    (GU, "સોમ-શનિ", "સોમવાર થી શનિવાર"),
+    (EN, "5th-7th floor", "fifth to seventh floor"),
+    (EN, "5-7th floor", "fifth to seventh floor"),
+    (EN, "21st-45th floor", "twenty first to forty fifth floor"),
+    (HI, "5th-7th floor पर", "5th से 7th floor पर"),  # "2nd" too stays as written in these lines
+    (HI, "5वीं-7वीं मंज़िल", "पाँचवीं से सातवीं मंज़िल"),
+    (MR, "5व्या-7व्या मजल्यावर", "पाचव्या ते सातव्या मजल्यावर"),
+    (GU, "5મા-7મા માળે", "પાંચમા થી સાતમા માળે"),
+    # these stay
+    (EN, "Mon-Wed-Fri", "Mon-Wed-Fri"),
+    (EN, "sun-dried", "sun-dried"),
+    (EN, "9-5", "nine-five"),
+    (EN, "open 24-7", "open twenty four-seven"),
+    (EN, "from his 9-5 job", "from his nine-five job"),
+    (EN, "from room 10-12", "from room ten-twelve"),
+    (HI, "रवि 9-5", "रवि नौ-पाँच"),  # a person's name
+    (EN, "₹500-200 people", "five hundred rupees-two hundred people"),
+    (EN, "₹999-12 months", "nine hundred and ninety nine rupees-twelve months"),
+    (EN, "between 2020-2025", "between twenty twenty to twenty twenty five"),
+])  # fmt: skip
+def test_range_of_weekdays_and_floors(language, written, said):
+    assert free(written, language) == said
 
 
 # 28 Dec, 22:40: a code word before and a time word after. The time word wins, because it belongs to the
@@ -621,7 +731,7 @@ def test_time_numbers_and_a_word_for_the_part_of_the_day(language, written, valu
     ("भेट 11:20 AM वाजता आहे", "भेट सकाळी अकरा वाजून वीस मिनिटांनी आहे"),
     ("संध्याकाळी 6:45 वाजता या", "संध्याकाळी सहा वाजून पंचेचाळीस मिनिटांनी या"),
     ("सकाळी 11:00 वाजता या", "सकाळी अकरा वाजता या"),
-    ("सकाळी 10:20 वाजता नंतर", "सकाळी दहा वाजून वीस मिनिटे नंतर"),
+    ("सकाळी 10:20 वाजता नंतर", "सकाळी दहा वाजून वीस मिनिटांनंतर"),
     ("वेळ 6:45 PM", "वेळ संध्याकाळी सहा वाजून पंचेचाळीस मिनिटे"),  # no "at" in the text
 ])  # fmt: skip
 def test_time_marathi_at(written, said):
@@ -659,6 +769,65 @@ def test_time_hindi_at(written, said):
 ])  # fmt: skip
 def test_time_with_a_word_for_at(language, written, said):
     assert free(written, language) == said
+
+
+# 29 Dec: before a word for after, before, until or from, the time takes the form that word needs, and a clock
+# word that is written before it is not said a second time. Hindi needs no change.
+@pytest.mark.parametrize("language, written, said", [
+    (GU, "10:30 વાગ્યા પછી આવો", "દસ વાગીને ત્રીસ મિનિટ પછી આવો"),
+    (GU, "10:30 વાગ્યા પહેલાં આવો", "દસ વાગીને ત્રીસ મિનિટ પહેલાં આવો"),
+    (GU, "10:30 AM પછી આવો", "સવારે દસ વાગીને ત્રીસ મિનિટ પછી આવો"),
+    (GU, "10:30 AM સુધી આવો", "સવારે દસ વાગીને ત્રીસ મિનિટ સુધી આવો"),
+    (GU, "10:30 AMથી ખુલ્લું", "સવારે દસ વાગીને ત્રીસ મિનિટથી ખુલ્લું"),
+    (GU, "સવારે 10:07 વાગ્યાથી ખુલ્લું", "સવારે દસ વાગીને સાત મિનિટથી ખુલ્લું"),
+    (GU, "સવારે 10:30 વાગ્યાથી ખુલ્લું", "સવારે દસ ત્રીસ વાગ્યાથી ખુલ્લું"),
+    (GU, "સવારે 9.30 વાગ્યા પછી આવો", "સવારે નવ વાગીને ત્રીસ મિનિટ પછી આવો"),
+    (GU, "10:30 વાગ્યા પર આવો", "દસ વાગીને ત્રીસ મિનિટે આવો"),  # "at"
+    (GU, "10 AM પછી આવો", "સવારે દસ વાગ્યા પછી આવો"),
+    (GU, "10 વાગ્યા પહેલાં આવો", "દસ વાગ્યા પહેલાં આવો"),
+    (MR, "10:30 नंतर या", "दहा वाजून तीस मिनिटांनंतर या"),
+    (MR, "10:30 वाजता नंतर या", "दहा वाजून तीस मिनिटांनंतर या"),
+    (MR, "10:30 AM च्या आधी या", "सकाळी दहा वाजून तीस मिनिटांआधी या"),
+    (MR, "10:30 AM पूर्वी या", "सकाळी दहा वाजून तीस मिनिटांपूर्वी या"),
+    (MR, "10:30 AM पर्यंत या", "सकाळी दहा वाजून तीस मिनिटांपर्यंत या"),
+    (MR, "10:30 पासून सुरू", "दहा वाजून तीस मिनिटांपासून सुरू"),
+    (MR, "10:30 AM ची बस", "सकाळी दहा वाजून तीस मिनिटांची बस"),
+    (MR, "10:30 वाजल्यानंतर या", "दहा तीस वाजल्यानंतर या"),
+    (MR, "संध्याकाळी 5:07 वाजेपर्यंत या", "संध्याकाळी पाच वाजून सात मिनिटांपर्यंत या"),
+    (MR, "10 AM नंतर या", "सकाळी दहा वाजल्यानंतर या"),
+    (MR, "10 AM पर्यंत या", "सकाळी दहा वाजेपर्यंत या"),
+    (MR, "10 AM पूर्वी या", "सकाळी दहा वाजण्यापूर्वी या"),
+    (HI, "10:30 बजे के बाद आएँ", "दस बजकर तीस मिनट के बाद आएँ"),
+    (HI, "10:30 AM से पहले आएँ", "सुबह दस बजकर तीस मिनट से पहले आएँ"),
+    (HI, "10:30 बजे तक आएँ", "दस बजकर तीस मिनट तक आएँ"),
+    (HI, "सुबह 10:30 बजे से खुला है", "सुबह दस बजकर तीस मिनट से खुला है"),
+    (HI, "10 बजे के बाद आएँ", "दस बजे के बाद आएँ"),
+])  # fmt: skip
+def test_time_before_a_word_for_after_before_until_or_from(language, written, said):
+    assert free(written, language) == said
+    # Tagged: as `find_entities` marks it, the clock word included, and the figures alone.
+    entity = find_entities(written, language)[0]
+    figures = re.search(r"[\d:.]+", written)[0]
+    for marked in (written[entity.char_start : entity.char_end], figures):
+        start = written.index(marked)
+        span = CriticalSpan(kind="time", value=entity.value, char_start=start, char_end=start + len(marked))
+        line = Utterance(id="r", language=language, text=written, spans=[span])
+        voice = (load_capabilities(), "sarvam", "bulbul:v4-flash")
+        plan = make_plan(line, ListenerContext(), 1, *voice, style_options={"part_of_day": "text"})
+        assert " ".join(plan.text.replace(",", "").split()) == said
+
+
+# The same for a range of times.
+@pytest.mark.parametrize("language, written, said", [
+    (GU, "10:30-11:30 વાગ્યા સુધી", "દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટ સુધી"),
+    (GU, "10-12 વાગ્યા પછી આવો", "દસ થી બાર વાગ્યા પછી આવો"),
+    (GU, "10:30-11:30 AM પછી આવો", "સવારે દસ વાગીને ત્રીસ મિનિટ થી અગિયાર વાગીને ત્રીસ મિનિટ પછી આવો"),
+    (MR, "10:30-11:30 AM नंतर या", "सकाळी दहा वाजून तीस मिनिटे ते अकरा वाजून तीस मिनिटांनंतर या"),
+    (MR, "10-12 वाजता नंतर या", "दहा ते बारा वाजल्यानंतर या"),
+    (MR, "5:05-6:07 वाजेपर्यंत", "पाच वाजून पाच मिनिटे ते सहा वाजून सात मिनिटांपर्यंत"),
+])  # fmt: skip
+def test_range_of_times_before_such_a_word(language, written, said):
+    test_range_of_hours_and_days(language, written, said)
 
 
 # Marathi and Gujarati, with the part of the day on either side.
@@ -1071,7 +1240,7 @@ def test_quantity_percent_with_an_ending(language, written, value, said):
     (HI, "₹3.45 लाख", "तीन लाख पैंतालीस हज़ार रुपये"),
     (HI, "REF66129 लाएँ।", "R E F, छह छह एक, दो नौ लाएँ। फिर से, R E F, छह छह एक, दो नौ।"),
     (HI, "6:45 PM पर", "शाम छह बजकर पैंतालीस मिनट पर"),
-    (GU, "6:45 PM પહેલાં", "સાંજે છ વાગીને પિસ્તાલીસ મિનિટે પહેલાં"),
+    (GU, "6:45 PM પહેલાં", "સાંજે છ વાગીને પિસ્તાલીસ મિનિટ પહેલાં"),
     (EN, "3/4 of it", "three by four of it"),
 ])  # fmt: skip
 def test_the_faults_found_on_27_december(language, written, said):
@@ -1079,7 +1248,7 @@ def test_the_faults_found_on_27_december(language, written, said):
 
 
 # 28 Dec: this style is the default everywhere a caller names none. The benchmark names v1, the older one.
-def test_the_house_style_is_the_default():
+def test_natural_speech_is_the_default():
     assert normalize("345,000", EN) == normalize("345,000", EN, style="v3")
     assert normalize("345,000", EN, style="v1").text == "three lakh forty five thousand"
     assert normalize("6:45 PM", HI, style="v1").text == "छह बजकर पैंतालीस मिनट PM"

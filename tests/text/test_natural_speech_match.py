@@ -1,4 +1,4 @@
-"""The scoring matcher reads a value said in the house style (docs/house-style.md, "Settled", style v3).
+"""The scoring matcher reads a value said in natural speech (docs/natural-speech.md, "Settled", style v3).
 
 Each case is a transcript a recogniser may write: native script, digits, or a mixture. The numbers in the
 comments are the rules of that table. None of the wordings has had a native review.
@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 
 from voice_ai.text import spoken, style_v2, style_v3
-from voice_ai.text.entities import match
+from voice_ai.text.entities import find_entities, match
 
 LANGUAGES = ["hi-IN", "mr-IN", "gu-IN", "en-IN"]
 
@@ -550,3 +550,55 @@ def test_amount_range_that_shares_lakh_crore(language, heard):
     check("amount", "1500000000000", heard, language, True)
     check("amount", "2500000000000", heard, language, True)
     check("amount", "150000", heard, language, False)
+
+
+# ---- added on 29 Dec: a range that falls, a trillion, and what the value finder reads
+
+
+def test_a_range_that_falls():
+    said = "seven hundred to five hundred rupees|₹700-500|सात सौ से पाँच सौ रुपये"
+    check("amount", "700", said, "en-IN", True)
+    check("amount", "500", said, "en-IN", True)
+    for wrong in ("7", "5", "600", "1200"):
+        check("amount", wrong, said, "en-IN", False)
+    check("amount", "200000", "two to one lakh rupees", "en-IN", True)
+    check("amount", "2", "two to one lakh rupees", "en-IN", False)
+    check("amount", "600000", "6-5 लाख रुपये", "hi-IN", False)  # a recogniser's 6.5
+    check("amount", "500", "seven hundred rupees to 500 people", "en-IN", False)
+
+
+def test_a_trillion():
+    said = ("one and a half trillion dollars|$1.5 trillion|डेढ़ लाख करोड़ डॉलर|दीड लाख कोटी डॉलर|"
+            "દોઢ લાખ કરોડ ડૉલર")  # fmt: skip
+    check("amount", "$1500000000000", said, "en-IN", True)
+    for wrong in ("$1500000000", "$1.5", "$1000000000000"):
+        check("amount", wrong, said, "en-IN", False)
+
+
+@pytest.mark.parametrize("language, text, found", [
+    ("mr-IN", "₹2.5 लाख कोटींचे", [("amount", "2500000000000")]),
+    ("mr-IN", "₹2.5 कोटींची", [("amount", "25000000")]),
+    ("en-IN", "$1.5 trillion", [("amount", "1500000000000")]),
+    ("hi-IN", "शाम 5-7 आएँ", [("time", "17:00"), ("time", "19:00")]),
+    ("mr-IN", "संध्याकाळी 5-7 या", [("time", "17:00"), ("time", "19:00")]),
+    ("gu-IN", "સાંજે 5-7 આવો", [("time", "17:00"), ("time", "19:00")]),
+    ("en-IN", "₹700-500", [("amount", "700"), ("amount", "500")]),
+    ("en-IN", "10-12°C", [("quantity", "10"), ("quantity", "12")]),
+    ("en-IN", "between 10-12", [("quantity", "10"), ("quantity", "12")]),
+    ("en-IN", "room 10-12", [("code", "1012")]),
+    ("en-IN", "Mon-Fri", []),
+])  # fmt: skip
+def test_the_value_finder(language, text, found):
+    assert [(e.kind, e.value) for e in find_entities(text, language)] == found
+
+
+@pytest.mark.parametrize("language, value, heard", [
+    ("mr-IN", "10:30", "सकाळी दहा वाजून तीस मिनिटांनंतर"),
+    ("mr-IN", "17:07", "संध्याकाळी पाच वाजून सात मिनिटांपर्यंत"),
+    ("mr-IN", "10:00", "सकाळी दहा वाजल्यानंतर|सकाळी दहा वाजण्यापूर्वी"),
+    ("gu-IN", "10:30", "સવારે દસ વાગીને ત્રીસ મિનિટ પછી|સવારે દસ વાગીને ત્રીસ મિનિટથી"),
+    ("gu-IN", "10:00", "સવારે દસ વાગ્યા પહેલાં"),
+])  # fmt: skip
+def test_time_before_a_word_for_after_before_until_or_from(language, value, heard):
+    check("time", value, heard, language, True)
+    check("time", "12:45", heard, language, False)
