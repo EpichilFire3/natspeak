@@ -1,0 +1,1 @@
+"""natspeak package."""

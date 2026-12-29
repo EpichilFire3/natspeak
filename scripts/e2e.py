@@ -15,15 +15,15 @@ from pathlib import Path
 
 import numpy as np
 
-from voice_ai.analysis.measures import f0_track, find_pauses
-from voice_ai.audio import read_wav, sha256_file, write_wav
-from voice_ai.cli import save_warp
-from voice_ai.contracts import CheckResult, SynthRequest, SynthStatus, Timing
-from voice_ai.providers.registry import get_provider
-from voice_ai.quality.accuracy import alignment_error, pause_accuracy, pitch_shift_accuracy
-from voice_ai.quality.loudness import normalise_loudness
-from voice_ai.quality.report import check_file
-from voice_ai.text.testset import load_testset
+from natspeak.analysis.measures import f0_track, find_pauses
+from natspeak.audio import read_wav, sha256_file, write_wav
+from natspeak.cli import save_warp
+from natspeak.contracts import CheckResult, SynthRequest, SynthStatus, Timing
+from natspeak.providers.registry import get_provider
+from natspeak.quality.accuracy import alignment_error, pause_accuracy, pitch_shift_accuracy
+from natspeak.quality.loudness import normalise_loudness
+from natspeak.quality.report import check_file
+from natspeak.text.testset import load_testset
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out" / "e2e"
@@ -121,10 +121,10 @@ def judge_warp(subject: str, source: np.ndarray, warped: np.ndarray, sr: int, tr
 
 
 def run_item(subject: str, provider, language: str, words: list[str]) -> None:
-    from voice_ai.timing.aligners import get_aligner
-    from voice_ai.timing.textgrid import read_textgrid, write_textgrid
-    from voice_ai.warp.apply import apply_markup
-    from voice_ai.warp.markup import parse
+    from natspeak.timing.aligners import get_aligner
+    from natspeak.timing.textgrid import read_textgrid, write_textgrid
+    from natspeak.warp.apply import apply_markup
+    from natspeak.warp.markup import parse
 
     markup = mark_up(words)
     doc = parse(markup)
@@ -174,7 +174,7 @@ def run_item(subject: str, provider, language: str, words: list[str]) -> None:
 
 
 def run_probe_step() -> None:
-    from voice_ai.analysis.probe import run_probe
+    from natspeak.analysis.probe import run_probe
 
     summary = run_probe(ROOT / "config" / "probe_plan.yaml", OUT / "probe", provider_override="synthetic")
     got = {c.param: c for c in summary.capabilities}

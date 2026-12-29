@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from voice_ai.adapt import friction
-from voice_ai.adapt.models import (
+from natspeak.adapt import friction
+from natspeak.adapt.models import (
     Attempt,
     CapabilityRow,
     Level,
@@ -16,12 +16,12 @@ from voice_ai.adapt.models import (
     SpanTarget,
     span_rate,
 )
-from voice_ai.adapt.realise import realise
-from voice_ai.analysis.measures import find_pauses
-from voice_ai.analysis.spans import active_level_dbfs, measure_span
-from voice_ai.audio import read_wav, sha256_file, write_wav
-from voice_ai.cache.store import CacheStore
-from voice_ai.contracts import (
+from natspeak.adapt.realise import realise
+from natspeak.analysis.measures import find_pauses
+from natspeak.analysis.spans import active_level_dbfs, measure_span
+from natspeak.audio import read_wav, sha256_file, write_wav
+from natspeak.cache.store import CacheStore
+from natspeak.contracts import (
     CriticalSpan,
     SynthRequest,
     SynthResult,
@@ -29,10 +29,10 @@ from voice_ai.contracts import (
     Utterance,
     Verdict,
 )
-from voice_ai.cost.guard import CostGuard
-from voice_ai.providers.synthetic import SyntheticProvider
-from voice_ai.quality.clicks import detect_clicks
-from voice_ai.text.spoken import say
+from natspeak.cost.guard import CostGuard
+from natspeak.providers.synthetic import SyntheticProvider
+from natspeak.quality.clicks import detect_clicks
+from natspeak.text.spoken import say
 
 PHONE = "9876543210"
 GROUPS = say("phone", PHONE, "hi-IN", groups=[3, 3, 4])
@@ -342,9 +342,9 @@ def test_a_slowed_reading_is_not_warped_again(run):
 
 
 def test_the_policys_own_plans_are_realised(run):
-    from voice_ai.adapt.capabilities import load_capabilities
-    from voice_ai.adapt.models import ListenerContext
-    from voice_ai.adapt.policy import make_plan
+    from natspeak.adapt.capabilities import load_capabilities
+    from natspeak.adapt.models import ListenerContext
+    from natspeak.adapt.policy import make_plan
 
     caps, utt = load_capabilities(probe_dir="/nonexistent"), utterance()
     previous = None
@@ -364,8 +364,8 @@ def test_the_policys_own_plans_are_realised(run):
 
 @pytest.mark.parametrize("text", [f"{HEAD} {PHONE} {TAIL}", f"{PHONE} {HEAD} {TAIL}"])
 def test_stitched_pieces_get_only_their_own_breaks(run, tmp_path, text):
-    from voice_ai.adapt.models import ListenerContext
-    from voice_ai.adapt.policy import make_plan
+    from natspeak.adapt.models import ListenerContext
+    from natspeak.adapt.policy import make_plan
 
     sent = []
 

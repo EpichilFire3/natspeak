@@ -20,7 +20,7 @@ error. No native speaker has checked the grades. Cells are small; anything on fe
 `readings.csv` and `readings_more.csv` (value transcripts and grades), `preprocessing.csv` (run 2), `ledger.jsonl` (spend
 of run 1), `examples/*.wav`.
 
-**Do not rebuild these files without care.** `python -m voice_ai.analysis.probe report` rebuilds `capabilities.json` from
+**Do not rebuild these files without care.** `python -m natspeak.analysis.probe report` rebuilds `capabilities.json` from
 the cache and drops the rows edited by hand since. `scripts/probe_readings_more.py csv` puts back that script's own
 verdicts, which are older than the grading rule in section 3. The plan of run 1 is the `study:` section of
 `config/probe_plan.yaml`.
@@ -209,7 +209,7 @@ HTTP 400, "Model 'eleven_v4' does not support language_code 'en-IN'" (1 request)
 
 ### The same values sent as words
 
-Every misread one-value sentence was sent again with the value written as words (`voice_ai.text.spoken.say`; the text is in
+Every misread one-value sentence was sent again with the value written as words (`natspeak.text.spoken.say`; the text is in
 the CSV). Read correctly: `eleven_v4` 10 of 10, `bulbul:v4-flash` 22 of 23. The other one is unclear: Gujarati `KB47D9`
 ends in નવ છ ("nine six") where the sentence has નવ છે ("nine" and "is"), probably the recogniser. Characters rose from 198 to 418
 and from 425 to 920. A rewritten time says the part of the day in place of AM or PM. In one Marathi amount रुपये was heard

@@ -3,14 +3,14 @@
 import numpy as np
 import pytest
 
-from voice_ai.analysis.measures import f0_track, find_pauses
-from voice_ai.contracts import SynthRequest, Timing
-from voice_ai.providers.synthetic import SyntheticProvider
-from voice_ai.quality.accuracy import pause_accuracy, pitch_shift_accuracy
-from voice_ai.quality.clicks import detect_clicks
-from voice_ai.quality.loudness import check_loudness, check_peak
-from voice_ai.warp import get_backend, parse
-from voice_ai.warp.apply import CUT_TRIM_S, WarpConfig, apply_markup
+from natspeak.analysis.measures import f0_track, find_pauses
+from natspeak.contracts import SynthRequest, Timing
+from natspeak.providers.synthetic import SyntheticProvider
+from natspeak.quality.accuracy import pause_accuracy, pitch_shift_accuracy
+from natspeak.quality.clicks import detect_clicks
+from natspeak.quality.loudness import check_loudness, check_peak
+from natspeak.warp import get_backend, parse
+from natspeak.warp.apply import CUT_TRIM_S, WarpConfig, apply_markup
 
 TEXT = "आज मौसम बहुत अच्छा है, हम बाज़ार जाएंगे।"
 
@@ -212,7 +212,7 @@ def test_mismatched_timing_and_untimed_tags_warn():
 
 def test_phrase_break_is_clean_for_any_noise(monkeypatch):
     """PSOLA's unvoiced sound depends on its seed; a lucky seed must not be what keeps the join clean."""
-    from voice_ai.warp import psola_backend
+    from natspeak.warp import psola_backend
 
     for seed in range(1, 31):
         monkeypatch.setattr(psola_backend, "SEED", seed)

@@ -6,9 +6,9 @@ test:
 lint:
 	uv run ruff check .
 doctor:
-	uv run pkit doctor
+	uv run natspeak doctor
 check:
-	uv run pkit check out/e2e
+	uv run natspeak check out/e2e
 e2e:
 	uv run python scripts/e2e.py
 schemas:

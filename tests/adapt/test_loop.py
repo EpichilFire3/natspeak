@@ -9,9 +9,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from voice_ai.adapt import loop
-from voice_ai.adapt.checks import evaluate, hear
-from voice_ai.adapt.models import (
+from natspeak.adapt import loop
+from natspeak.adapt.checks import evaluate, hear
+from natspeak.adapt.models import (
     Attempt,
     Budget,
     CheckTier,
@@ -24,13 +24,13 @@ from voice_ai.adapt.models import (
     StopReason,
     Trace,
 )
-from voice_ai.adapt.recognisers import SttRecogniser
-from voice_ai.adapt.sim import MockRecogniser, draw, p_wrong
-from voice_ai.audio import read_wav, write_wav
-from voice_ai.contracts import CriticalSpan, SynthRequest, SynthStatus, Utterance
-from voice_ai.providers.synthetic import SyntheticProvider
-from voice_ai.stt.mock import MockTranscriber
-from voice_ai.text import spoken
+from natspeak.adapt.recognisers import SttRecogniser
+from natspeak.adapt.sim import MockRecogniser, draw, p_wrong
+from natspeak.audio import read_wav, write_wav
+from natspeak.contracts import CriticalSpan, SynthRequest, SynthStatus, Utterance
+from natspeak.providers.synthetic import SyntheticProvider
+from natspeak.stt.mock import MockTranscriber
+from natspeak.text import spoken
 
 PHONE, CODE = "9876501234", "427913"
 TEXT = f"आपका नंबर {PHONE} है और कोड {CODE} याद रखिए।"
@@ -306,7 +306,7 @@ def test_stt_adapter(tmp_path):
 
 
 def test_with_the_real_policy_and_realiser(tmp_path):
-    from voice_ai.adapt.capabilities import load_capabilities
+    from natspeak.adapt.capabilities import load_capabilities
 
     result = loop.adapt(UTTERANCE, NOISY, caps=load_capabilities(), recogniser=MockRecogniser(seed=2),
                         out_dir=tmp_path, on_readback_miss="slow", style="v1", **VENDOR)
@@ -350,9 +350,9 @@ def test_the_spend_cap_covers_speech_to_text(tmp_path, realiser, change, cap):
 
 
 def test_a_spend_cap_refusal_from_the_real_realiser_stops_the_run(tmp_path, monkeypatch):
-    from voice_ai.adapt import realise
-    from voice_ai.adapt.capabilities import load_capabilities
-    from voice_ai.cost.guard import OverBudget
+    from natspeak.adapt import realise
+    from natspeak.adapt.capabilities import load_capabilities
+    from natspeak.cost.guard import OverBudget
 
     send, sent = realise.cached_synth, []
 
@@ -481,8 +481,8 @@ def test_max_level_keeps_the_delivery_levers_off_whichever_gate_fails(tmp_path, 
 
 def test_a_value_said_twice_has_room_in_the_default_length_cap(tmp_path):
     """Style v3, the default, repeats a code, which would break the cap made for one reading."""
-    from voice_ai.adapt.capabilities import load_capabilities
-    from voice_ai.contracts import CriticalSpan
+    from natspeak.adapt.capabilities import load_capabilities
+    from natspeak.contracts import CriticalSpan
 
     def spoken_at(text, kind, value, context, **kw):
         a = text.index(value)

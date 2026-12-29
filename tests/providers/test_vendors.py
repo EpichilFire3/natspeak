@@ -10,15 +10,15 @@ import pytest
 import respx
 import soundfile as sf
 
-from voice_ai.config import get_settings
-from voice_ai.contracts import SynthRequest
-from voice_ai.cost.guard import estimate_inr
-from voice_ai.providers import elevenlabs, sarvam, sarvam_stt
-from voice_ai.providers._http import MissingKey, VendorError
-from voice_ai.providers.elevenlabs import ElevenLabsProvider, words_from_alignment
-from voice_ai.providers.registry import get_provider
-from voice_ai.providers.sarvam import SarvamProvider
-from voice_ai.providers.sarvam_stt import SarvamSTT, SttWord
+from natspeak.config import get_settings
+from natspeak.contracts import SynthRequest
+from natspeak.cost.guard import estimate_inr
+from natspeak.providers import elevenlabs, sarvam, sarvam_stt
+from natspeak.providers._http import MissingKey, VendorError
+from natspeak.providers.elevenlabs import ElevenLabsProvider, words_from_alignment
+from natspeak.providers.registry import get_provider
+from natspeak.providers.sarvam import SarvamProvider
+from natspeak.providers.sarvam_stt import SarvamSTT, SttWord
 
 from .conftest import KEY
 
@@ -404,7 +404,7 @@ def test_live_synth(tmp_path, name, model, variable):
 
 
 def test_a_short_placeholder_key_does_not_damage_audio(monkeypatch):
-    from voice_ai.providers._http import redact
+    from natspeak.providers._http import redact
 
     monkeypatch.setenv("ELEVENLABS_API_KEY", "abc")
     monkeypatch.setenv("SARVAM_API_KEY", "a-real-length-key-123")

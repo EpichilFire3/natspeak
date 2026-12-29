@@ -9,7 +9,7 @@ MODEL is eleven_v4 or bulbul:v4-flash. Items come in sets:
   bulbul:v4-flash has both, in data/probe/readings.csv; those are not asked for again.
 - C: values that went wrong on the older models in longer lines, now in one-value sentences.
 - line: whole call lines that eleven_v3 misread, sent to eleven_v4 as they were.
-`rewrite` sends the words of `voice_ai.text.spoken.say` for each item judged odd or wrong. The text sent
+`rewrite` sends the words of `natspeak.text.spoken.say` for each item judged odd or wrong. The text sent
 is kept in data/probe/readings_more.csv and reused, so a later change to that module changes nothing here.
 "tn-on" and "en-IN" rows try an ElevenLabs setting on the items eleven_v4 misread.
 
@@ -30,12 +30,12 @@ from pathlib import Path
 
 import soundfile as sf
 
-from voice_ai.analysis.probe import StudyGuard, load_plan, study_calls
-from voice_ai.cache.store import CacheMiss, CacheStore, cached_synth
-from voice_ai.contracts import SynthRequest
-from voice_ai.cost.guard import CostGuard, OverBudget
-from voice_ai.providers.registry import get_provider
-from voice_ai.stt import get_transcriber
+from natspeak.analysis.probe import StudyGuard, load_plan, study_calls
+from natspeak.cache.store import CacheMiss, CacheStore, cached_synth
+from natspeak.contracts import SynthRequest
+from natspeak.cost.guard import CostGuard, OverBudget
+from natspeak.providers.registry import get_provider
+from natspeak.stt import get_transcriber
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data/probe/readings_more.csv"
@@ -190,7 +190,7 @@ def earlier() -> dict[tuple[str, str, str], dict]:
 
 
 def spoken(x: dict) -> str:
-    from voice_ai.text.spoken import say
+    from natspeak.text.spoken import say
 
     style = {"groups": [4, 3, 3]} if x["kind"] == "tollfree" else {}  # as it is written
     said = say(x["say"], x["canonical"], x["request"].language, **style)

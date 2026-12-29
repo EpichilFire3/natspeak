@@ -4,9 +4,9 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from voice_ai.text.phrasing import suggest_phrases
-from voice_ai.text.schwa import syllable_count, syllables
-from voice_ai.text.testset import ALL_LANGUAGES, load_testset
+from natspeak.text.phrasing import suggest_phrases
+from natspeak.text.schwa import syllable_count, syllables
+from natspeak.text.testset import ALL_LANGUAGES, load_testset
 
 
 @pytest.mark.parametrize(
@@ -109,10 +109,10 @@ def test_phrase_breaks(text, want):
 
 @pytest.mark.parametrize("number", (1, 6, 13))
 def test_synthetic_voice_and_segmenter(tmp_path, number):
-    from voice_ai.contracts import SynthRequest
-    from voice_ai.providers.synthetic import SyntheticProvider
-    from voice_ai.quality.accuracy import alignment_error
-    from voice_ai.timing.aligners import get_aligner
+    from natspeak.contracts import SynthRequest
+    from natspeak.providers.synthetic import SyntheticProvider
+    from natspeak.quality.accuracy import alignment_error
+    from natspeak.timing.aligners import get_aligner
 
     text = next(i for i in load_testset(languages=ALL_LANGUAGES) if i.id == f"en-{number:02d}").punctuated
     req = SynthRequest(provider="synthetic", model="synthetic-v1", text=text, language="en-IN")

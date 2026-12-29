@@ -233,7 +233,7 @@ def dictation() -> list[str]:
 
 def wording() -> list[str]:
     """The natural-speech clips against one recogniser's transcript, where it is the clip that was heard."""
-    from voice_ai.text.entities import find_entities, match
+    from natspeak.text.entities import find_entities, match
 
     key = json.loads((ROOT / "site/wording/key.json").read_text(encoding="utf-8"))
     answers, _ = score_check.load(sorted((ROOT / "site/wording/results").glob("*.json")),

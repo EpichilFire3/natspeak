@@ -11,8 +11,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from voice_ai.audio import write_wav
-from voice_ai.sing.track import make_track
+from natspeak.audio import write_wav
+from natspeak.sing.track import make_track
 
 # Lyrics and tunes were written for this demo. NEEDS_NATIVE_REVIEW
 SONGS = {

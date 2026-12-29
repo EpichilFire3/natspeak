@@ -7,9 +7,9 @@ from decimal import Decimal
 
 import pytest
 
-from voice_ai.text import spoken
-from voice_ai.text.entities import match
-from voice_ai.text.style_v2 import GAP, HALVES, INNER, forms, half_words, layout
+from natspeak.text import spoken
+from natspeak.text.entities import match
+from natspeak.text.style_v2 import GAP, HALVES, INNER, forms, half_words, layout
 
 LANGS = ("hi-IN", "mr-IN", "gu-IN", "en-IN")
 

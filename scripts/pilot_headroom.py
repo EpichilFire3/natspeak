@@ -21,9 +21,9 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import resample_poly
 
-from voice_ai.channel import sim
-from voice_ai.config import get_settings
-from voice_ai.text import spoken
+from natspeak.channel import sim
+from natspeak.config import get_settings
+from natspeak.text import spoken
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out/pilot"

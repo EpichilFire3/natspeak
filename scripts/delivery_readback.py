@@ -13,8 +13,8 @@ import argparse
 import json
 from pathlib import Path
 
-from voice_ai.adapt.recognisers import stt_recogniser
-from voice_ai.text import entities
+from natspeak.adapt.recognisers import stt_recogniser
+from natspeak.text import entities
 
 ROOT = Path(__file__).resolve().parents[1]
 

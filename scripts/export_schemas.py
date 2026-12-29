@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-import voice_ai.contracts.models as m
+import natspeak.contracts.models as m
 
 OUT = Path(m.__file__).parent / "schemas"
 

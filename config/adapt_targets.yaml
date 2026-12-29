@@ -1,4 +1,4 @@
-# Delivery targets and planning constants for voice_ai.adapt (docs/adapt-design.md, section 2).
+# Delivery targets and planning constants for natspeak.adapt (docs/adapt-design.md, section 2).
 # Every number here is the design's starting value, evidence "assumed": nothing has been measured or heard.
 # Rates are upper bounds on the `phone` channel. Human norms (data/norms/human_norms.json) override some of
 # them at run time; see `norms` below.

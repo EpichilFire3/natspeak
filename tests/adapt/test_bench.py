@@ -12,8 +12,8 @@ import pytest
 import soundfile as sf
 from typer.testing import CliRunner
 
-from voice_ai.adapt import bench_run, policy
-from voice_ai.adapt.bench_run import (
+from natspeak.adapt import bench_run, policy
+from natspeak.adapt.bench_run import (
     UNSCORED,
     NotRun,
     clip_audio,
@@ -25,7 +25,7 @@ from voice_ai.adapt.bench_run import (
     score_live,
     score_panel,
 )
-from voice_ai.adapt.models import (
+from natspeak.adapt.models import (
     Attempt,
     Budget,
     Channel,
@@ -41,19 +41,19 @@ from voice_ai.adapt.models import (
     Trace,
     VendorRef,
 )
-from voice_ai.adapt.report import (
+from natspeak.adapt.report import (
     bootstrap_difference,
     mcnemar_exact,
     wilson,
     write_friction,
     write_report,
 )
-from voice_ai.adapt.sim import MockRecogniser
-from voice_ai.audio import write_wav
-from voice_ai.bench.data import LANGUAGES, BenchItem, load
-from voice_ai.cli import app
-from voice_ai.contracts import CriticalSpan, SynthStatus, Utterance
-from voice_ai.stt.base import Transcript
+from natspeak.adapt.sim import MockRecogniser
+from natspeak.audio import write_wav
+from natspeak.bench.data import LANGUAGES, BenchItem, load
+from natspeak.cli import app
+from natspeak.contracts import CriticalSpan, SynthStatus, Utterance
+from natspeak.stt.base import Transcript
 
 SR = 16000
 RIGHT = "Pay 500 rupees with code A B 1 2."
@@ -538,10 +538,10 @@ def test_a_storage_failure_stops_the_run_and_records_nothing(tmp_path, engine, m
 
 def test_a_store_that_cannot_save_an_answer_stops_the_run(tmp_path, monkeypatch):
     """The real realiser and cache, with a vendor that answers and a disk that is full."""
-    from voice_ai.adapt import realise as realiser
-    from voice_ai.cache.store import CacheStore
-    from voice_ai.contracts import SynthResult
-    from voice_ai.cost.guard import CostGuard
+    from natspeak.adapt import realise as realiser
+    from natspeak.cache.store import CacheStore
+    from natspeak.contracts import SynthResult
+    from natspeak.cost.guard import CostGuard
 
     calls = []
 
@@ -617,8 +617,8 @@ def test_every_benchmark_text_names_style_v1(tmp_path, monkeypatch):
 
 
 def test_starting_at_level_1_changes_no_text():
-    from voice_ai.adapt.capabilities import load_capabilities
-    from voice_ai.adapt.models import ListenerContext
+    from natspeak.adapt.capabilities import load_capabilities
+    from natspeak.adapt.models import ListenerContext
 
     caps = load_capabilities()
     for u in load("hi-IN")[:5]:
@@ -705,7 +705,7 @@ def test_strict_scoring_is_asked_for_noted_and_not_mixed(tmp_path, engine, monke
 
 
 def test_a_difference_needs_the_interval_and_the_exact_test():
-    from voice_ai.adapt.report import verdict
+    from natspeak.adapt.report import verdict
 
     assert verdict(4, 0, 0.01, 0.05) == "no difference"  # p = 0.125
     assert verdict(8, 0, 0.01, 0.05) == "gain" and verdict(0, 8, -0.05, -0.01) == "loss"
@@ -758,7 +758,7 @@ def test_the_generated_set_loads_with_its_tags():
     items = [u for language in LANGUAGES for u in bench_run.load_lines(EVALSET, language)]
     assert (len(items), sum(len(u.spans) for u in items)) == (672, 1600)
     voices = {language: ["a", "b", "c", "d"] for language in LANGUAGES}
-    from voice_ai.adapt.capabilities import load_capabilities
+    from natspeak.adapt.capabilities import load_capabilities
 
     flash = VendorRef(provider="sarvam", model="bulbul:v4-flash")
     lines = bench_run._line_settings(items, flash, load_capabilities(), voices, True)
@@ -816,7 +816,7 @@ def test_a_folder_from_before_these_options_reads_as_style_v1_on_data_bench(tmp_
 
 
 def test_voice_and_speed_come_from_the_tags_and_are_the_same_in_both_arms(tmp_path, monkeypatch):
-    from voice_ai.adapt import realise as realiser
+    from natspeak.adapt import realise as realiser
 
     sent = []
     real = realiser.cached_synth

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-import voice_ai.contracts.models as m
+import natspeak.contracts.models as m
 
 
 def test_schemas_are_current():

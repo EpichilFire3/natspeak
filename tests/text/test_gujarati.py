@@ -4,11 +4,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from voice_ai.text.akshara import parse_aksharas, split_aksharas, to_devanagari
-from voice_ai.text.phrasing import suggest_phrases
-from voice_ai.text.schwa import _rules, syllable_count, syllables
-from voice_ai.text.testset import ALL_LANGUAGES, load_testset
-from voice_ai.text.tokens import is_number, script_of, tokenize_words
+from natspeak.text.akshara import parse_aksharas, split_aksharas, to_devanagari
+from natspeak.text.phrasing import suggest_phrases
+from natspeak.text.schwa import _rules, syllable_count, syllables
+from natspeak.text.testset import ALL_LANGUAGES, load_testset
+from natspeak.text.tokens import is_number, script_of, tokenize_words
 
 GUJR = st.text(alphabet=[chr(c) for c in range(0xA80, 0xB00)] + ["\u200c", "\u200d"], min_size=1, max_size=12)
 
@@ -141,10 +141,10 @@ def test_test_set_items_are_gujarati_only():
 
 @pytest.mark.parametrize("number", (1, 9, 13))
 def test_synthetic_voice_and_segmenter(tmp_path, number):
-    from voice_ai.contracts import SynthRequest
-    from voice_ai.providers.synthetic import SyntheticProvider
-    from voice_ai.quality.accuracy import alignment_error
-    from voice_ai.timing.aligners import get_aligner
+    from natspeak.contracts import SynthRequest
+    from natspeak.providers.synthetic import SyntheticProvider
+    from natspeak.quality.accuracy import alignment_error
+    from natspeak.timing.aligners import get_aligner
 
     text = next(i for i in load_testset(languages=ALL_LANGUAGES) if i.id == f"gu-{number:02d}").punctuated
     req = SynthRequest(provider="synthetic", model="synthetic-v1", text=text, language="gu-IN")

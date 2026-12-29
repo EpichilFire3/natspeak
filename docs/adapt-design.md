@@ -1,6 +1,6 @@
 # The adaptive layer: design
 
-Written 2026-12-24. Data shapes: `src/voice_ai/adapt/models.py`. Nothing here has been run against a vendor or
+Written 2026-12-24. Data shapes: `src/natspeak/adapt/models.py`. Nothing here has been run against a vendor or
 heard by a person. Every target number carries one of three labels:
 
 - **measured**: we measured it in this repo or from its data. Only the rate and pause length of amount, date,
@@ -42,7 +42,7 @@ These are expectations to test, not observations (all **assumed**).
 | Rung | What it does | Extra money | Extra time | Main risk |
 | --- | --- | --- | --- | --- |
 | 0 | Vendor's default reading of the application's text | none | none | the problem itself |
-| 1 | Text shaping: spoken forms (`voice_ai.text.spoken.say`), grouping, punctuation that draws pauses | about none (longer text bills a few more characters) | one request | the vendor ignores punctuation |
+| 1 | Text shaping: spoken forms (`natspeak.text.spoken.say`), grouping, punctuation that draws pauses | about none (longer text bills a few more characters) | one request | the vendor ignores punctuation |
 | 2 | Vendor parameters: request pace; or the span as its own request at a slower pace, stitched | +0 to 1 request per piece | requests add up | audible seam, voice drift between requests |
 | 3 | Kit warp on the best earlier audio: rate on the span, exact pauses, emphasis | none | CPU: 0.6 to 0.8 s per audio second with WORLD (**measured**, synthetic audio), plus an aligner | artefacts, wrong timings |
 | 4 (`say_twice`) | Rung 1 text shaping: **one** value said a second time after a short lead-in, on top of the best plan | a few characters | much longer audio | annoying; breaks the length cap |
@@ -134,7 +134,7 @@ repeat.
 
 We have no evidence for different rates per language, so hi-IN, mr-IN, gu-IN and en-IN share the numbers
 above (**assumed**). Using digits per second, not syllables, keeps the digit kinds comparable. What differs is
-the words, which belong to `voice_ai.text.spoken`: `say(kind, value, language, groups=...)`, which joins
+the words, which belong to `natspeak.text.spoken`: `say(kind, value, language, groups=...)`, which joins
 digit groups with commas. Its default for a 10-digit number is 5-5; the policy passes `target.grouping` instead.
 `target.grouping` is computed from the value's length, so `target_for` takes the value.
 Whether 5-5 or 3-3-4 is easier for Indian listeners is a question for the review and the benchmark. The
@@ -179,7 +179,7 @@ From `docs/vendors/*.md` and the API pages (all vendor behaviour unverified unti
   the row is usable. Never cut inside a word.
 - **Warp**: build a `MarkupDoc` from the plan (`rate`, `pause`, `emphasis` tags on shaped offsets) and call
   `warp.apply.apply_markup` with `target_lufs=None`. Needs a `Timing`: the vendor's, else
-  `voice_ai.timing.neural.MmsAligner` (its weights are CC-BY-NC, see `docs/research/stack.md`), else the offline
+  `natspeak.timing.neural.MmsAligner` (its weights are CC-BY-NC, see `docs/research/stack.md`), else the offline
   segmenter. The warp flags stretches outside 0.7 to 1.4x, so the policy asks for no less than rate 0.72.
   That floor means warp often cannot reach a target from the default reading; it gets as close as it can,
   which is acceptable only because unmeasured targets do not gate.
@@ -199,7 +199,7 @@ then put through every tier to choose among them.
 | 0 signal | total length / plain length against the cap | duration | none |
 | 1 timing | rate on the span, `models.span_rate` | `analysis.spans.measure_span` for times and inner pauses | CPU; plus aligner when the vendor gives no times |
 | 1 timing | pause before, between groups and after | `analysis.measures.find_pauses(min_s=0.05)` around the span edges | CPU |
-| 2 recogniser | simulate the channel, transcribe, `voice_ai.text.entities.match` per span | `voice_ai.channel`, `voice_ai.stt` | a speech-to-text call (Sarvam: about ₹29 per audio hour, under ₹0.05 per utterance) or local CPU |
+| 2 recogniser | simulate the channel, transcribe, `natspeak.text.entities.match` per span | `natspeak.channel`, `natspeak.stt` | a speech-to-text call (Sarvam: about ₹29 per audio hour, under ₹0.05 per utterance) or local CPU |
 
 - Gates: clicks (with `Attempt.joins_s`), level, length cap and span match. Rate and pause checks set
   `gate=target.gates`, so today they are diagnostics.
@@ -385,7 +385,7 @@ needs credit.
 
 `Recogniser` (in `models.py`) is `name`, `simulated`, `transcribe(audio_path, language) -> Transcript`, so
 speech-to-text cost and latency reach `Scorecard.stt_cost_inr` and `stt_latency_ms`; `Attempt.total_cost_inr`
-is what `max_cost_inr` sums. The loop owner writes the adapter over `voice_ai.stt`. A mock may also offer
+is what `max_cost_inr` sums. The loop owner writes the adapter over `natspeak.stt`. A mock may also offer
 `expect(audio_path, plan, spans: list[SpanScore], snr_db)`, which gives it the truth and the measured rate and
 pauses. Until `policy.py` and `realise.py` land, the loop and bench owners stub them.
 

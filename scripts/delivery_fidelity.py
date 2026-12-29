@@ -157,7 +157,7 @@ def lines(only: str | None = None) -> list[tuple[dict, int]]:
 
 
 def level1_plan(vendor: str, utterance_id: str):
-    from voice_ai.adapt.models import Plan
+    from natspeak.adapt.models import Plan
 
     for text in VENDORS[vendor][1].open(encoding="utf-8"):
         row = json.loads(text)
@@ -168,7 +168,7 @@ def level1_plan(vendor: str, utterance_id: str):
 
 def lever_plan(plan, span_index: int, condition: str):
     """The level 1 plan with one more lever on one value. Its pauses are the card's, not the policy's."""
-    from voice_ai.adapt.models import Lever, LeverUse, Plan
+    from natspeak.adapt.models import Lever, LeverUse, Plan
 
     uses = {
         "W1": [(Lever.warp_pause, None)],
@@ -186,9 +186,9 @@ def lever_plan(plan, span_index: int, condition: str):
 
 
 def make(vendor: str, conditions: tuple[str, ...], only: str | None) -> None:
-    from voice_ai.adapt.capabilities import load_capabilities
-    from voice_ai.adapt.realise import realise
-    from voice_ai.contracts import Utterance
+    from natspeak.adapt.capabilities import load_capabilities
+    from natspeak.adapt.realise import realise
+    from natspeak.contracts import Utterance
 
     caps = load_capabilities()
     model, _, plain = VENDORS[vendor]
@@ -230,11 +230,11 @@ def load(utterance_id: str, condition: str) -> dict | None:
 
 
 def hear_all(only: str | None) -> None:
-    from voice_ai.adapt.checks import RecogniserFailed, hear
-    from voice_ai.adapt.models import Plan
-    from voice_ai.adapt.recognisers import stt_recogniser
-    from voice_ai.contracts import Utterance
-    from voice_ai.text.entities import match
+    from natspeak.adapt.checks import RecogniserFailed, hear
+    from natspeak.adapt.models import Plan
+    from natspeak.adapt.recognisers import stt_recogniser
+    from natspeak.contracts import Utterance
+    from natspeak.text.entities import match
 
     recogniser = stt_recogniser("sarvam")
     chosen = lines(only)
@@ -321,7 +321,7 @@ FIELDS = [
 
 
 def measure_all() -> list[dict]:
-    from voice_ai.audio import read_wav
+    from natspeak.audio import read_wav
 
     rows = []
     for u, index in lines():
@@ -342,8 +342,8 @@ def measure_all() -> list[dict]:
 
 
 def measure_one(row, record, x, x0, sr, condition, index) -> None:
-    from voice_ai.audio import read_wav
-    from voice_ai.quality.clicks import find_clicks
+    from natspeak.audio import read_wav
+    from natspeak.quality.clicks import find_clicks
 
     attempt = record["attempt"]
     plan, joins = attempt["plan"], attempt["joins_s"]
@@ -436,7 +436,7 @@ def write_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
 
 def pace_all() -> None:
     """S2: the pilot's `pace` 0.8 clips over its default clips, whole and from first to last sound."""
-    from voice_ai.audio import read_wav
+    from natspeak.audio import read_wav
 
     rows = []
     for slow in sorted((ROOT / "out/pilot/audio").glob("*/*/sarvam__slow__clean.wav")):
@@ -537,7 +537,7 @@ def report(rows: list[dict]) -> None:
 
 def context() -> None:
     """Report only, written after the first full measurement: numbers that say how to read the verdicts."""
-    from voice_ai.audio import read_wav
+    from natspeak.audio import read_wav
 
     rows = measure_all()
     for condition in ("W1", "W3"):

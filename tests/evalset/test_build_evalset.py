@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from voice_ai.adapt.capabilities import load_capabilities
-from voice_ai.adapt.models import Channel, Level, ListenerContext
-from voice_ai.adapt.policy import make_plan
-from voice_ai.bench.data import CANONICAL, LANGUAGES, BenchItem, load_items
-from voice_ai.contracts.models import SpanKind
-from voice_ai.text.entities import find_entities, match
+from natspeak.adapt.capabilities import load_capabilities
+from natspeak.adapt.models import Channel, Level, ListenerContext
+from natspeak.adapt.policy import make_plan
+from natspeak.bench.data import CANONICAL, LANGUAGES, BenchItem, load_items
+from natspeak.contracts.models import SpanKind
+from natspeak.text.entities import find_entities, match
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -195,7 +195,7 @@ def ev_slots(language: str, item: BenchItem) -> list[str]:
 
 
 def test_the_bench_loader_reads_the_files(monkeypatch, sets):
-    from voice_ai.bench import data
+    from natspeak.bench import data
 
     monkeypatch.setattr(data, "DATA_DIR", DATA)
     for language in LANGUAGES:

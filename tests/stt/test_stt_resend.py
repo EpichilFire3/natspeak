@@ -6,9 +6,9 @@ import httpx
 import pytest
 import respx
 
-from voice_ai.cost.guard import CostGuard
-from voice_ai.providers._http import VendorError
-from voice_ai.stt import get_transcriber
+from natspeak.cost.guard import CostGuard
+from natspeak.providers._http import VendorError
+from natspeak.stt import get_transcriber
 
 from .test_stt import NAMES, VENDORS
 

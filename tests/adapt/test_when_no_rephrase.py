@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from voice_ai.adapt import bench_run, loop, realise
-from voice_ai.adapt.capabilities import load_capabilities
-from voice_ai.adapt.models import (
+from natspeak.adapt import bench_run, loop, realise
+from natspeak.adapt.capabilities import load_capabilities
+from natspeak.adapt.models import (
     Attempt,
     Budget,
     Check,
@@ -30,12 +30,12 @@ from voice_ai.adapt.models import (
     StopReason,
     VendorRef,
 )
-from voice_ai.audio import read_wav, sha256_file, write_wav
-from voice_ai.cache.store import CacheStore
-from voice_ai.cli import app
-from voice_ai.contracts import CriticalSpan, Utterance
-from voice_ai.providers.synthetic import SyntheticProvider
-from voice_ai.stt.mock import MockTranscriber
+from natspeak.audio import read_wav, sha256_file, write_wav
+from natspeak.cache.store import CacheStore
+from natspeak.cli import app
+from natspeak.contracts import CriticalSpan, Utterance
+from natspeak.providers.synthetic import SyntheticProvider
+from natspeak.stt.mock import MockTranscriber
 
 TEXT = "नमस्ते रमा जी, रकम 500 जमा करें।"
 U = Utterance(id="r1", language="hi-IN", text=TEXT, spans=[

@@ -3,10 +3,10 @@
 import numpy as np
 import pytest
 
-from voice_ai.analysis.spans import SPAN_MIN_PAUSE_S, active_level_dbfs, measure_span
-from voice_ai.channel.noise import make_noise
-from voice_ai.contracts import SyllableSpan, SynthRequest, Timing, WordSpan
-from voice_ai.providers.synthetic import SyntheticProvider
+from natspeak.analysis.spans import SPAN_MIN_PAUSE_S, active_level_dbfs, measure_span
+from natspeak.channel.noise import make_noise
+from natspeak.contracts import SyllableSpan, SynthRequest, Timing, WordSpan
+from natspeak.providers.synthetic import SyntheticProvider
 
 CASES = [  # language, text, the span to measure
     ("hi-IN", "आपका बिल, दो हज़ार पाँच सौ रुपये, कल तक भरना है।", "दो हज़ार पाँच सौ रुपये"),

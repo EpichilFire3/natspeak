@@ -3,15 +3,15 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from voice_ai.audio import write_wav
-from voice_ai.contracts import Aligner, SynthRequest, Timing
-from voice_ai.providers.synthetic import SyntheticProvider
-from voice_ai.quality.accuracy import alignment_error
-from voice_ai.text.testset import load_testset
-from voice_ai.text.tokens import tokenize_words
-from voice_ai.timing.aligners import ElevenLabsCharAligner, SaarasSttAligner, get_aligner, map_words
-from voice_ai.timing.segmenter import word_units
-from voice_ai.timing.textgrid import read_textgrid, write_textgrid
+from natspeak.audio import write_wav
+from natspeak.contracts import Aligner, SynthRequest, Timing
+from natspeak.providers.synthetic import SyntheticProvider
+from natspeak.quality.accuracy import alignment_error
+from natspeak.text.testset import load_testset
+from natspeak.text.tokens import tokenize_words
+from natspeak.timing.aligners import ElevenLabsCharAligner, SaarasSttAligner, get_aligner, map_words
+from natspeak.timing.segmenter import word_units
+from natspeak.timing.textgrid import read_textgrid, write_textgrid
 
 
 @dataclass

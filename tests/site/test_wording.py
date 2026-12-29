@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from voice_ai.audio import write_wav
-from voice_ai.cache.store import CacheMiss, CacheStore
-from voice_ai.contracts import SynthResult, SynthStatus
+from natspeak.audio import write_wav
+from natspeak.cache.store import CacheMiss, CacheStore
+from natspeak.contracts import SynthResult, SynthStatus
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK, SITE = ROOT / "site/check", ROOT / "site/wording"

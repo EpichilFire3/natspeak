@@ -1,8 +1,8 @@
 import re
 from collections import Counter
 
-from voice_ai.text.testset import ALL_LANGUAGES, char_counts, load_testset, strip_punctuation
-from voice_ai.text.tokens import tokenize_words
+from natspeak.text.testset import ALL_LANGUAGES, char_counts, load_testset, strip_punctuation
+from natspeak.text.tokens import tokenize_words
 
 
 def test_counts_and_flags():

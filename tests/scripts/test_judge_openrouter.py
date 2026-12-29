@@ -507,7 +507,7 @@ def test_wer_uses_the_reference(bench, capsys):
 
 
 def test_bench_score_reads_the_output(bench):
-    """`pkit bench score` needs id, model and text on every line, and one model per clip."""
+    """`natspeak bench score` needs id, model and text on every line, and one model per clip."""
     bench.clips(2)
     assert bench.run(Api(lambda n, r: answer() if n else answer(""))) == 1
     assert all(set(r) == {"id", "model", "text"} and r["text"] for r in bench.rows())

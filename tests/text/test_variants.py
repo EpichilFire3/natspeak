@@ -9,11 +9,11 @@ import random
 
 import pytest
 
-from voice_ai.adapt.targets import digit_groups
-from voice_ai.bench.data import LANGUAGES, _slot
-from voice_ai.contracts import SpanKind
-from voice_ai.text import spoken
-from voice_ai.text.entities import match
+from natspeak.adapt.targets import digit_groups
+from natspeak.bench.data import LANGUAGES, _slot
+from natspeak.contracts import SpanKind
+from natspeak.text import spoken
+from natspeak.text.entities import match
 
 N = 500
 ARGS = {

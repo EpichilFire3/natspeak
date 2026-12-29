@@ -5,7 +5,7 @@ The plan it is for: `docs/eval-plan.md`. Freeze it before a run and change nothi
 
 **Everything here is invented.** A phone number here could belong to someone: never dial or message one.
 
-- Schema: `BenchItem` in `src/voice_ai/bench/data.py`, the same as `data/bench/`.
+- Schema: `BenchItem` in `src/natspeak/bench/data.py`, the same as `data/bench/`.
 - Each block of 84 lines a language holds exactly 25 values of each kind.
 - The first 84 lines of a file are the small size, so `--n 84` picks it.
 - Tags on a line: its block, its carrier sentence, the written format of each value, a voice slot and a speed.

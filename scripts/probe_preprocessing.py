@@ -20,12 +20,12 @@ from pathlib import Path
 
 import soundfile as sf
 
-from voice_ai.analysis.probe import StudyGuard, load_plan, study_calls
-from voice_ai.cache.store import CacheStore, cached_synth
-from voice_ai.contracts import SynthRequest
-from voice_ai.cost.guard import CostGuard
-from voice_ai.providers.registry import get_provider
-from voice_ai.stt import get_transcriber
+from natspeak.analysis.probe import StudyGuard, load_plan, study_calls
+from natspeak.cache.store import CacheStore, cached_synth
+from natspeak.contracts import SynthRequest
+from natspeak.cost.guard import CostGuard
+from natspeak.providers.registry import get_provider
+from natspeak.stt import get_transcriber
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data/probe"

@@ -19,13 +19,13 @@ import re
 
 import pytest
 
-from voice_ai.adapt.capabilities import load_capabilities
-from voice_ai.adapt.models import ListenerContext
-from voice_ai.adapt.policy import make_plan
-from voice_ai.contracts import CriticalSpan, Utterance
-from voice_ai.text.entities import find_entities
-from voice_ai.text.normalize import normalize
-from voice_ai.text.style_v3 import Options, forms
+from natspeak.adapt.capabilities import load_capabilities
+from natspeak.adapt.models import ListenerContext
+from natspeak.adapt.policy import make_plan
+from natspeak.contracts import CriticalSpan, Utterance
+from natspeak.text.entities import find_entities
+from natspeak.text.normalize import normalize
+from natspeak.text.style_v3 import Options, forms
 
 HI, MR, GU, EN = "hi-IN", "mr-IN", "gu-IN", "en-IN"
 
@@ -883,7 +883,7 @@ def test_time_an_unknown_half_of_the_day_is_not_made_up(language, written, said)
     assert free(written, language) == said
 
 
-# A marked time is a 24-hour one and does say it, unless its value was only read from the text (`pkit say`).
+# A marked time is a 24-hour one and says it, unless its value was only read from the text (`natspeak say`).
 @pytest.mark.parametrize("written, value, from_value, from_text", [
     ("10:15", "10:15", "सुबह दस बजकर पंद्रह मिनट", "दस बजकर पंद्रह मिनट"),
     ("6:45", "18:45", "शाम छह बजकर पैंतालीस मिनट", "शाम छह बजकर पैंतालीस मिनट"),

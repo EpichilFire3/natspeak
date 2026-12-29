@@ -3,10 +3,10 @@ import hashlib
 import numpy as np
 import pytest
 
-from voice_ai.contracts import Provider, SynthRequest
-from voice_ai.providers.registry import available, get_provider
-from voice_ai.providers.synthetic import SR, SyntheticProvider, naive_syllables
-from voice_ai.quality.clicks import detect_clicks
+from natspeak.contracts import Provider, SynthRequest
+from natspeak.providers.registry import available, get_provider
+from natspeak.providers.synthetic import SR, SyntheticProvider, naive_syllables
+from natspeak.quality.clicks import detect_clicks
 
 TEXT = "नमस्ते, आप कैसे हैं? मैं office जा रहा हूँ।"
 

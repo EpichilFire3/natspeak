@@ -1,4 +1,4 @@
-# Provider probe plan. Read by voice_ai.analysis.probe.
+# Provider probe plan. Read by natspeak.analysis.probe.
 #
 # items:   all = the whole test set; sweep = the sweep subset; a number N = the first N of the sweep subset
 # repeats: the default request is sent `runs` times in total for `items`; the spread is the noise floor
@@ -57,7 +57,7 @@ offline_targets:
       - {param: pace, values: [0.75, 1.25], items: sweep, expect: rate, neutral: 1, requested: ratio}
       - {param: loudness, values: [0.5, 1.5], items: sweep, expect: level, neutral: 1, min_effect: 1.5}
 
-# The live study behind data/probe/ (run: uv run python -m voice_ai.analysis.probe). All text is invented.
+# The live study behind data/probe/ (run: uv run python -m natspeak.analysis.probe). All text is invented.
 study:
   plain:
     hi-IN: ["आज बारिश के कारण दुकान थोड़ी देर से खुलेगी।", "कृपया अपना सामान काउंटर के पास रख दीजिए।"]

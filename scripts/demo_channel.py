@@ -5,11 +5,11 @@ from pathlib import Path
 
 import numpy as np
 
-from voice_ai.analysis.spans import active_level_dbfs
-from voice_ai.audio import write_wav
-from voice_ai.channel import PRESETS, simulate
-from voice_ai.contracts import SynthRequest
-from voice_ai.providers.synthetic import SyntheticProvider
+from natspeak.analysis.spans import active_level_dbfs
+from natspeak.audio import write_wav
+from natspeak.channel import PRESETS, simulate
+from natspeak.contracts import SynthRequest
+from natspeak.providers.synthetic import SyntheticProvider
 
 OUT = Path(__file__).resolve().parents[1] / "out" / "channel"
 TEXT = "आपकी किस्त है, दो हज़ार पाँच सौ रुपये। हमारा नंबर है, नौ आठ, सात छह, पाँच चार।"  # needs_native_review

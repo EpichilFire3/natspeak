@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from voice_ai.adapt.capabilities import load_capabilities
-from voice_ai.adapt.models import ListenerContext
-from voice_ai.adapt.policy import make_plan
-from voice_ai.contracts.models import Utterance
-from voice_ai.text import spoken
-from voice_ai.text.entities import Entity, find_entities, match, name_similarity
-from voice_ai.text.normalize import normalize
+from natspeak.adapt.capabilities import load_capabilities
+from natspeak.adapt.models import ListenerContext
+from natspeak.adapt.policy import make_plan
+from natspeak.contracts.models import Utterance
+from natspeak.text import spoken
+from natspeak.text.entities import Entity, find_entities, match, name_similarity
+from natspeak.text.normalize import normalize
 
 # These cases are style v1, which the stored benchmark runs were made in.
 # Style v3 is in test_natural_speech_match*.py.

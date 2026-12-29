@@ -3,9 +3,9 @@ from functools import partial
 
 import pytest
 
-from voice_ai.adapt import targets
-from voice_ai.adapt.capabilities import Capabilities, load_capabilities
-from voice_ai.adapt.models import (
+from natspeak.adapt import targets
+from natspeak.adapt.capabilities import Capabilities, load_capabilities
+from natspeak.adapt.models import (
     TEXT_LEVERS,
     Attempt,
     CapabilityRow,
@@ -17,12 +17,12 @@ from voice_ai.adapt.models import (
     Scorecard,
     SpanScore,
 )
-from voice_ai.adapt.policy import make_plan, next_plan, repeat_start
-from voice_ai.adapt.targets import target_for
-from voice_ai.bench import data
-from voice_ai.contracts import CriticalSpan, Utterance
-from voice_ai.text import spoken
-from voice_ai.text.entities import match
+from natspeak.adapt.policy import make_plan, next_plan, repeat_start
+from natspeak.adapt.targets import target_for
+from natspeak.bench import data
+from natspeak.contracts import CriticalSpan, Utterance
+from natspeak.text import spoken
+from natspeak.text.entities import match
 
 # The cases of this file are style v1, which the stored benchmark runs were made in.
 make_plan, next_plan = partial(make_plan, style="v1"), partial(next_plan, style="v1")

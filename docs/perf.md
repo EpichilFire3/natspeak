@@ -23,4 +23,4 @@ CPU seconds per second of input audio; below 1 means faster than real time on on
   not change the analysis or resynthesis of 24 kHz audio.
 
 Full warp covers all five tag types and loudness normalisation. To repeat this on an idle machine, run
-`uv run python -m voice_ai.warp.perf`; raise `REPEATS` in that file for a steadier median.
+`uv run python -m natspeak.warp.perf`; raise `REPEATS` in that file for a steadier median.

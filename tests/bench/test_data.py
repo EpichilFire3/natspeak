@@ -6,8 +6,8 @@ from collections import Counter
 
 import pytest
 
-from voice_ai.bench import data
-from voice_ai.contracts.models import SpanKind, Utterance
+from natspeak.bench import data
+from natspeak.contracts.models import SpanKind, Utterance
 
 LANGUAGES = ["hi-IN", "mr-IN", "gu-IN", "en-IN"]
 

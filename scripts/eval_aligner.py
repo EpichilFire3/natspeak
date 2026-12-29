@@ -22,13 +22,13 @@ from pathlib import Path
 
 import numpy as np
 
-from voice_ai.audio import read_wav
-from voice_ai.contracts import Timing
-from voice_ai.quality.accuracy import alignment_error
-from voice_ai.timing.aligners import get_aligner
-from voice_ai.timing.neural import voiced_frames
-from voice_ai.timing.segmenter import HOP_S, extract_features
-from voice_ai.timing.textgrid import write_textgrid
+from natspeak.audio import read_wav
+from natspeak.contracts import Timing
+from natspeak.quality.accuracy import alignment_error
+from natspeak.timing.aligners import get_aligner
+from natspeak.timing.neural import voiced_frames
+from natspeak.timing.segmenter import HOP_S, extract_features
+from natspeak.timing.textgrid import write_textgrid
 
 ROOT = Path(__file__).resolve().parents[1]
 ALIGNERS = ("segmenter", "mms")
@@ -49,7 +49,7 @@ def run_one(name: str, clips: list[dict]) -> list[dict]:
     aligner = get_aligner(name)
     load_s = 0.0
     if name == "mms":
-        from voice_ai.timing.neural import _model
+        from natspeak.timing.neural import _model
 
         t = time.perf_counter()
         _model()

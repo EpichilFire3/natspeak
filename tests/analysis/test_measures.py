@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.signal import lfilter
 
-from voice_ai.analysis.measures import f0_track, find_pauses, measure_clip
+from natspeak.analysis.measures import f0_track, find_pauses, measure_clip
 
 SR = 24000
 

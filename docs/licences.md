@@ -1,6 +1,6 @@
 # Licences
 
-voice-ai is GPL-3.0-or-later, because it imports parselmouth, which is GPL-3.0-or-later. Versions and licences below were read from the installed packages on 2026-12-18.
+natspeak is GPL-3.0-or-later, because it imports parselmouth, which is GPL-3.0-or-later. Versions and licences below were read from the installed packages on 2026-12-18.
 
 | Package | Version | Licence |
 | --- | --- | --- |

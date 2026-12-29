@@ -5,13 +5,13 @@ import sys
 import numpy as np
 import pytest
 
-from voice_ai.audio import write_wav
-from voice_ai.contracts import Aligner, Timing
-from voice_ai.text.tokens import tokenize_words
-from voice_ai.timing import neural
-from voice_ai.timing.aligners import get_aligner
-from voice_ai.timing.neural import FRAME_S, LABELS, Letter
-from voice_ai.timing.segmenter import extract_features, word_units
+from natspeak.audio import write_wav
+from natspeak.contracts import Aligner, Timing
+from natspeak.text.tokens import tokenize_words
+from natspeak.timing import neural
+from natspeak.timing.aligners import get_aligner
+from natspeak.timing.neural import FRAME_S, LABELS, Letter
+from natspeak.timing.segmenter import extract_features, word_units
 
 
 def needs_extra(test):
@@ -26,7 +26,7 @@ needs_uroman = pytest.mark.skipif(
 
 
 def test_import_does_not_load_torch():
-    code = "import sys, voice_ai.timing.neural; sys.exit('torch' in sys.modules)"
+    code = "import sys, natspeak.timing.neural; sys.exit('torch' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 

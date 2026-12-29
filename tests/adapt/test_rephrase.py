@@ -13,9 +13,9 @@ from functools import partial
 import numpy as np
 import pytest
 
-from voice_ai.adapt import checks, loop, targets
-from voice_ai.adapt.capabilities import load_capabilities
-from voice_ai.adapt.models import (
+from natspeak.adapt import checks, loop, targets
+from natspeak.adapt.capabilities import load_capabilities
+from natspeak.adapt.models import (
     Attempt,
     Check,
     CheckTier,
@@ -28,16 +28,16 @@ from voice_ai.adapt.models import (
     StopReason,
     Trace,
 )
-from voice_ai.adapt.policy import make_plan, next_plan, out_of_alternatives
-from voice_ai.adapt.realise import realise
-from voice_ai.adapt.targets import target_for
-from voice_ai.audio import read_wav, write_wav
-from voice_ai.bench import data
-from voice_ai.cache.store import CacheStore, cached_synth
-from voice_ai.contracts import CriticalSpan, SynthRequest, SynthStatus, Utterance
-from voice_ai.providers.synthetic import SyntheticProvider
-from voice_ai.stt.mock import MockTranscriber
-from voice_ai.text.normalize import normalize
+from natspeak.adapt.policy import make_plan, next_plan, out_of_alternatives
+from natspeak.adapt.realise import realise
+from natspeak.adapt.targets import target_for
+from natspeak.audio import read_wav, write_wav
+from natspeak.bench import data
+from natspeak.cache.store import CacheStore, cached_synth
+from natspeak.contracts import CriticalSpan, SynthRequest, SynthStatus, Utterance
+from natspeak.providers.synthetic import SyntheticProvider
+from natspeak.stt.mock import MockTranscriber
+from natspeak.text.normalize import normalize
 
 # The cases of this file are style v1, which the stored benchmark runs were made in.
 make_plan, next_plan = partial(make_plan, style="v1"), partial(next_plan, style="v1")
@@ -280,7 +280,7 @@ def test_a_clip_that_dies_away_is_left_alone(tmp_path, caps):
 
 
 def test_a_kept_unreadable_answer_stays_in_its_own_store(tmp_path, monkeypatch):
-    from voice_ai.providers import sarvam
+    from natspeak.providers import sarvam
 
     sent = []
     monkeypatch.setattr(sarvam.SarvamProvider, "_call", lambda *a: sent.append(1) or '{"unexpected": true}')
@@ -307,7 +307,7 @@ BENCH_PHONES = [
 
 @pytest.mark.parametrize(("language", "number"), BENCH_PHONES)
 def test_a_service_or_landline_number_is_read_digit_by_digit(language, number):
-    from voice_ai.text import spoken
+    from natspeak.text import spoken
 
     digits = [str(int(c)) for c in number if c.isdigit()]
     said = normalize(f"Call {number} now", language).text
@@ -358,7 +358,7 @@ class Untimed(SyntheticProvider):
 def test_without_word_times_nothing_is_aligned_warped_or_gated(tmp_path, caps, monkeypatch):
     import sys
 
-    monkeypatch.setitem(sys.modules, "voice_ai.timing.neural", None)  # loading it would fail here
+    monkeypatch.setitem(sys.modules, "natspeak.timing.neural", None)  # loading it would fail here
     u = _marked("hi-IN", "रकम 500 जमा करें", ("amount", "500", "500"))
     kit = {"provider": Untimed(out_dir=tmp_path / "v"), "model": "bulbul:v3", "caps": caps,
            "store": CacheStore(tmp_path / "c", "record"), "out_dir": tmp_path}  # fmt: skip
@@ -377,7 +377,7 @@ def test_without_word_times_nothing_is_aligned_warped_or_gated(tmp_path, caps, m
 
 
 def test_the_loop_records_once_that_warp_was_out_of_reach(tmp_path, caps, monkeypatch):
-    from voice_ai.adapt import policy
+    from natspeak.adapt import policy
 
     monkeypatch.setattr(policy, "can_warp", lambda provider: False)
     result = adapt(U, ListenerContext(channel="wideband", slow_pace=True, max_length_ratio=9),

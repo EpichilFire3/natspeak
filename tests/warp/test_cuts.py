@@ -3,16 +3,16 @@
 import numpy as np
 import pytest
 
-from voice_ai.analysis.measures import find_pauses
-from voice_ai.audio import write_wav
-from voice_ai.contracts import SynthRequest, Timing, WordSpan
-from voice_ai.providers.synthetic import SyntheticProvider
-from voice_ai.quality.clicks import detect_clicks
-from voice_ai.quality.loudness import normalise_loudness
-from voice_ai.text.testset import load_testset
-from voice_ai.timing.aligners import get_aligner
-from voice_ai.warp import parse
-from voice_ai.warp.apply import apply_markup
+from natspeak.analysis.measures import find_pauses
+from natspeak.audio import write_wav
+from natspeak.contracts import SynthRequest, Timing, WordSpan
+from natspeak.providers.synthetic import SyntheticProvider
+from natspeak.quality.clicks import detect_clicks
+from natspeak.quality.loudness import normalise_loudness
+from natspeak.text.testset import load_testset
+from natspeak.timing.aligners import get_aligner
+from natspeak.warp import parse
+from natspeak.warp.apply import apply_markup
 
 SR = 24000
 

@@ -7,10 +7,10 @@ import time
 import numpy as np
 import pytest
 
-from voice_ai.audio import write_wav
-from voice_ai.cache.store import CacheStore, cached_synth
-from voice_ai.contracts import SynthRequest, SynthResult, SynthStatus
-from voice_ai.cost.guard import CostGuard
+from natspeak.audio import write_wav
+from natspeak.cache.store import CacheStore, cached_synth
+from natspeak.contracts import SynthRequest, SynthResult, SynthStatus
+from natspeak.cost.guard import CostGuard
 
 
 @pytest.fixture(autouse=True)

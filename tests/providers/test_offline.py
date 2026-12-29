@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from voice_ai.contracts import SynthRequest
-from voice_ai.providers import local_espeak
-from voice_ai.providers.local_espeak import LocalEspeakProvider
-from voice_ai.providers.mock import FIXTURES, MockProvider
+from natspeak.contracts import SynthRequest
+from natspeak.providers import local_espeak
+from natspeak.providers.local_espeak import LocalEspeakProvider
+from natspeak.providers.mock import FIXTURES, MockProvider
 
 
 def req(**kw):

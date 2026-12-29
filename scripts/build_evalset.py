@@ -2,11 +2,11 @@
 
     uv run --no-sync python scripts/build_evalset.py [--size small|middle|large] [--out data/evalset]
 
-Free and offline. Same schema as data/bench (`voice_ai.bench.data.BenchItem`). The set is made of blocks:
+Free and offline. Same schema as data/bench (`natspeak.bench.data.BenchItem`). The set is made of blocks:
 a block is LINES lines a language, holding exactly PER_KIND values of each of the eight kinds. Small is one
 block, middle two, large four. A smaller size is always the first lines of a larger one, so `--n` picks it.
 
-Carrier sentences come from src/voice_ai/bench/templates.py, from the lines of data/bench and from lines the
+Carrier sentences come from src/natspeak/bench/templates.py, from the lines of data/bench and from lines the
 listening pages have already played (HEARD); REWORDED holds old ones that were changed and NEW the ones
 written for this set. A sentence is used at most twice in a block. FITS says which values suit it.
 The tags of a line say what is in it:
@@ -31,10 +31,10 @@ from pathlib import Path
 
 from scipy.optimize import Bounds, LinearConstraint, milp
 
-from voice_ai.bench import data as bench
-from voice_ai.bench.data import BenchItem, group_indian
-from voice_ai.bench.templates import TEMPLATES
-from voice_ai.contracts.models import SpanKind
+from natspeak.bench import data as bench
+from natspeak.bench.data import BenchItem, group_indian
+from natspeak.bench.templates import TEMPLATES
+from natspeak.contracts.models import SpanKind
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data/evalset"
@@ -329,7 +329,7 @@ en-t-callback_number-2 t=9:19 | en-t-callback_number-3 t=7:10 | en-t-travel_time
 en-t-kyc_reference-1 d=far | en-t-kyc_reference-3 t=9:18
 """
 
-# ---- word lists: those of voice_ai.bench.data, the names in data/bench, and these
+# ---- word lists: those of natspeak.bench.data, the names in data/bench, and these
 
 MORE_FIRST = {
     "hi-IN": "अमित प्रिया राहुल नेहा विकास रेखा संजय गीता मनोज पल्लवी",
@@ -938,7 +938,7 @@ The plan it is for: `docs/eval-plan.md`. Freeze it before a run and change nothi
 
 **Everything here is invented.** A phone number here could belong to someone: never dial or message one.
 
-- Schema: `BenchItem` in `src/voice_ai/bench/data.py`, the same as `data/bench/`.
+- Schema: `BenchItem` in `src/natspeak/bench/data.py`, the same as `data/bench/`.
 - Each block of {LINES} lines a language holds exactly {PER_KIND} values of each kind.
 - The first {LINES} lines of a file are the small size, so `--n {LINES}` picks it.
 - Tags on a line: its block, its carrier sentence, the written format of each value, a voice slot and a speed.

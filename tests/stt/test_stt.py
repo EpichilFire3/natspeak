@@ -12,14 +12,14 @@ import pytest
 import respx
 import soundfile as sf
 
-from voice_ai.cache.store import CacheDamaged, CacheMiss, CacheStore
-from voice_ai.config import get_settings
-from voice_ai.cost.guard import CostGuard, OverBudget, load_prices
-from voice_ai.providers._http import MissingKey, VendorError
-from voice_ai.providers.sarvam_stt import URL as SARVAM_URL
-from voice_ai.stt import Transcriber, Transcript, Word, available, get_transcriber
-from voice_ai.stt.gemini import URL as GEMINI_URL
-from voice_ai.stt.groq import URL as GROQ_URL
+from natspeak.cache.store import CacheDamaged, CacheMiss, CacheStore
+from natspeak.config import get_settings
+from natspeak.cost.guard import CostGuard, OverBudget, load_prices
+from natspeak.providers._http import MissingKey, VendorError
+from natspeak.providers.sarvam_stt import URL as SARVAM_URL
+from natspeak.stt import Transcriber, Transcript, Word, available, get_transcriber
+from natspeak.stt.gemini import URL as GEMINI_URL
+from natspeak.stt.groq import URL as GROQ_URL
 
 from .conftest import KEY
 
@@ -488,7 +488,7 @@ def test_live_transcribe(name, model):
     settings = get_settings()
     if settings.kit_cache_mode == "replay" or not getattr(settings, f"{name}_api_key"):
         pytest.skip(f"needs KIT_CACHE_MODE=record or live and {name.upper()}_API_KEY")
-    from voice_ai.providers.mock import FIXTURES
+    from natspeak.providers.mock import FIXTURES
 
     t = get_transcriber(name).transcribe(FIXTURES / "hindi_question.wav", "hi-IN", model=model)
     assert t.provider == name  # the fixture is synthetic, so what is heard in it is not checked

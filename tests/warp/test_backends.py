@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 from scipy.signal import resample_poly
 
-from voice_ai.analysis.measures import f0_track
-from voice_ai.contracts import WarpBackend
-from voice_ai.warp import get_backend
+from natspeak.analysis.measures import f0_track
+from natspeak.contracts import WarpBackend
+from natspeak.warp import get_backend
 
 SR = 24_000
 
@@ -86,7 +86,7 @@ def test_f0_edit_is_anchored_on_source_time(backend):
 
 
 def test_silence_stays_unvoiced():
-    from voice_ai.warp.world_backend import WorldBackend
+    from natspeak.warp.world_backend import WorldBackend
 
     x = pulse_train(pad=0.5) + np.random.default_rng(0).normal(0, 3e-5, int(2.0 * SR)).astype(np.float32)
     state = WorldBackend().analyse(x, SR)

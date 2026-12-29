@@ -1,7 +1,7 @@
 # Module interfaces (agreed before the parallel build)
 
 Modules use each other through these signatures.
-All paths are under `src/voice_ai/`. Audio arrays are mono float32 in [-1, 1].
+All paths are under `src/natspeak/`. Audio arrays are mono float32 in [-1, 1].
 
 | Module | Owner | Public API |
 | --- | --- | --- |

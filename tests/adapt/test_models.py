@@ -1,8 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
-from voice_ai.adapt import models as m
-from voice_ai.contracts import SpanKind, Verdict
+from natspeak.adapt import models as m
+from natspeak.contracts import SpanKind, Verdict
 
 
 def _target(**kw):
@@ -153,9 +153,9 @@ def test_bench_row_needs_a_scorer():
 
 # --- regressions from the design review -----------------------------------------------------------
 
-from voice_ai.bench import data  # noqa: E402
-from voice_ai.cost.guard import load_prices  # noqa: E402
-from voice_ai.text.spoken import say  # noqa: E402
+from natspeak.bench import data  # noqa: E402
+from natspeak.cost.guard import load_prices  # noqa: E402
+from natspeak.text.spoken import say  # noqa: E402
 
 
 @pytest.mark.parametrize("n", range(1, 17))

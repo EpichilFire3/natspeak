@@ -3,24 +3,24 @@ import json
 import numpy as np
 import pytest
 
-from voice_ai.audio import write_wav
-from voice_ai.contracts import Timing, WordSpan
-from voice_ai.quality.accuracy import (
+from natspeak.audio import write_wav
+from natspeak.contracts import Timing, WordSpan
+from natspeak.quality.accuracy import (
     alignment_error,
     onset_error_ms,
     pause_accuracy,
     pitch_error_cents,
     pitch_shift_accuracy,
 )
-from voice_ai.quality.clicks import detect_clicks
-from voice_ai.quality.loudness import (
+from natspeak.quality.clicks import detect_clicks
+from natspeak.quality.loudness import (
     check_loudness,
     check_peak,
     measure_lufs,
     normalise_loudness,
     true_peak_dbfs,
 )
-from voice_ai.quality.report import check_dir, write_report
+from natspeak.quality.report import check_dir, write_report
 
 SR = 24000
 
@@ -185,10 +185,10 @@ def test_two_close_clicks_do_not_hide_each_other(gap_ms):
 def test_no_clicks_in_the_synthetic_test_set(tmp_path):
     from pathlib import Path
 
-    from voice_ai.audio import read_wav
-    from voice_ai.contracts import SynthRequest
-    from voice_ai.providers.synthetic import SyntheticProvider
-    from voice_ai.text.testset import load_testset
+    from natspeak.audio import read_wav
+    from natspeak.contracts import SynthRequest
+    from natspeak.providers.synthetic import SyntheticProvider
+    from natspeak.text.testset import load_testset
 
     speaker = SyntheticProvider(out_dir=tmp_path)
     items = load_testset(Path(__file__).resolve().parents[2] / "data" / "testset")

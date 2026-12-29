@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from voice_ai.adapt.models import CapabilityRow, Need
-from voice_ai.analysis.measures import f0_track, find_pauses, measure_clip
-from voice_ai.analysis.probe import (
+from natspeak.adapt.models import CapabilityRow, Need
+from natspeak.analysis.measures import f0_track, find_pauses, measure_clip
+from natspeak.analysis.probe import (
     Outcome,
     ProbeCall,
     StudyGuard,
@@ -34,9 +34,9 @@ from voice_ai.analysis.probe import (
     run_probe,
     write_results,
 )
-from voice_ai.audio import write_wav
-from voice_ai.cache.store import CacheStore
-from voice_ai.contracts import (
+from natspeak.audio import write_wav
+from natspeak.cache.store import CacheStore
+from natspeak.contracts import (
     ProbeRow,
     SynthRequest,
     SynthResult,
@@ -46,8 +46,8 @@ from voice_ai.contracts import (
     Verdict,
     WordSpan,
 )
-from voice_ai.cost.guard import CostGuard, OverBudget
-from voice_ai.providers.registry import get_provider
+from natspeak.cost.guard import CostGuard, OverBudget
+from natspeak.providers.registry import get_provider
 
 PLAN = Path(__file__).parents[2] / "config" / "probe_plan.yaml"
 
@@ -99,7 +99,7 @@ def test_unknown_provider_gets_default_settings_only():
 
 
 def test_dry_run_counts_what_the_adapters_bill(tmp_path):
-    from voice_ai.providers.registry import get_provider
+    from natspeak.providers.registry import get_provider
 
     summary = run_probe(PLAN, tmp_path, dry_run=True, items=ITEMS)
     for name in ("sarvam", "elevenlabs"):
@@ -315,9 +315,9 @@ def test_one_repeated_pair_is_not_enough():
 
 @pytest.fixture(scope="module")
 def spoken(tmp_path_factory):
-    from voice_ai.analysis.probe import count_syllables
-    from voice_ai.providers.synthetic import SyntheticProvider
-    from voice_ai.text.testset import load_testset
+    from natspeak.analysis.probe import count_syllables
+    from natspeak.providers.synthetic import SyntheticProvider
+    from natspeak.text.testset import load_testset
 
     provider = SyntheticProvider(out_dir=tmp_path_factory.mktemp("spoken"))
     chosen = [i for i in load_testset() if i.in_sweep_subset][:6]
@@ -518,7 +518,7 @@ class FakeVendor:
 
 def test_repeats_reach_the_vendor_and_then_replay(tmp_path, monkeypatch):
     vendor = FakeVendor(tmp_path)
-    monkeypatch.setattr("voice_ai.providers.registry.get_provider", lambda name, **kw: vendor)
+    monkeypatch.setattr("natspeak.providers.registry.get_provider", lambda name, **kw: vendor)
 
     def probe(mode):
         return run_probe(PLAN, tmp_path / "out", provider_override="sarvam", items=ITEMS[:2], charts=False,
@@ -548,7 +548,7 @@ def test_repeats_reach_the_vendor_and_then_replay(tmp_path, monkeypatch):
     "क्या तुम कल शाम को मेरे साथ चलोगे?",
 ])
 def test_measures_recover_synthetic_truth(text):
-    from voice_ai.providers.synthetic import SyntheticProvider
+    from natspeak.providers.synthetic import SyntheticProvider
 
     made = SyntheticProvider().render(SynthRequest(provider="synthetic", model="synthetic-v1", text=text))
     truth = [(a, b) for a, b in made.pauses if b - a >= 0.15]

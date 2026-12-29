@@ -25,11 +25,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from voice_ai.cache.store import CacheStore, cached_synth
-from voice_ai.contracts import Provider, SynthRequest, SynthStatus
-from voice_ai.cost.guard import CostGuard, estimate_inr
-from voice_ai.providers.registry import get_provider
-from voice_ai.text.normalize import normalize
+from natspeak.cache.store import CacheStore, cached_synth
+from natspeak.contracts import Provider, SynthRequest, SynthStatus
+from natspeak.cost.guard import CostGuard, estimate_inr
+from natspeak.providers.registry import get_provider
+from natspeak.text.normalize import normalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_check import PAGE, to_mp3  # noqa: E402

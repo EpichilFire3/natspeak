@@ -10,7 +10,7 @@ and eight span kinds are shared by design, so this measures shape, not meaning.
 fictional. India reserves no range of fictional phone numbers, so a number here could belong to someone:
 never dial or message any of them.
 
-- Fields are those of `Utterance` in `src/voice_ai/contracts/models.py`, plus `tags`.
+- Fields are those of `Utterance` in `src/natspeak/contracts/models.py`, plus `tags`.
 - Span values are canonical (see `SpanKind`). For names and addresses the value is the text itself.
 - Numeric dates are day/month/year, as written in India: 09/01/2027 is 9 January.
 - A time span includes its day part ("शाम 6:30 बजे"), so the 24-hour value can be read from the span.
@@ -20,11 +20,11 @@ never dial or message any of them.
 - Every line has `needs_native_review: true`.
 
 ```
-uv run python -m voice_ai.bench.data --stats
+uv run python -m natspeak.bench.data --stats
 ```
 
 `validate()` also reads each span back from the text and rejects a value that differs or an impossible date.
 
-`voice_ai.bench.data` offers `load(language)`, `load_items(language)` (keeps the tags), `validate()` and
+`natspeak.bench.data` offers `load(language)`, `load_items(language)` (keeps the tags), `validate()` and
 `generate(language, n, seed, scenarios=None)`, which fills the three templates per scenario per language
-in `src/voice_ai/bench/templates.py` with seeded values.
+in `src/natspeak/bench/templates.py` with seeded values.

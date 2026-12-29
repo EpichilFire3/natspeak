@@ -2,8 +2,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from voice_ai.contracts import TagKind
-from voice_ai.warp.markup import MarkupError, parse, render
+from natspeak.contracts import TagKind
+from natspeak.warp.markup import MarkupError, parse, render
 
 
 def spans(doc):
@@ -106,7 +106,7 @@ def test_round_trip_property(text):
 
 @given(st.text(alphabet="aक/*[]{}\\ .", max_size=12))
 def test_any_plain_text_can_be_escaped(text):
-    from voice_ai.contracts import MarkupDoc
+    from natspeak.contracts import MarkupDoc
 
     doc = MarkupDoc(plain_text=text)
     assert parse(render(doc)) == doc

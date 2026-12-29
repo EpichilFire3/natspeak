@@ -4,10 +4,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from voice_ai.text.akshara import split_aksharas
-from voice_ai.text.normalize import HI, MR, normalize, number_to_words
-from voice_ai.text.schwa import syllable_count, syllables
-from voice_ai.text.tokens import tokenize_words
+from natspeak.text.akshara import split_aksharas
+from natspeak.text.normalize import HI, MR, normalize, number_to_words
+from natspeak.text.schwa import syllable_count, syllables
+from natspeak.text.tokens import tokenize_words
 
 # The cases of this file are style v1, which the stored benchmark runs were made in.
 normalize = partial(normalize, style="v1")

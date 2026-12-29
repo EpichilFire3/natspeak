@@ -9,8 +9,8 @@ from decimal import Decimal
 
 import pytest
 
-from voice_ai.text import spoken, style_v2, style_v3
-from voice_ai.text.entities import find_entities, match
+from natspeak.text import spoken, style_v2, style_v3
+from natspeak.text.entities import find_entities, match
 
 LANGUAGES = ["hi-IN", "mr-IN", "gu-IN", "en-IN"]
 

@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import pytest
 
-from voice_ai.text.entities import match
-from voice_ai.text.normalize import normalize
-from voice_ai.text.style_v3 import forms
+from natspeak.text.entities import match
+from natspeak.text.normalize import normalize
+from natspeak.text.style_v3 import forms
 
 LANGUAGES = ("hi-IN", "mr-IN", "gu-IN", "en-IN")
 

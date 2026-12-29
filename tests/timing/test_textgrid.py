@@ -1,7 +1,7 @@
 import pytest
 
-from voice_ai.contracts import SyllableSpan, Timing, WordSpan
-from voice_ai.timing.textgrid import read_textgrid, write_textgrid
+from natspeak.contracts import SyllableSpan, Timing, WordSpan
+from natspeak.timing.textgrid import read_textgrid, write_textgrid
 
 
 def sample():

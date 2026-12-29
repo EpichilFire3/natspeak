@@ -27,20 +27,20 @@ from pathlib import Path
 
 import soundfile as sf
 
-from voice_ai.adapt.bench_run import scoring_spec
-from voice_ai.adapt.capabilities import load_capabilities
-from voice_ai.adapt.checks import evaluate
-from voice_ai.adapt.models import TEXT_LEVERS, Attempt, Channel, Lever, ListenerContext
-from voice_ai.adapt.policy import make_plan
-from voice_ai.adapt.realise import _pieces, realise
-from voice_ai.analysis.measures import find_pauses
-from voice_ai.analysis.spans import measure_span
-from voice_ai.audio import read_wav
-from voice_ai.bench.data import LANGUAGES, load, validate
-from voice_ai.channel.sim import simulate
-from voice_ai.contracts import Utterance
-from voice_ai.quality.loudness import normalise_loudness
-from voice_ai.timing.aligners import get_aligner
+from natspeak.adapt.bench_run import scoring_spec
+from natspeak.adapt.capabilities import load_capabilities
+from natspeak.adapt.checks import evaluate
+from natspeak.adapt.models import TEXT_LEVERS, Attempt, Channel, Lever, ListenerContext
+from natspeak.adapt.policy import make_plan
+from natspeak.adapt.realise import _pieces, realise
+from natspeak.analysis.measures import find_pauses
+from natspeak.analysis.spans import measure_span
+from natspeak.audio import read_wav
+from natspeak.bench.data import LANGUAGES, load, validate
+from natspeak.channel.sim import simulate
+from natspeak.contracts import Utterance
+from natspeak.quality.loudness import normalise_loudness
+from natspeak.timing.aligners import get_aligner
 
 ROOT = Path(__file__).resolve().parents[1]
 LINES = ROOT / "data" / "delivery"

@@ -12,7 +12,7 @@ What is asked, on the phone channel, from the strict panel's scores in <run>/row
 - Calibration, per language: up to 6 values that `adaptive` and `level0` both had heard and up to 6 that both
   had missed, drawn with a fixed seed from the values not in A or B. One clip each; the two arms take turns.
 
-The clips are the channel copies `pkit bench export` writes to <run>/judge/audio. A copy that is not there is
+The clips are the copies `natspeak bench export` writes to <run>/judge/audio. A copy that is not there is
 made here with the same function, for the wanted clips only, and not kept.
 """
 
@@ -207,7 +207,7 @@ def make_clips(sets: dict[str, list[dict]], runs: list[Path], out: Path) -> tupl
             copies = {e["id"]: run / "judge" / e["path"] for e in entries}
             missing = [cid for cid in ids if cid not in copies or not copies[cid].exists()]
             if missing:
-                from voice_ai.adapt.bench_run import clip_audio, load_clips
+                from natspeak.adapt.bench_run import clip_audio, load_clips
 
                 clips = load_clips(run)
                 for cid in missing:

@@ -10,12 +10,12 @@ from functools import lru_cache
 import numpy as np
 import pytest
 
-from voice_ai.analysis.spans import active_level_dbfs
-from voice_ai.channel import PRESETS, ChannelSpec, CodecUnavailable, simulate
-from voice_ai.channel.noise import NOISES, make_noise
-from voice_ai.channel.sim import _FFMPEG, PACKET_S, alaw_decode, alaw_encode, mulaw_decode, mulaw_encode
-from voice_ai.contracts import SynthRequest
-from voice_ai.providers.synthetic import SyntheticProvider
+from natspeak.analysis.spans import active_level_dbfs
+from natspeak.channel import PRESETS, ChannelSpec, CodecUnavailable, simulate
+from natspeak.channel.noise import NOISES, make_noise
+from natspeak.channel.sim import _FFMPEG, PACKET_S, alaw_decode, alaw_encode, mulaw_decode, mulaw_encode
+from natspeak.contracts import SynthRequest
+from natspeak.providers.synthetic import SyntheticProvider
 
 ALL_INT16 = np.arange(-32768, 32768).astype(np.int16)
 

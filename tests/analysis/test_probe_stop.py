@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from voice_ai.analysis.probe import StudyGuard, collect, load_plan, ordered_calls, run_probe
-from voice_ai.cache.store import CacheStore
-from voice_ai.cli import app
-from voice_ai.config import Settings
-from voice_ai.contracts import SynthResult, SynthStatus
-from voice_ai.cost.guard import CostGuard, OverBudget
-from voice_ai.providers._http import VendorError
-from voice_ai.providers.registry import get_provider
+from natspeak.analysis.probe import StudyGuard, collect, load_plan, ordered_calls, run_probe
+from natspeak.cache.store import CacheStore
+from natspeak.cli import app
+from natspeak.config import Settings
+from natspeak.contracts import SynthResult, SynthStatus
+from natspeak.cost.guard import CostGuard, OverBudget
+from natspeak.providers._http import VendorError
+from natspeak.providers.registry import get_provider
 
 REPO = Path(__file__).resolve().parents[2]
 PLAN = REPO / "config" / "probe_plan.yaml"
@@ -45,7 +45,7 @@ class Refuses:
 def vendor(monkeypatch):
     def install(code):
         made = Refuses(code)
-        monkeypatch.setattr("voice_ai.providers.registry.get_provider", lambda name, **kw: made)
+        monkeypatch.setattr("natspeak.providers.registry.get_provider", lambda name, **kw: made)
         return made
     return install
 
@@ -106,7 +106,7 @@ def test_a_call_the_shared_cap_refuses_is_not_logged_as_spent(tmp_path):
 
 
 def test_a_call_the_vendor_refuses_costs_nothing_in_either_ledger(tmp_path):
-    from voice_ai.cache.store import cached_synth
+    from natspeak.cache.store import cached_synth
 
     shared = CostGuard(tmp_path / "shared.jsonl")
     guard = StudyGuard(tmp_path / "own.jsonl", shared, {}, {})

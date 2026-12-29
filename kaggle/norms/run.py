@@ -27,7 +27,7 @@ import uroman  # noqa: E402
 from huggingface_hub import hf_hub_download  # noqa: E402
 from silero_vad import load_silero_vad  # noqa: E402
 
-# __INCLUDE__ src/voice_ai/text/spoken.py as SPOKEN_SRC
+# __INCLUDE__ src/natspeak/text/spoken.py as SPOKEN_SRC
 spoken = {"__name__": "spoken"}
 exec(SPOKEN_SRC, spoken)  # noqa: F821 - kaggle_run.py fills it in from the line above
 

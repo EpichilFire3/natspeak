@@ -3,10 +3,10 @@
     uv run --no-sync python scripts/eval_measures.py out/bench/evalset-v4flash-phone \
       --judge out/bench/evalset-v4flash-whisper --judge out/bench/evalset-v4flash-indic
 
-RUN is a folder whose phone line has been scored, by `pkit bench panel` as a rule. `--judge` adds copies of
+RUN is a folder whose phone line is scored, by `natspeak bench panel` as a rule. `--judge` adds copies of
 the same run that one recogniser scored alone, for the line conditions the panel did not hear. Writes
 measures.md and measures.json into RUN/report, beside report.md. Reads stored files only: no call, no audio,
-no cost. What is measured: docs/eval-plan.md. How: src/voice_ai/analysis/run_measures.py.
+no cost. What is measured: docs/eval-plan.md. How: src/natspeak/analysis/run_measures.py.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import json
 import sys
 from pathlib import Path
 
-from voice_ai.analysis.run_measures import headline_text, load, measure, to_markdown
+from natspeak.analysis.run_measures import headline_text, load, measure, to_markdown
 
 
 def main(argv: list[str] | None = None) -> int:

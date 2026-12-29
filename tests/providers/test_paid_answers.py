@@ -7,11 +7,11 @@ import httpx
 import pytest
 import respx
 
-from voice_ai.cache.store import CacheMiss, CacheStore, cached_synth
-from voice_ai.contracts import SynthRequest
-from voice_ai.cost.guard import CostGuard
-from voice_ai.providers import elevenlabs, sarvam
-from voice_ai.providers.registry import get_provider
+from natspeak.cache.store import CacheMiss, CacheStore, cached_synth
+from natspeak.contracts import SynthRequest
+from natspeak.cost.guard import CostGuard
+from natspeak.providers import elevenlabs, sarvam
+from natspeak.providers.registry import get_provider
 
 VENDORS = {
     "sarvam": ("bulbul:v3", sarvam.URL, lambda wav: {"audios": [wav]}),

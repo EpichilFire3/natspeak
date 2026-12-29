@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from voice_ai.adapt.bench_run import (
+from natspeak.adapt.bench_run import (
     UNSCORED,
     Channel,
     LineCondition,
@@ -21,10 +21,10 @@ from voice_ai.adapt.bench_run import (
     score_from_transcripts,
     score_panel,
 )
-from voice_ai.adapt.report import Difference, error_difference, interval_result, write_report
-from voice_ai.analysis import run_measures as M
-from voice_ai.bench.data import BenchItem
-from voice_ai.text.entities import match
+from natspeak.adapt.report import Difference, error_difference, interval_result, write_report
+from natspeak.analysis import run_measures as M
+from natspeak.bench.data import BenchItem
+from natspeak.text.entities import match
 
 ROOT = Path(__file__).resolve().parents[2]
 

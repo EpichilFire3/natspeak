@@ -5,15 +5,15 @@ import pytest
 from scipy.signal import butter, sosfiltfilt
 from typer.testing import CliRunner
 
-from voice_ai.analysis.measures import f0_track
-from voice_ai.cli import app
-from voice_ai.contracts import Melody, Note, Timing, WordSpan
-from voice_ai.quality.clicks import detect_clicks
-from voice_ai.quality.loudness import measure_lufs, true_peak_dbfs
-from voice_ai.sing.backing import backing
-from voice_ai.sing.render import render
-from voice_ai.sing.sargam import SargamError, midi_to_hz, parse_lyrics, parse_sargam
-from voice_ai.sing.track import make_track, measure, snap_to_pauses, speak
+from natspeak.analysis.measures import f0_track
+from natspeak.cli import app
+from natspeak.contracts import Melody, Note, Timing, WordSpan
+from natspeak.quality.clicks import detect_clicks
+from natspeak.quality.loudness import measure_lufs, true_peak_dbfs
+from natspeak.sing.backing import backing
+from natspeak.sing.render import render
+from natspeak.sing.sargam import SargamError, midi_to_hz, parse_lyrics, parse_sargam
+from natspeak.sing.track import make_track, measure, snap_to_pauses, speak
 
 HINDI = ("SR G P - | PM G R . | PG RG S -", "बारिश आई, चाय बनाओ, गीत सुना~ओ।", "hi-IN")
 MARATHI = ("Sg m P - | Pm g R . | m gR S -", "पाऊस आला, मातीचा वास, गोड हा~ तास।", "mr-IN")
@@ -124,7 +124,7 @@ def test_held_notes_are_measured(tmp_path, monkeypatch, line, tempo):
 
 
 def test_mistakes_are_found_before_paying(monkeypatch):
-    monkeypatch.setattr("voice_ai.sing.track.speak", lambda *a: pytest.fail("speech was bought"))
+    monkeypatch.setattr("natspeak.sing.track.speak", lambda *a: pytest.fail("speech was bought"))
     with pytest.raises(ValueError, match="use robot or smooth"):
         make_track("S R G P", "चाय बनाओ", preset="foo")
     with pytest.raises(SargamError, match="4 syllables"):

@@ -1,11 +1,11 @@
-"""`pkit say`, offline: the synthetic voice and the simulated recogniser."""
+"""`natspeak say`, offline: the synthetic voice and the simulated recogniser."""
 
 from __future__ import annotations
 
 from typer.testing import CliRunner
 
-from voice_ai.adapt.models import Trace
-from voice_ai.cli import app
+from natspeak.adapt.models import Trace
+from natspeak.cli import app
 
 
 def test_say_writes_audio_scorecard_and_trace(tmp_path):

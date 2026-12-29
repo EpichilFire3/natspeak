@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from voice_ai.adapt.capabilities import load_capabilities
-from voice_ai.adapt.models import (
+from natspeak.adapt.capabilities import load_capabilities
+from natspeak.adapt.models import (
     Attempt,
     Level,
     Lever,
@@ -18,10 +18,10 @@ from voice_ai.adapt.models import (
     Scorecard,
     SpanScore,
 )
-from voice_ai.adapt.policy import make_plan, next_plan
-from voice_ai.adapt.realise import _pieces
-from voice_ai.bench.data import LANGUAGES, load
-from voice_ai.contracts import CriticalSpan, Utterance
+from natspeak.adapt.policy import make_plan, next_plan
+from natspeak.adapt.realise import _pieces
+from natspeak.bench.data import LANGUAGES, load
+from natspeak.contracts import CriticalSpan, Utterance
 
 FLASH = ("sarvam", "bulbul:v4-flash")
 RUNS = Path(__file__).resolve().parents[2] / "out" / "bench"
@@ -229,8 +229,8 @@ def test_options_are_for_v3_only(caps):
 
 
 def test_the_loop_passes_the_options_on(caps, tmp_path):
-    from voice_ai.adapt.loop import adapt
-    from voice_ai.adapt.sim import MockRecogniser
+    from natspeak.adapt.loop import adapt
+    from natspeak.adapt.sim import MockRecogniser
 
     u = _marked("en-IN", "Your code is 4554. Thanks.", ("code", "4554", "4554"))
     context = ListenerContext(slow_pace=True, max_length_ratio=3.0)  # starts at level 1

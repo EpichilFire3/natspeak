@@ -1,6 +1,6 @@
 # Architecture
 
-voice-ai takes speech from any text-to-speech vendor, finds where each word and syllable falls, applies the prosody asked for in the markup, and checks the result. Everything runs on a CPU.
+natspeak takes speech from any text-to-speech vendor, finds where each word and syllable falls, applies the prosody asked for in the markup, and checks the result. Everything runs on a CPU.
 
 ```mermaid
 flowchart LR

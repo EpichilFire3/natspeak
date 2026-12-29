@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from voice_ai.audio import read_wav, sha256_file, write_wav
-from voice_ai.cache.store import CacheDamaged, CacheMiss, CacheStore, cached_synth, request_hash
-from voice_ai.cli import app
-from voice_ai.config import Settings, get_settings
-from voice_ai.contracts import SynthRequest, SynthResult, SynthStatus, Timing, WordSpan
-from voice_ai.cost.guard import CostGuard, LedgerError, OverBudget, estimate_inr, load_prices, waive_caps
+from natspeak.audio import read_wav, sha256_file, write_wav
+from natspeak.cache.store import CacheDamaged, CacheMiss, CacheStore, cached_synth, request_hash
+from natspeak.cli import app
+from natspeak.config import Settings, get_settings
+from natspeak.contracts import SynthRequest, SynthResult, SynthStatus, Timing, WordSpan
+from natspeak.cost.guard import CostGuard, LedgerError, OverBudget, estimate_inr, load_prices, waive_caps
 
 SR = 24000
 SECRET = "sk-very-secret-value"
@@ -398,8 +398,8 @@ def test_only_unsent_errors_are_free(tmp_path, detail, spent):
 
 
 def test_estimate_counts_billed_characters_like_the_dry_run(monkeypatch):
-    from voice_ai.analysis.probe import run_probe
-    from voice_ai.cli import _plan_calls, _totals
+    from natspeak.analysis.probe import run_probe
+    from natspeak.cli import _plan_calls, _totals
 
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
     plan = Path("config/probe_plan.yaml")

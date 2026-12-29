@@ -1,7 +1,7 @@
 import pytest
 
-from voice_ai.text.phrasing import suggest_phrases
-from voice_ai.text.testset import ALL_LANGUAGES, load_testset
+from natspeak.text.phrasing import suggest_phrases
+from natspeak.text.testset import ALL_LANGUAGES, load_testset
 
 
 @pytest.mark.parametrize(
