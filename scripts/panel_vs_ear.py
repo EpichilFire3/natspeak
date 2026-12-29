@@ -264,11 +264,9 @@ def wording() -> list[str]:
 
 
 def not_joined() -> list[str]:
-    taken = len(list((ROOT / "site/listen/results").glob("*.json")))
     return ["", "== Not joined to the panel",
             "  Dictation (36 values) and the natural-speech check (32 clips): no panel read those clips.",
             "  One recogniser did, so they are shown above against that one only.",
-            f"  The old listening test (site/listen): {taken} answer files. It was never taken.",
             "  bulbul:v4-flash and eleven_v4 on the benchmark lines: the panel read them, nobody heard them."]
 
 

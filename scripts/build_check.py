@@ -40,7 +40,7 @@ CHANNEL = "phone"
 CLAIMS = {"B": ("adaptive", "level0"), "A": ("adaptive", "redraw")}
 SAMPLE = 6  # calibration values of each sort, per language
 APART = 5  # clips of one line are kept this many trials apart where the set allows it
-BITRATE, RATE = "48k", 16000  # as in build_listening.py: 16 kHz MP3 plays everywhere, 8 kHz MP3 does not
+BITRATE, RATE = "48k", 16000  # 16 kHz MP3 plays everywhere, 8 kHz MP3 does not
 
 
 def digest(*parts) -> str:
