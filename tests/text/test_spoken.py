@@ -96,8 +96,8 @@ def test_bad_values_are_refused(bad):
 @pytest.mark.parametrize(
     "text,language,want",
     [
-        ("9.30 बजे आइए", "hi-IN", "नौ बजकर तीस मिनट आइए"),  # HANDOFF defect 6
-        ("A4 पेपर", "hi-IN", "A four पेपर"),  # HANDOFF defect 6
+        ("9.30 बजे आइए", "hi-IN", "नौ बजकर तीस मिनट आइए"),  # a time written with a dot
+        ("A4 पेपर", "hi-IN", "A four पेपर"),  # a letter written onto a number
         ("Rs. 500.50 बाकी", "hi-IN", "पाँच सौ रुपये पचास पैसे बाकी"),
         ("रु. 5 लाख", "mr-IN", "पाच लाख रुपये"),
         ("₹1,25,000", "gu-IN", "એક લાખ પચ્ચીસ હજાર રૂપિયા"),

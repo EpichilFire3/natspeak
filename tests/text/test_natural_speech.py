@@ -1,7 +1,7 @@
 """Natural speech (style v3): how each kind of value is said, rule by rule.
 
-The rules are the table in docs/natural-speech.md, in its order, with the
-answers of 28 Dec. Each is quoted above its cases. A case is (language, what is written, what is said).
+The rules are those settled on 27 December in docs/natural-speech.md, in its order, with the answers of
+28 December. Each is quoted above its cases. A case is (language, what is written, what is said).
 
 Style v3 is what the kit does when no style is named, so no call here names one.
 

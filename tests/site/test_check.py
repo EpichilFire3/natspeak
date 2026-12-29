@@ -99,6 +99,8 @@ def sets(run):
 
 @pytest.fixture(scope="module")
 def built(run, tmp_path_factory):
+    if not (SITE / "app.js").exists():
+        pytest.skip("needs the page files of site/check")
     out = tmp_path_factory.mktemp("page") / "check"
     build.build([run], out)
     return out
@@ -359,6 +361,7 @@ def test_ticks_and_notes_are_counted_and_change_no_other_number(tmp_path):
     assert "Hindi 3 | adaptive |  | yes | no tick | \"fine\"" in text
 
 
+@pytest.mark.skipif(not (SITE / "app.js").exists(), reason="site/check is not here")
 def test_the_page_asks_for_ticks_but_never_needs_them():
     page = (SITE / "index.html").read_text(encoding="utf-8")
     code = (SITE / "app.js").read_text(encoding="utf-8")

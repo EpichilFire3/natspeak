@@ -323,7 +323,7 @@ def _time_parts(t: str | _dt.time) -> tuple[int, int]:
 
 
 def day_part(hour: int, language: str, style: str = "v1") -> str:
-    """The word for the part of the day. Style v3 has its own hours (docs/natural-speech.md, "Settled")."""
+    """The word for the part of the day. Style v3 has its own hours (docs/natural-speech.md)."""
     morning, afternoon, evening, night = DAY_PARTS[lang_code(language)]
     if style == "v3":
         if 5 <= hour < 12:

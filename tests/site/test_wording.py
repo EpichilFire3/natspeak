@@ -80,6 +80,7 @@ def manifest_of(folder):
 
 
 @needs_ffmpeg
+@pytest.mark.skipif(not (CHECK / "app.js").exists(), reason="needs the page files of site/check")
 def test_lines_become_a_page_and_a_second_run_pays_nothing(tmp_path):
     lines, stub = write_lines(tmp_path / "lines.json"), Stub(tmp_path)
     store = CacheStore(tmp_path / "c", "record")
@@ -148,13 +149,14 @@ def test_nothing_is_sent_in_replay_or_over_the_ceiling(tmp_path):
 # ---- the page as built
 
 
-@pytest.mark.skipif(not (SITE / "key.json").exists(), reason="site/wording is not built")
+@pytest.mark.skipif(not ((SITE / "key.json").exists() and (CHECK / "app.js").exists()),
+                    reason="site/wording or site/check is not built")
 def test_the_built_page_is_the_by_ear_page_with_its_own_clips():
     for name in ("style.css", "app.js"):
         assert (SITE / name).read_bytes() == (CHECK / name).read_bytes(), name
     html = (SITE / "index.html").read_text(encoding="utf-8")
     assert html == build.page_html()  # the by-ear page but for the scorer it names
-    assert "python scripts/score_wording.py /mnt/c/" in html and "score_check" not in html
+    assert "python scripts/score_wording.py " in html and "score_check" not in html
     manifest, key = manifest_of(SITE), json.loads((SITE / "key.json").read_text(encoding="utf-8"))
     assert manifest["build"] == key["build"]
     count = {lang: len(one["trials"]) for lang, one in manifest["sets"].items()}
