@@ -11,3 +11,57 @@ __pycache__/
 dist/
 .snapshots/
 .claude/
+
+# >>> epf3 ignore list (setup-skills; generated, rewritten on every run)
+# epf3 working files
+.epf3/
+.worktrees/
+.trail/
+graft/
+.claude/*
+!.claude/settings.json
+!.claude/rules/
+
+# temp files
+tmp/
+temp/
+*.tmp
+*.swp
+*.swo
+*~
+nohup.out
+
+# python caches
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+# <<< epf3 ignore list
+
+# Local working files: kept on the author's machine, not part of the repo
+/STATUS.md
+/DECISIONS.md
+/BLOCKERS.md
+/HANDOFF.md
+/CLAUDE.md
+/docs/ops/
+/docs/memos/
+/docs/private/
+/docs/research/market.md
+/docs/vendors/candidates.md
+/docs/formats-and-languages.md
+/docs/native-review.md
+/scripts/machine_guard.sh
+/data/probe/ledger.jsonl
+/data/probe/ledger.jsonl.lock
+# Listening pages already used: byte-identical records with their answers
+/site/check/
+/site/check-eleven-v3/
+/site/dictate/
+/site/wording/
