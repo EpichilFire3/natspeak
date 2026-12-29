@@ -13,7 +13,7 @@ CPU seconds per second of input audio; below 1 means faster than real time on on
 
 - **Main cost:** WORLD's analysis. On the two clips measured with both, PSOLA's full warp took about 15-40% of
   WORLD's CPU time.
-- **Machine:** AMD Ryzen 5 5500U, 12 threads, WSL2. Load average was 10.6 at the start and 11.6 at the end,
+- **Machine:** AMD Ryzen 5 5500U, 12 threads, Linux. Load average was 10.6 at the start and 11.6 at the end,
   because other jobs were running.
 - **Method:** process time, not elapsed time; one timed call after one warm-up; 24 kHz synthetic speech.
 - **Precision:** rough. The 21.8 s WORLD warp came out cheaper than its own analysis, which can only be noise

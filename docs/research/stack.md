@@ -220,6 +220,4 @@ Hugging Face login once, and description control is soft (measure it, which is w
 ## Things that differ from what we first assumed
 - The repo already has two vendor-based aligners (ElevenLabs character times, Sarvam word times) besides the heuristic
   segmenter.
-- The project log: 99 of 101 end-to-end checks pass; singing (`sing/`) not started; no git in this folder.
-- `docs/licences.md` lists PyTorch as deliberately excluded; update it, and add the NC weight licences.
 - `pip` is not on PATH; `uv` is.

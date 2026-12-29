@@ -6,8 +6,8 @@ Free and offline. Same schema as data/bench (`natspeak.bench.data.BenchItem`). T
 a block is LINES lines a language, holding exactly PER_KIND values of each of the eight kinds. Small is one
 block, middle two, large four. A smaller size is always the first lines of a larger one, so `--n` picks it.
 
-Carrier sentences come from src/natspeak/bench/templates.py, from the lines of data/bench and from lines the
-listening pages have already played (HEARD); REWORDED holds old ones that were changed and NEW the ones
+Carrier sentences come from src/natspeak/bench/templates.py, from the lines of data/bench and from lines
+already heard on the listening pages (HEARD); REWORDED holds old ones that were changed and NEW the ones
 written for this set. A sentence is used at most twice in a block. FITS says which values suit it.
 The tags of a line say what is in it:
 

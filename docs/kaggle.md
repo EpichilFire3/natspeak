@@ -20,7 +20,7 @@ the quota, and exits non-zero unless the kernel completed.
 
 `manifest.jsonl`: one `{"id", "path", "language"}` per line; `path` is relative to `--audio-dir` or absolute,
 `language` is `hi-IN`, `mr-IN`, `gu-IN` or `en-IN`. An optional `text` field is the reference: it stays on the
-laptop and makes the command print word error rate (punctuation stripped, native digits mapped to ASCII; digits
+local machine and makes the command print word error rate (punctuation stripped, native digits mapped to ASCII; digits
 against number words still counts as an error). Output `transcripts.jsonl`: `{"id", "model", "text"}`, **one row
 per clip per model**, so filter by `model` before scoring. `stats.json` has timings.
 

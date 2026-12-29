@@ -18,6 +18,7 @@ three recognisers write it, strict matching.
 
 - Measured. The interval of the difference resamples 140 sentences.
 - In the first row, 15 values were heard only in natural speech and 16 only as written.
+- By Whisper alone, natural speech did worse on this model: 16.7 % (50 of 299) not heard as written against 21.7 % (65 of 299), +5.0 points [+0.3, +10.0].
 
 ## What is worth reading
 
@@ -84,5 +85,5 @@ lower end as 3 lakh. That is a scoring fault, not a speech fault.
 - Speech: 14,462 credits on ElevenLabs' meter before one retried clip (measured by us).
 
 Full tables: `out/bench/evalset-eleven-v4-phone/report/measures.md`.
-Scored with `out/bench/evalset-v4flash/score.sh out/bench/evalset-eleven-v4`.
-Exploratory counts: `sens.py` and `half.py` in `out/bench/evalset-v4flash/`.
+Scored with `out/bench/evalset-v4flash/score.sh out/bench/evalset-eleven-v4` (the script is not in the repo).
+Exploratory counts: `sens.py` and `half.py` in `out/bench/evalset-v4flash/` (not in the repo).

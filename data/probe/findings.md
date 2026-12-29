@@ -4,7 +4,7 @@
 Sarvam's default (`shubh` on `bulbul:v3`, `shubh_enhi_ads` on `bulbul:v4-flash`), ElevenLabs `21m00Tcm4TlvDq8ikWAM`.
 
 Google speech was removed from the project on 27 December 2026. Its few rows stay in `probe.csv`, `readings_more.csv`,
-`capabilities.json` and `ledger.jsonl` as a record of the calls made, and are not discussed here.
+`capabilities.json` as a record of the calls made, and are not discussed here.
 
 | Run | What | Clips |
 | --- | --- | --- |
@@ -17,8 +17,8 @@ Google speech was removed from the project on 27 December 2026. Its few rows sta
 error. No native speaker has checked the grades. Cells are small; anything on fewer than five clips is marked **thin**.
 
 **Files.** `capabilities.json` (one row per model and need), `probe.csv` (every clip and measure of run 1),
-`readings.csv` and `readings_more.csv` (value transcripts and grades), `preprocessing.csv` (run 2), `ledger.jsonl` (spend
-of run 1), `examples/*.wav`.
+`readings.csv` and `readings_more.csv` (value transcripts and grades), `preprocessing.csv` (run 2), `examples/*.wav`. The
+spend ledger of run 1 is not in this repository.
 
 **Do not rebuild these files without care.** `python -m natspeak.analysis.probe report` rebuilds `capabilities.json` from
 the cache and drops the rows edited by hand since. `scripts/probe_readings_more.py csv` puts back that script's own

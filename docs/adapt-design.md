@@ -336,7 +336,7 @@ spend ledger. `level0` output is `adaptive`'s attempt 0.
 
 ### Money and order of runs
 
-Budget: Rs 1,000. List prices in `config/prices.yaml`; `models.ceiling_chars` gives the worst case (level 0
+List prices in `config/prices.yaml`; `models.ceiling_chars` gives the worst case (level 0
 once, adaptive retries, redraws).
 
 | Step | What | Ceiling |
@@ -349,8 +349,7 @@ once, adaptive retries, redraws).
 `wideband` and `phone` re-simulate and re-score the audio already made (speech-to-text only), so channel
 targets other than `phone_noisy`'s are untested on real vendors. Stitched pieces bill the same characters.
 Step 4 comes last and is dropped first; if money runs short in step 3, drop level2 and level3, then use
-`max_attempts=3`. Raise `KIT_MAX_SPEND_INR` (default 100) and `KIT_MAX_CHARS_ELEVENLABS` before step 3. Sarvam
-needs credit.
+`max_attempts=3`. Raise `KIT_MAX_SPEND_INR` (default 100) and `KIT_MAX_CHARS_ELEVENLABS` before step 3.
 
 ### Threats to validity
 

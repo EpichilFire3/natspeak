@@ -147,5 +147,5 @@ is street noise at 5 dB with 3 % of packets lost. Six kinds with digits.
 Measured, from our judge ledger and Kaggle's quota page. Judging made no Sarvam or ElevenLabs calls.
 The speech cost INR 296.00 at list price before tax (measured from our ledger).
 
-Full tables: `out/bench/evalset-v4flash-phone/report/measures.md`. Steps: `JUDGE_LOG.md`. Scoring: `score.sh`.
-Exploratory counts, made after seeing the result: `sens.py`, `half.py`, `trunc.py`.
+Full tables: `out/bench/evalset-v4flash-phone/report/measures.md`. Steps: `JUDGE_LOG.md`. Scoring: `score.sh`. Neither is in the repo.
+Exploratory counts, made after seeing the result: `sens.py`, `half.py`, `trunc.py` (not in the repo).
