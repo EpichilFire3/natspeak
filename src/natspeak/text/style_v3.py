@@ -190,6 +190,29 @@ def scale_at(text: str, lang: str) -> tuple[str, int, int, _Ending]:
     return " ".join(words), size, end, ending
 
 
+# ₹1.2 Cr, ₹5L, ₹50k, $3M. Small letters only right after the figures. For money alone: 5L may be litres.
+_SHORT_SCALE = re.compile(
+    r"(?:\s?(?P<short>Cr|CR|L|K|Mn|M|Bn|B)|(?P<small>cr|l|k|mn|m|bn|b)|\s(?P<cr>cr))(?![A-Za-z\d])"
+)
+_SHORT_SIZES = {"cr": 10**7, "l": 10**5, "k": 1000, "mn": 10**6, "m": 10**6, "bn": 10**9, "b": 10**9}
+_SHORT_KEYS = {10**7: "crore", 10**5: "lakh", 1000: "thousand"}
+_SHORT_WORDS = {
+    10**6: {"hi": "मिलियन", "mr": "मिलियन", "gu": "મિલિયન", "en": "million"},
+    10**9: {"hi": "बिलियन", "mr": "बिलियन", "gu": "બિલિયન", "en": "billion"},
+}
+
+
+def short_scale_at(figures: str, after: str, lang: str) -> tuple[str, int, int, _Ending]:
+    """Like `scale_at`, for the short form after the figures of an amount: "Cr" gives "crore"."""
+    m = _SHORT_SCALE.match(after)
+    # "Rs. 5,000.00 Cr" on a bank statement is a credit
+    if not m or re.fullmatch(r"\d[\d,]{3,}\.\d\d", figures):
+        return "", 1, 0, _Ending()
+    size = _SHORT_SIZES[(m["short"] or m["small"] or m["cr"]).lower()]
+    word = spoken.WORDS[lang][_SHORT_KEYS[size]] if size in _SHORT_KEYS else _SHORT_WORDS[size][lang]
+    return word, size, m.end(), _Ending()
+
+
 def _with_ending(said: str, ending: _Ending, lang: str, money: bool) -> str:
     """`said` with the ending on its last word: "... रुपये" and लाखांचे give "... रुपयांचे". `money`: that word
     is a unit, of money or percent."""
@@ -471,6 +494,8 @@ def _read(
     if figures:
         # The marked text may stop before the magnitude word, or inside it, before its ending.
         words, size, end, found = scale_at(tail + after, lang)
+        if not words and kind == "amount":
+            words, size, end, found = short_scale_at(written_number, tail + after, lang)
         inside = end <= len(tail)
         number = Decimal(written_number.replace(",", ""))
         if words and exact in (number, number * size):

@@ -68,6 +68,12 @@ is "एक लाख बीस हज़ार करोड़ रुपये".
 **Billion and trillion** are part of the amount. `$1.5 trillion` is "one and a half trillion dollars" in English and
 "डेढ़ लाख करोड़ डॉलर" in Hindi, which counts in lakh and crore. `$1,500 billion` is "one and a half trillion dollars".
 
+**Short magnitudes** are said in full beside a currency: `₹1.2 Cr` is "one crore twenty lakh rupees", `₹5L` "five lakh
+rupees", `₹50k` "fifty thousand rupees" and `$3.5M` "three and a half million dollars". Without a currency, `5L` may be
+litres and stays. `Rs. 5,000.00 Cr` is a credit on a bank statement, so its "Cr" stays.
+
+**A minus before an amount** is said: `-₹500` is "minus five hundred rupees" (माइनस, मायनस, માઇનસ).
+
 **Marathi case endings** join the unit: `₹500ला` is "पाचशे रुपयांना".
 
 ## Dates
@@ -89,6 +95,8 @@ Next, a field above 12 settles which is the day and which is the month. Only the
 
 Why: the wrong reading of a slash date is another real date. `eleven_v4` read English slash dates month first, 6 of 6
 (`data/probe/findings.md`).
+
+**A short month name between hyphens** is a date: `5-Jan-2026` and `05-JAN-26` are "fifth January twenty twenty six".
 
 **`a/b` without a year** is a date only next to a date word, such as "on", "by", "dated", "तक", "तारीख" or "को".
 Otherwise it is said as "a by b".
@@ -177,6 +185,12 @@ is spoken as "dash" (डैश, डॅश, ડેશ). A slash, a dot and an und
 Why: a caller who hears the code without its prefix has a different code from the one on their screen. We cannot know
 what pattern a code follows, so a hyphen may be part of it. "Dash" is short.
 
+**The last digits of a card or account** are a code: `Card ending 4821` is "Card ending four eight two one", and so is
+a number after "last 4 digits", "अंतिम 4 अंक", "शेवटचे 4 अंक" or "છેલ્લા 4 અંક".
+
+**An e-mail address or UPI id** is said in full, once: `ravi92@gmail.com` is "ravi nine two at the rate gmail dot com"
+and, in Hindi, "ravi नौ दो ऐट द रेट gmail डॉट com" (Marathi ॲट द रेट, Gujarati ઍટ ધ રેટ). Its words stay as written.
+
 Short names such as `A4` and `5G` stay in English and are not repeated.
 
 ## Quantities
@@ -239,6 +253,9 @@ More cases:
 - Quantities: `10-12 people` is "ten to twelve people", and `5 kg-10 kg` is "five to ten kg".
 - Floors and other ordinals: `5th-7th floor` is "fifth to seventh floor", and `5वीं-7वीं मंज़िल` is "पाँचवीं से सातवीं मंज़िल".
   In an Indian-language line, `5th-7th floor` keeps the English figures: "5th से 7th floor".
+- First to fourth, and sixth in Hindi and Gujarati, have words of their own: `1ला` is "पहला" in Hindi and "पहिला" in
+  Marathi, `2रा मजला` is "दुसरा मजला", `1લા માળે` is "પહેલા માળે". `4થી` is "ચોથી" only before a month or તારીખ, since it
+  is also "from four", and `3જી નેટવર્ક` (3G) is left alone.
 - Temperatures: `10-12°C` is "दहा ते बारा°C".
 - Years: `2026-27` is "twenty twenty six to twenty seven".
 - Short weekday names are said in full: `सोम-शुक्र` is "सोमवार से शुक्रवार".

@@ -484,9 +484,9 @@ def say(
         from .adapt.loop import adapt
         from .adapt.models import ListenerContext
         from .bench.data import LANGUAGES, load
-        from .contracts import CriticalSpan, Utterance
+        from .contracts import CriticalSpan, SpanKind, Utterance
         from .providers.registry import get_provider
-        from .text import style_v3
+        from .text import shorthand, style_v3
         from .text.entities import find_entities
 
         if style not in ("v1", "v2", "v3"):
@@ -503,13 +503,20 @@ def say(
         if utterance is None:
             if not given:
                 raise ValueError("there is nothing to say")
+            uid = f"say-{hashlib.sha256(given.encode()).hexdigest()[:8]}"
+            if style == "v3":  # the finder does not know ₹1.2 Cr or 5-Jan-2026
+                given = shorthand.expand(given, language)
             spans = [
                 CriticalSpan(kind=e.kind, value=e.value, char_start=e.char_start, char_end=e.char_end)
                 for e in find_entities(given, language)
             ]
-            if style == "v3":  # the finder reads every date day first
+            if style == "v3":  # the finder reads dates day first, and the end of a card number as a count
                 spans = [_in_order(s, given, language, date_order) for s in spans]
-            uid = f"say-{hashlib.sha256(given.encode()).hexdigest()[:8]}"
+                ends = {m.span(1) for m in shorthand.LAST_DIGITS.finditer(given)}
+                spans = [
+                    s.model_copy(update={"kind": SpanKind.code}) if (s.char_start, s.char_end) in ends else s
+                    for s in spans
+                ]
             utterance = Utterance(id=uid, language=language, text=given, spans=spans)
             if not spans:
                 typer.echo("warning: no amount, date, time, number or code found; only the signal is checked")

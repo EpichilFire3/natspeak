@@ -66,3 +66,12 @@ def test_say_adds_no_part_of_the_day_the_text_does_not_give(tmp_path):
         said[len(said)] = " ".join(trace.attempts[trace.chosen].plan.text.replace(",", "").split())
     assert said[0] == "जाँच दस बजकर पंद्रह मिनट पर तय है।"
     assert said[1] == "जाँच सुबह दस बजकर पंद्रह मिनट पर तय है।"
+
+
+def test_say_writes_short_forms_out_before_it_looks_for_values(tmp_path):
+    text = "Loan of ₹1.2 Cr on card ending 4821, due 5-Jan-2026."
+    done = CliRunner().invoke(app, ["say", text, "-l", "en-IN", "--out", str(tmp_path)])
+    assert done.exit_code == 0, done.output
+    assert "amount 12000000" in done.output
+    assert "code 4821" in done.output
+    assert "date 2026-01-05" in done.output

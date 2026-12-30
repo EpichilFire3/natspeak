@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from . import ranges, spoken, style_v3
+from . import ranges, shorthand, spoken, style_v3
 from .spoken import GU, HI, MR, WORDS  # noqa: F401  (the tables are part of this module's interface)
 from .tokens import DEVA, GUJR, TOKEN_RE, is_latin
 
@@ -539,10 +539,12 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
         for m in pattern.finditer(text):
             digits = "".join(c for c in _ascii(m[0]) if c.isdigit())
             add(_Value(m.start(), m.end(), "phone", digits, repeat=True))
-    for m in _KEYED.finditer(text):
-        value = re.sub(r"\D", "", _ascii(m[1]))
-        if 3 <= len(value) <= 12 and style_v3.kind_of("quantity", "", "", text[m.end() :], lang) != "amount":
-            add(_Value(m.start(1), m.end(1), "code", value, repeat=True))
+    for pattern in (_KEYED, shorthand.LAST_DIGITS):
+        for m in pattern.finditer(text):
+            value = re.sub(r"\D", "", _ascii(m[1]))
+            counted = style_v3.kind_of("quantity", "", "", text[m.end() :], lang) == "amount"
+            if 3 <= len(value) <= 12 and not counted:
+                add(_Value(m.start(1), m.end(1), "code", value, repeat=True))
     for v in _times_in(text, language, options):
         add(v)
     for v in _named_dates(text, lang):
@@ -568,6 +570,7 @@ def _find(text: str, language: str, options: style_v3.Options) -> list[_Value]:
 
 
 def _natural_speech(text: str, language: str, options: style_v3.Options) -> str:
+    text = shorthand.expand(text, language)
     values = _find(text, language, options)
     taken = [(v.start, v.end) for v in values]
     repeats: dict[int, list[str]] = {}
