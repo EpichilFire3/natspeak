@@ -1,6 +1,18 @@
 # Architecture
 
-natspeak takes speech from any text-to-speech vendor, finds where each word and syllable falls, applies the prosody asked for in the markup, and checks the result. Everything runs on a CPU.
+## What this repo is
+
+natspeak makes the critical values in a phone call (amounts, dates, times, phone numbers, codes) easier to hear
+correctly, in Hindi, Marathi, Gujarati and Indian English. It has two layers. The kit takes speech from a
+text-to-speech vendor, finds where each word and syllable falls, changes pauses, rate and pitch on the finished
+audio, and checks the result. The adaptive layer decides how a value is worded and delivered, has speech
+recognisers read the clip back, and tries again when a value was not heard. Around both sit a benchmark, an
+evaluation and a public page, all built from stored records. Everything runs on a CPU, and vendor answers are
+cached, so the tests and the stored results replay with no network.
+
+## Codemap
+
+The kit, as data flows through it:
 
 ```mermaid
 flowchart LR
@@ -17,14 +29,115 @@ flowchart LR
   G["cost guard"] -.-> C
 ```
 
-## How the parts meet
+The adaptive layer sits on top: `text` finds the critical values and words them, `adapt.policy` makes a plan,
+`adapt.realise` turns it into audio through the kit, `channel` degrades the clip like a phone line, `stt` reads it
+back, `adapt.checks` says whether each value was heard, and `adapt.loop` escalates only after a failed check.
 
-- **Contracts** (`contracts/`) hold every data shape and protocol. Modules exchange these, never each other's internals. [INTERFACES.md](../INTERFACES.md) lists the functions.
-- **Cache.** A clip is keyed by a hash of provider, model, voice, text, language, parameters, format and adapter version. The default mode, `replay`, never touches the network: a missing clip is an error that names its hash.
-- **Timing.** Three aligners give the same `Timing`: ElevenLabs' own character times, Sarvam speech-to-text word times, and an offline segmenter. The syllable rules in `text/` supply how many vowels to expect.
-- **Warp.** All tags become one time map and one pitch curve, so the audio is resynthesised once. Pauses are inserted afterwards as silence.
-- **Quality.** The checks take plain arrays and target values, so singing can reuse them with note pitches and onsets as targets.
+Modules under `src/natspeak/`:
 
-## Why a synthetic provider
+- `contracts/`: every data shape and protocol that modules share. `INTERFACES.md` lists the functions and
+  `CONTRACT_CHANGES.md` logs the versions.
+- `providers/`: text-to-speech adapters behind `registry.get_provider`: Sarvam, ElevenLabs, espeak-ng, a mock
+  that returns saved clips, and a synthetic voice.
+- `stt/`: speech-to-text adapters behind `registry.get_transcriber`: Sarvam, Whisper on Groq, Gemini, a mock.
+- `cache/` and `cost/`: the content-addressed store of vendor answers, and prices, estimates and spend caps over
+  the ledger.
+- `text/`: the language rules. Tokens, aksharas, schwa deletion and syllable counts; reading numbers, dates,
+  money and phone numbers as words; finding critical values and matching them in a transcript (`entities.py`);
+  spoken forms (`spoken.py`); natural speech (`style_v3.py`, with `ranges.py` and `shorthand.py`; `style_v2.py`
+  is the older rule set); phrase breaks; the sentence test set.
+- `timing/`: aligners that place every word and syllable in the audio, and TextGrid files.
+- `warp/`: the prosody markup, and the WORLD and PSOLA backends that apply it.
+- `quality/`: click, loudness and accuracy checks, and the folder report.
+- `analysis/`: acoustic measures of a clip or a span, the vendor parameter probe, the measures of a finished
+  benchmark run, and charts.
+- `channel/`: the phone-line simulator and its generated noises.
+- `adapt/`: plan, realise, check, loop; delivery targets, vendor capabilities, the friction log; the benchmark
+  runner and its report with the statistics.
+- `bench/`: benchmark utterances and their sentence templates.
+- `sing/`: a small speech-to-singing demo that reuses timing, warp and quality.
+- `cli.py`, `config.py`, `audio.py`: the command line, settings, and WAV input and output.
 
-It builds speech-like audio from a script, so the exact time of every word, syllable and vowel is known. That gives the aligner, the probe and the warp a ground truth to be scored against with no API key. It is much simpler than real speech, so good scores on it show that the code is right, not that it will do as well on a vendor's voice.
+Outside the package:
+
+- `scripts/`: builders, scorers and probes run by hand: the evaluation set, the public page, the listening and
+  dictation pages, vendor probes, the judges, the end-to-end run.
+- `kaggle/`: GPU kernels (smoke, norms, judge), pushed by `scripts/kaggle_run.py`.
+- `config/`: prices, the probe plan, phrasing words, delivery targets and vendor capabilities.
+- `data/`: the test set, benchmark lines, the evaluation set, probe records, human norms and delivery data.
+- `out/bench/`: the result records the README names. The rest of `out/` is not tracked.
+- `site/github-page/`: the public page and its clips, built by `scripts/build_github_page.py`.
+- `tests/`: one folder per package module, plus `scripts/` and `site/`.
+
+How the parts meet:
+
+- **Cache.** A clip is keyed by a hash of provider, model, voice, text, language, parameters, format and adapter
+  version.
+- **Timing.** The aligners all return the same `Timing`: ElevenLabs' character times, Sarvam speech-to-text word
+  times, an offline segmenter, and an optional neural aligner. The syllable rules in `text/` say how many vowels
+  to expect.
+- **Warp.** All tags become one time map and one pitch curve, so the audio is resynthesised once. Pauses are
+  inserted afterwards as silence.
+- **Quality.** The checks take plain arrays and target values, so singing reuses them with note pitches and
+  onsets as targets.
+- **Synthetic provider.** It builds speech-like audio from a script, so the exact time of every word, syllable
+  and vowel is known. That gives the aligner, the probe and the warp a ground truth with no API key. Good scores
+  on it show that the code is right, not that it does as well on a vendor's voice.
+
+## Boundaries and entry points
+
+- **Command line.** `natspeak` is the Typer app in `cli.py`: `doctor`, `synth`, `estimate`, `probe`, `align`,
+  `warp`, `check`, `sing`, `say`, and `bench` with `run`, `ceiling`, `export`, `score`, `panel` and `report`.
+- **Scripts.** Each file in `scripts/` is run on its own with `uv run python scripts/<name>.py`. The Makefile
+  wraps setup, tests, lint, the end-to-end run and the schema export.
+- **Vendors.** Sarvam (speech and speech-to-text), ElevenLabs, Groq and Gemini, over HTTP. Text and parameters go
+  out; audio, timings or a transcript come back. Keys come from `.env` through `config.Settings`.
+- **Kaggle.** Kernels in `kaggle/` run on Kaggle's GPU; their outputs come back as files.
+- **Programs.** espeak-ng for the offline voice and ffmpeg for some codecs. Both are optional.
+- **Files.** `cache/` holds vendor answers and the spend ledger. `out/` holds run outputs. Neither is tracked,
+  apart from the records under `out/bench/`.
+
+## Invariants
+
+- Modules exchange the shapes in `contracts/`, never each other's internals. A contract change is logged in
+  `CONTRACT_CHANGES.md` and the schemas are exported again.
+- Inside `src/natspeak/`, only `providers/` and `stt/` open a network connection.
+- The default cache mode, `replay`, never touches the network. A missing clip is an error that names its hash.
+- Every vendor call goes through the cache and the cost guard. An answer that was paid for is stored and never
+  asked for again.
+- Keys are `SecretStr`. No key is printed, logged or written to a record.
+- `text/spoken.py` is the single place that knows how to say a value. No other module spells out a number.
+- Cache keys, record names and environment names such as `KIT_CACHE_MODE` are not renamed: stored answers and
+  results replay by them.
+- Every figure on the public page comes from the stored records at build time. No number is typed into the page.
+- Working audio is mono float32 in [-1, 1] at the source's own sample rate.
+- Channel noise is generated from a seed. Nothing is sampled from a recording.
+- `cli.py` imports other modules inside each command, so `natspeak doctor` runs when they cannot load.
+- No test needs a key, the network or a model download unless it carries the `live` or `neural` marker.
+
+## Vocabulary
+
+- **Critical value, span.** A stretch of an utterance that must be heard exactly: an amount, a date, a time, a
+  phone number, a code.
+- **Natural speech.** The wording rules in `docs/natural-speech.md` (style v3): how a person would say a value.
+- **As written.** The vendor reads the text as typed, with no rewording. Level 0 in the benchmark.
+- **Level.** How far a plan goes: 0 the vendor's own reading, 1 text shaping, 2 vendor parameters, 3 warp.
+- **Read-back.** A recogniser transcribes the clip and `text.entities.match` says whether the value is in it.
+- **Panel.** Several recognisers reading the same clips.
+- **Friction.** A plan wanted a control that the vendor does not usably offer. Logged, not hidden.
+- **Channel.** A preset of the phone-line simulator, such as `phone` or `phone_noisy`.
+- **Warp.** Changing pauses, rate or pitch on finished audio.
+- **Probe.** The same texts sent with one vendor parameter changed at a time, then measured.
+- **Akshara.** An orthographic syllable of Devanagari or Gujarati script.
+- **Replay, record, live.** The cache modes: stored answers only, call on a miss, always call.
+
+## Setup and CI
+
+- Python 3.11 with uv. `make setup` installs, `make doctor` reports what is usable on this machine.
+- Tests: `KIT_CACHE_MODE=replay uv run pytest -m "not neural and not live"`. The markers are `live`, `neural`
+  and `ffmpeg`. `make e2e` runs the offline end-to-end script.
+- Lint: `make lint` (`ruff check .`).
+- After a contract change: `make schemas`.
+- There is no CI service. The gate is the commit gate in `.pre-commit-config.yaml`: a secrets scan, large files,
+  YAML and JSON syntax, the commit subject and the ticket trailer, and which branches may be pushed.
+- Work lands on `development` through ticket branches. Nothing is committed on `main` directly.
