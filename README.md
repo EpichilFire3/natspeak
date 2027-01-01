@@ -107,7 +107,7 @@ What these results do not show. The public page (`site/github-page/`) only point
 
 **The audio in the repo**
 
-- The licence does not cover the vendor-generated speech clips. The vendors' terms apply, and we have not reviewed those terms for redistribution.
+- The licence does not cover the speech clips in `site/github-page/` and `data/probe/examples/`. They are synthetic speech, made through the paid APIs of Sarvam and ElevenLabs from invented lines, and the vendors' terms apply to them. They are here as a small sample for research and demonstration. Do not reuse, redistribute or sell them, and do not use them to train or build a model (`docs/licences.md`). We will take a clip down if its vendor asks.
 
 ## Look at the evidence
 
