@@ -1,6 +1,6 @@
 # epf3 commit gate. Template: skills/ship/hooks/pre-commit-config.yaml.
 # Copy to the repo root as .pre-commit-config.yaml, add the stack blocks from
-# skills/ship/hooks.md, then run `prek install`. Plain pre-commit reads the same file.
+# skills/ship/hooks.md, then run `prek install`. It needs prek: plain pre-commit rejects `repo: builtin`.
 #
 # Mechanical checks only, on what is staged, in a couple of seconds. Nothing here
 # rewrites a tracked file: a hook that reformats whole files mixes formatting into behaviour
