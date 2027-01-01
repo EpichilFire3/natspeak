@@ -67,7 +67,8 @@ Outside the package:
 - `data/`: the test set, benchmark lines, the evaluation set, probe records, human norms and delivery data.
 - `out/bench/`: the result records the README names. The rest of `out/` is not tracked.
 - `site/github-page/`: the public page and its clips, built by `scripts/build_github_page.py`.
-- `tests/`: one folder per package module, plus `scripts/` and `site/`.
+- `tests/`: folders named after package modules (none for `cache/` or `cost/`), plus `evalset/`, `infra/`,
+  `scripts/` and `site/`.
 
 How the parts meet:
 
@@ -91,7 +92,9 @@ How the parts meet:
 - **Scripts.** Each file in `scripts/` is run on its own with `uv run python scripts/<name>.py`. The Makefile
   wraps setup, tests, lint, the end-to-end run and the schema export.
 - **Vendors.** Sarvam (speech and speech-to-text), ElevenLabs, Groq and Gemini, over HTTP. Text and parameters go
-  out; audio, timings or a transcript come back. Keys come from `.env` through `config.Settings`.
+  out to a speech vendor and audio and timings come back; audio goes to a recogniser and a transcript comes back.
+  OpenRouter is a paid judge that `scripts/judge_openrouter.py` sends audio to. The package reads keys from `.env`
+  through `config.Settings`; that script reads `OPENROUTER_API_KEY` from the environment or `.env` itself.
 - **Kaggle.** Kernels in `kaggle/` run on Kaggle's GPU; their outputs come back as files.
 - **Programs.** espeak-ng for the offline voice and ffmpeg for some codecs. Both are optional.
 - **Files.** `cache/` holds vendor answers and the spend ledger. `out/` holds run outputs. Neither is tracked,
@@ -99,20 +102,41 @@ How the parts meet:
 
 ## Invariants
 
-- Modules exchange the shapes in `contracts/`, never each other's internals. A contract change is logged in
-  `CONTRACT_CHANGES.md` and the schemas are exported again.
-- Inside `src/natspeak/`, only `providers/` and `stt/` open a network connection.
-- The default cache mode, `replay`, never touches the network. A missing clip is an error that names its hash.
-- Every vendor call goes through the cache and the cost guard. An answer that was paid for is stored and never
-  asked for again.
+- `contracts/` holds the shared data shapes and protocols. A contract change is logged in `CONTRACT_CHANGES.md`
+  and the schemas are exported again. Private names also cross modules, so check their users before changing one:
+  - `analysis/run_measures.py` uses those of `text/entities.py` and `adapt/report.py`.
+  - Files in `text/` use those of `text/spoken.py`, `text/style_v3.py` and `text/style_v2.py`.
+  - `analysis/spans.py`, `warp/apply.py`, `channel/sim.py` and `adapt/realise.py` use those of
+    `analysis/measures.py`.
+  - `timing/neural.py` and `sing/track.py` use those of `timing/aligners.py`.
+  - `stt/base.py` uses one of `cache/store.py`, and defines `Transcript` and `Transcriber` outside `contracts/`.
+- Inside `src/natspeak/`, vendor calls are made only by `providers/` and `stt/`. One other thing downloads: with
+  the neural extra installed, `timing/neural.py` fetches the MMS_FA weights (1.2 GB) on first use, in any cache
+  mode, and `adapt/realise.py` picks that aligner for real vendors.
+- In the default cache mode, `replay`, the package calls no vendor. A missing clip is an error that names its
+  hash. The mode does not cover the weights download or the scripts below.
+- The package's vendor calls go through the cache and the cost guard. A stored answer is not asked for again in
+  `replay` or `record`; `live` always calls and replaces it. Some scripts call with their own HTTP client, outside
+  both:
+  - `scripts/pilot_headroom.py` (Sarvam, ElevenLabs, Groq): its own cache folder and caps, and it does not read
+    `KIT_CACHE_MODE`.
+  - `scripts/judge_openrouter.py` (OpenRouter): its own cache, ledger and USD cap. `--retry-failed` asks, and
+    pays, again.
+  - `scripts/check_keys.py`: tries each key with a small uncached call.
 - Keys are `SecretStr`. No key is printed, logged or written to a record.
-- `text/spoken.py` is the single place that knows how to say a value. No other module spells out a number.
+- `text/spoken.py` reads values as words, but number words also live in `text/style_v2.py` (halves and quarters),
+  `text/style_v3.py` (fractions, millions and above, decimals, English halves), `text/shorthand.py` (ordinals) and
+  `timing/neural.py` (English ordinals, for alignment). A wording change has to check all of them.
 - Cache keys, record names and environment names such as `KIT_CACHE_MODE` are not renamed: stored answers and
   results replay by them.
-- Every figure on the public page comes from the stored records at build time. No number is typed into the page.
+- The public page is built by `scripts/build_github_page.py`. Some of its figures are read from the stored
+  records at build time; others are typed into the builder, such as "48 of 51" and "383 ms". A typed figure does
+  not follow its record. `cite` only stops the build when a record no longer says a quoted string, and it skips a
+  private record that is absent. After changing a record, check the page's text against it.
 - Working audio is mono float32 in [-1, 1] at the source's own sample rate.
 - Channel noise is generated from a seed. Nothing is sampled from a recording.
-- `cli.py` imports other modules inside each command, so `natspeak doctor` runs when they cannot load.
+- `cli.py` imports most package modules inside each command. `natspeak doctor` still ends in a traceback when
+  numpy or scipy cannot be imported: after reporting that, it imports `timing/neural.py`, which needs both.
 - No test needs a key, the network or a model download unless it carries the `live` or `neural` marker.
 
 ## Vocabulary
