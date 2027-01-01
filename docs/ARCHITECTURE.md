@@ -35,8 +35,10 @@ back, `adapt.checks` says whether each value was heard, and `adapt.loop` escalat
 
 Modules under `src/natspeak/`:
 
-- `contracts/`: every data shape and protocol that modules share. `INTERFACES.md` lists the functions and
-  `CONTRACT_CHANGES.md` logs the versions.
+- `contracts/`: the kit's shared data shapes and protocols, and the `Utterance` and its critical spans. Other
+  shared shapes live with their module: the adaptive layer's in `adapt/models.py`, `Transcript` and `Transcriber`
+  in `stt/base.py`, `BenchItem` in `bench/data.py`, `Form` and `Options` in `text/`. `INTERFACES.md` lists the
+  functions and `CONTRACT_CHANGES.md` logs the versions of `contracts/`.
 - `providers/`: text-to-speech adapters behind `registry.get_provider`: Sarvam, ElevenLabs, espeak-ng, a mock
   that returns saved clips, and a synthetic voice.
 - `stt/`: speech-to-text adapters behind `registry.get_transcriber`: Sarvam, Whisper on Groq, Gemini, a mock.
@@ -102,14 +104,19 @@ How the parts meet:
 
 ## Invariants
 
-- `contracts/` holds the shared data shapes and protocols. A contract change is logged in `CONTRACT_CHANGES.md`
-  and the schemas are exported again. Private names also cross modules, so check their users before changing one:
+- A change to `contracts/` is logged in `CONTRACT_CHANGES.md` and the schemas are exported again. It does not hold
+  every shared shape (see the Codemap).
+- Private names cross modules, so search `src/`, `scripts/` and `tests/` for users before changing one. In the
+  package:
   - `analysis/run_measures.py` uses those of `text/entities.py` and `adapt/report.py`.
   - Files in `text/` use those of `text/spoken.py`, `text/style_v3.py` and `text/style_v2.py`.
   - `analysis/spans.py`, `warp/apply.py`, `channel/sim.py` and `adapt/realise.py` use those of
     `analysis/measures.py`.
   - `timing/neural.py` and `sing/track.py` use those of `timing/aligners.py`.
-  - `stt/base.py` uses one of `cache/store.py`, and defines `Transcript` and `Transcriber` outside `contracts/`.
+  - `stt/base.py` uses one of `cache/store.py`.
+  - `cache/store.py` replaces `_kept` and `_reads_kept` on the adapters from `providers/_http.py` and calls them
+    before paying. It checks for `_reads_kept` with `hasattr`, so renaming either one breaks this with no error.
+  - `providers/_http.py` is a private module, but `adapt/`, `cache/` and `stt/` import from it.
 - Inside `src/natspeak/`, vendor calls are made only by `providers/` and `stt/`. One other thing downloads: with
   the neural extra installed, `timing/neural.py` fetches the MMS_FA weights (1.2 GB) on first use, in any cache
   mode, and `adapt/realise.py` picks that aligner for real vendors.
@@ -124,9 +131,15 @@ How the parts meet:
     pays, again.
   - `scripts/check_keys.py`: tries each key with a small uncached call.
 - Keys are `SecretStr`. No key is printed, logged or written to a record.
-- `text/spoken.py` reads values as words, but number words also live in `text/style_v2.py` (halves and quarters),
-  `text/style_v3.py` (fractions, millions and above, decimals, English halves), `text/shorthand.py` (ordinals) and
-  `timing/neural.py` (English ordinals, for alignment). A wording change has to check all of them.
+- `text/spoken.py` holds the main number tables, but it is not the only place with number words. A wording change
+  has to check both sides, and search for the word itself, since these are the tables and not every pattern:
+  - Saying a value: `text/style_v2.py` (halves and quarters), `text/style_v3.py` (fractions, English halves, joined
+    hundreds, millions and above, decimals), `text/ranges.py` (English ordinals, and how both ends of a range are
+    worded), `text/shorthand.py` (Indian-language ordinals), `text/normalize.py` (decimals) and `timing/neural.py`
+    (English ordinals, for alignment).
+  - Recognising one: `text/entities.py` (the spellings the read-back hears a value by; a new word missing there can
+    score as not heard), `analysis/run_measures.py` (English digit words, lakh and crore), and the scale words in
+    `text/style_v3.py`, `text/normalize.py`, `bench/data.py` and `scripts/score_dictation.py`.
 - Cache keys, record names and environment names such as `KIT_CACHE_MODE` are not renamed: stored answers and
   results replay by them.
 - The public page is built by `scripts/build_github_page.py`. Some of its figures are read from the stored
